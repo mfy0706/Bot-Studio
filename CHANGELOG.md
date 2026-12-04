@@ -82,6 +82,17 @@ $env:BOT_UPDATE_URL='https://example.com/updates'
 npx electron-builder --win --publish never --config.electronDist="e:\AIxiangmu\bot\studio\node_modules\electron\dist"
 ```
 
+### 发布记录（2026-12-04）
+
+- 发布仓库：https://github.com/mfy0706/Bot-Studio
+- 方式：本地新建 git 仓库（`main`），**强制覆盖远程 main**（`cef1d46..2b6d1b7`），远程原有文件全部清除。
+- 提交：`2b6d1b7 Initial commit: Bot Studio 0.1.1`，117 个文件（`release/`、`dist/`、`node_modules/`、`.shots/` 按 `.gitignore` 排除）。
+- Release：[v0.1.1](https://github.com/mfy0706/Bot-Studio/releases/tag/v0.1.1)，附件 `Bot-Studio-0.1.1-x64.exe`（173,344,186 字节，sha256 `fb2528f1…d0c1e`）。
+  下载：https://github.com/mfy0706/Bot-Studio/releases/download/v0.1.1/Bot-Studio-0.1.1-x64.exe
+- 发布内容清理：全仓库移除 19 处 OpenBot 字样（`package.json` 描述、`i18n.ts` 中英文案、12 个源码文件注释），复查 0 处残留。
+- README 重写为**中英双语**（徽章、功能表、快速开始、隐私说明、开发打包、已知限制）。
+- 环境事实：本机 `github.com` 直连不通（超时/重置），`api.github.com`、`uploads.github.com` 可用；本次走本机代理 `127.0.0.1:10809` 完成推送与上传。
+
 ### 踩坑记录（2026-12-04）
 
 1. **直接用 `npm run dist` 会失败**：脚本里是 `--publish always`，会尝试上传更新包；更新地址是占位值 `https://example.com/updates`，必然失败。本地打包应改用 `--publish never`。
@@ -100,7 +111,7 @@ npx electron-builder --win --publish never --config.electronDist="e:\AIxiangmu\b
 
 ### 本次「未做 / 未验证」——不要当成已完成
 
-1. 安装包只在本机生成，**没有上传到任何更新服务器**，也没有发给任何人。
+1. 安装包**已上传到 GitHub Releases 作为公开下载**；但没有代码签名，也没有接入自动更新服务器。
 2. 流式解析只按 OpenAI 兼容的 SSE 规范实现；各家私有格式（Claude CLI 等）未逐个真机验证。
 3. 思考内容能否出现，取决于模型是否返回 `reasoning_content`（如 DeepSeek / GLM 深度思考模型）；不返回的模型不会显示思考块。
 4. 图片能否被「看懂」取决于模型是否支持视觉输入；纯文本模型会收到图片但无法理解。
@@ -111,7 +122,8 @@ npx electron-builder --win --publish never --config.electronDist="e:\AIxiangmu\b
 
 ## 回滚办法
 
-当前项目**不是 git 仓库**，所以没有自动 diff。回滚以本日志 + `.backup` 快照为准：
+`studio/` 已是 git 仓库（2026-12-04 建），远程 `origin` = https://github.com/mfy0706/Bot-Studio.git，主分支 `main`。
+优先用 git 回滚；`.backup` 快照作为补充。
 
 1. 本次改动前的文件快照：无（改动前未做快照，这一点如实说明）。
    本次改动**之后**的可运行状态快照在：
