@@ -291,9 +291,12 @@ test('技能与记忆：注入系统提示；remember 落盘；技能索引可�
   assert.equal(skills[0].description, '发布前必查清单');
   await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '记一下并读技能' }]);
   await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((d) => d.status === 'completed'), '回合结束');
-  const sys = String((model.requests[0] as { messages: Array<{ content: unknown }> }).messages[0].content);
-  assert.match(sys, /项目用 React/, '记忆应注入系统提示');
-  assert.match(sys, /release-check：发布前必查清单/, '技能索引应注入系统提示');
+  const firstMsgs = (model.requests[0] as { messages: Array<{ role: string; content: unknown }> }).messages;
+  const firstUser = String(firstMsgs.at(-1)?.content ?? '');
+  assert.match(firstUser, /项目用 React/, '记忆应随本轮用户消息注入');
+  assert.match(firstUser, /release-check：发布前必查清单/, '技能索引应随本轮用户消息注入');
+  const sys = String(firstMsgs[0].content);
+  assert.doesNotMatch(sys, /项目用 React/, '记忆不放进系统提示，保证前缀稳定、缓存可命中');
   const mem = (await studio.handle('agents.memory.get', [agent.id])) as { content: string };
   assert.match(mem.content, /老板偏好/);
   const second = String((model.requests[2] as { messages: Array<{ content: unknown }> }).messages.at(-1)?.content);

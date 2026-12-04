@@ -7,7 +7,7 @@ import type { AgentConfig, SkillFile, SkillSummary } from '../shared/types.js';
 import { asString } from '../shared/utils.js';
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
-const MAX_MEMORY_INJECT = 4_000;
+const MAX_MEMORY_INJECT = 2_000;
 
 /** 插件带的技能：不属于某个队友的工作区，但对所有队友可用，引用名是 `插件id:技能名` */
 export interface ExternalSkill extends SkillSummary {
@@ -112,8 +112,8 @@ export class Knowledge {
     const external = this.pluginSkills();
     if (skills.length || external.length) {
       const lines = [
-        ...skills.map((s) => `- ${s.name}：${s.description || '（无描述）'}`),
-        ...external.map((s) => `- ${s.plugin}:${s.name}：${s.description || '（无描述）'}（插件「${s.plugin}」提供）`),
+        ...skills.map((s) => `- ${s.name}：${(s.description || '').slice(0, 50) || '（无描述）'}`),
+        ...external.map((s) => `- ${s.plugin}:${s.name}：${(s.description || '').slice(0, 50) || '（无描述）'}`),
       ];
       parts.push(`# 你可用的技能（用 load_skill 读取全文再照做；插件技能写成 插件id:技能名）\n${lines.join('\n')}`);
     }

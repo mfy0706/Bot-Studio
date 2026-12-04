@@ -207,7 +207,8 @@ function countFiles(dir: string): number {
 function installDataDir(): { dir: string; writable: boolean } {
   if (!app.isPackaged) return { dir: path.join(os.homedir(), '.bot-studio'), writable: true };
   const base = path.dirname(app.getPath('exe'));
-  const dir = path.join(base, 'data');
+  // 数据放在安装目录的“同级”目录：卸载只清安装目录本身，数据不会被删
+  const dir = path.join(path.dirname(base), 'BotStudio-data');
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '.write-ok'), String(Date.now()), 'utf8');
@@ -223,6 +224,21 @@ function pickDefaultDataDir(): string {
   if (!inst.writable) {
     log('[数据目录] 安装目录不可写（可能装在 Program Files），改用用户目录');
     return inst.dir;
+  }
+  // 旧版本把数据放在安装目录下的 data：升级后搬到同级目录，避免卸载/覆盖时被删
+  if (app.isPackaged) {
+    const oldDir = path.join(path.dirname(app.getPath('exe')), 'data');
+    const instEmpty = !fs.existsSync(inst.dir) || fs.readdirSync(inst.dir).every((f) => f === '.write-ok');
+    const oldHasData = fs.existsSync(oldDir) && fs.readdirSync(oldDir).some((f) => f !== '.write-ok');
+    if (oldDir !== inst.dir && instEmpty && oldHasData) {
+      try {
+        fs.cpSync(oldDir, inst.dir, { recursive: true });
+        fs.writeFileSync(path.join(inst.dir, '.migrated-from.txt'), `从 ${oldDir} 迁移于 ${new Date().toISOString()}\n`, 'utf8');
+        log(`[迁移] 已把数据从 ${oldDir} 复制到 ${inst.dir}`);
+      } catch (e) {
+        log(`[迁移] 失败：${(e as Error).message}`);
+      }
+    }
   }
   const legacy = path.join(os.homedir(), '.bot-studio');
   const instHasData = fs.existsSync(inst.dir) && fs.readdirSync(inst.dir).some((f) => f !== '.write-ok');

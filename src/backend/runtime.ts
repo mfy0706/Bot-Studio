@@ -42,7 +42,7 @@ export class Runtime {
   private readonly historyLimit: number;
 
   constructor(private readonly deps: RuntimeDeps) {
-    this.historyLimit = deps.historyLimit ?? 20;
+    this.historyLimit = deps.historyLimit ?? 80;
     this.providers = deps.providers;
   }
 

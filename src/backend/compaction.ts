@@ -121,7 +121,7 @@ export async function maybeCompact(input: CompactInput): Promise<CompactResult |
   const byModel = await modelSummary(older, input.settings, input.agentName);
   const fresh = byModel ?? ruleSummary(older);
   const merged = prev?.summary ? `${prev.summary}\n${fresh}` : fresh;
-  const summary = merged.slice(0, SUMMARY_MAX * 2);
+  const summary = merged.slice(0, SUMMARY_MAX);
 
   input.db.run(
     `INSERT INTO thread_summaries (thread_id, upto_message_id, summary, dropped, updated_at)

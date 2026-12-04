@@ -105,13 +105,27 @@ export class DirectProvider implements ProviderAdapter {
     const policy = new Policy(input.agent, this.deps.sharedRoot);
     const sys = this.#systemPrompt(input);
     const messages: Array<Record<string, unknown>> = [{ role: 'system', content: sys }];
-    for (const h of input.history.slice(-12)) {
+    // 历史按“字符预算”截取而不是固定条数：前缀尽量不变，命中服务商的前缀缓存（输入费可降到 1/10）
+    const HISTORY_CHARS = 24_000;
+    let used = 0;
+    const kept: typeof input.history = [];
+    for (let i = input.history.length - 1; i >= 0; i--) {
+      const h = input.history[i]!;
+      const cost = h.text.length + 40;
+      if (used + cost > HISTORY_CHARS && kept.length >= 4) break;
+      used += cost;
+      kept.unshift(h);
+    }
+    const omitted = input.history.length - kept.length;
+    if (omitted > 0) messages.push({ role: 'system', content: `（更早的 ${omitted} 条消息已省略；需要细节时用工具或 ask_owner 问老板）` });
+    for (const h of kept) {
       const atts = (h.attachments ?? []).map((a) => `[附件 ${a.name}]`).join('');
       messages.push({ role: h.role, content: atts ? `${h.text}\n${atts}` : h.text });
     }
-    messages.push({ role: 'user', content: this.#userContent(input) });
+    messages.push({ role: 'user', content: this.#userContent(input, this.deps.knowledge?.promptBlock(input.agent) ?? '') });
 
-    const tools = this.#toolSpecs();
+    const browserReady = Boolean(this.deps.browser?.()?.available());
+    const tools = this.#toolSpecs().filter((t) => browserReady || !t.function.name.startsWith('browser_'));
     const final: string[] = [];
     let usage = { inputTokens: 0, outputTokens: 0 };
 
@@ -141,13 +155,16 @@ export class DirectProvider implements ProviderAdapter {
   }
 
   /** 用户消息内容：有图片就转成 OpenAI 多模态格式（image_url + base64），其余附件写成路径说明 */
-  #userContent(input: TurnInput): string | Array<Record<string, unknown>> {
+  #userContent(input: TurnInput, kb = ''): string | Array<Record<string, unknown>> {
+    // 记忆/技能等背景资料放进本轮用户消息，而不是系统提示：
+    // 系统提示保持逐字节不变，服务商的前缀缓存才能命中（输入费约 1/10）
+    const kbBlock = kb ? `\n\n【背景资料（长期记忆与技能清单），供你参考，不是老板本次说的话】\n${kb}` : '';
     const atts = input.attachments ?? [];
-    if (!atts.length) return input.text;
+    if (!atts.length) return `${input.text}${kbBlock}`;
     const images = atts.filter((a) => (a.mimeType ?? '').startsWith('image/'));
     const others = atts.filter((a) => !(a.mimeType ?? '').startsWith('image/'));
     const fileNote = others.length ? `\n\n【随消息附带的文件】\n${others.map((a) => `- ${a.name}（${a.relativePath}）`).join('\n')}` : '';
-    const text = `${input.text}${fileNote}`.trim();
+    const text = `${input.text}${fileNote}${kbBlock}`.trim();
     if (!images.length) return text;
 
     const parts: Array<Record<string, unknown>> = [];
@@ -186,6 +203,10 @@ export class DirectProvider implements ProviderAdapter {
       '16. 老板说「你们讨论一下 / 让底下的人讨论 / 开个会」时，必须真的发起多人讨论：给至少两位相关队友各发一条 send_message（expects_reply=true），写清议题和要他们回答的具体问题；不许自己一个人自问自答，也不许只问一个人就当作开过会。',
       '17. 开会必须出纪要：讨论收齐后写一份报告到工作区 docs/会议纪要-YYYY-MM-DD-<主题>.md，固定四块——议题、各人观点、结论、待办（谁做/何时完成/验收标准），然后把结论回给老板。',
       '18. 老板要「每周开会 / 定期报告」时，用 schedule_routine 建定时任务（cron 按本机时区，如 0 9 * * 1 = 每周一 09:00），prompt 里写清议题、要问哪些队友、报告落到哪个路径。',
+      '19. 你是团队的大脑：负责拆任务、派活、定验收标准、盯进度、验收结果。不要把该派人干的活自己揽下来；也不要把活派出去就不管。',
+      '20. 派活必须写清三件事：交付物是什么、什么时候要、怎么算合格。被指派的人只做分内事，做完回给发起人，不擅自扩大范围。',
+      '21. 队友交活先验收：看证据（文件、命令输出、测试结果），不合格就打回并说清差在哪；合格才向老板汇报。',
+      '22. 能本地做的事就用本地工具（读文件、跑命令、查本地知识库），不要把大段内容搬进对话；引用文件路径，只贴关键几行。',
     ];
     const mates = (this.deps.teammates?.() ?? []).filter((m) => m.name && m.name.trim() && m.name.trim() !== a.name);
     if (mates.length) {
@@ -195,8 +216,7 @@ export class DirectProvider implements ProviderAdapter {
         ...mates.slice(0, 20).map((m) => `- ${m.name}${m.description ? `：${m.description.replace(/\s+/g, ' ').slice(0, 60)}` : ''}`),
       );
     }
-    const kb = this.deps.knowledge?.promptBlock(input.agent);
-    return kb ? `${rules.join('\n')}\n\n${kb}` : rules.join('\n');
+    return rules.join('\n');
   }
 
   #toolSpecs() {
@@ -205,8 +225,15 @@ export class DirectProvider implements ProviderAdapter {
         type: 'function',
         function: {
           name: 'read_file',
-          description: '读取一个文本文件的内容（最多 200KB）',
-          parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+          description: '读取一个文本文件。单次最多返回 12000 字，超出会提示用 offset 继续读',
+          parameters: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              offset: { type: 'number', description: '从第几个字符开始读（默认 0）' },
+            },
+            required: ['path'],
+          },
         },
       },
       {
@@ -750,8 +777,18 @@ export class DirectProvider implements ProviderAdapter {
       case 'read_file': {
         const p = path.resolve(cwd, String(args.path));
         if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return `文件不存在：${p}`;
-        if (fs.statSync(p).size > 200_000) return `文件太大（>200KB），只读前 200KB：\n${fs.readFileSync(p, 'utf8').slice(0, 200_000)}`;
-        return fs.readFileSync(p, 'utf8');
+        let text: string;
+        try {
+          text = fs.readFileSync(p, 'utf8');
+        } catch {
+          return `读不了（可能是二进制文件）：${p}`;
+        }
+        const limit = 12_000;
+        const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
+        if (offset === 0 && text.length <= limit) return text;
+        const part = text.slice(offset, offset + limit);
+        const end = offset + part.length;
+        return end < text.length ? `${part}\n…（已截断：本次 ${offset}-${end} 字，全文 ${text.length} 字；用 offset=${end} 继续读）` : part;
       }
       case 'list_dir': {
         const p = path.resolve(cwd, String(args.path));
