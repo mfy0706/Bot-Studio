@@ -1,4 +1,6 @@
-// 深色界面样式。基准色：背景 var(--bg)、栏 var(--bg-bar)、强调紫 #8b6cf6。
+/* 深色界面样式。基准色：背景 var(--bg)、栏 var(--bg-bar)、强调紫 #8b6cf6。
+   注意：这里是 CSS，注释只能用 / * * / 这种形式；写成 // 会把紧随其后的 :root 变量块
+   一起吞掉（浏览器把 "// ... :root" 当成选择器），导致深色主题所有变量失效、浮层透明。 */
 :root {
   /* 深色主题的真实色值（原来这里是 var(--bg) 自引用，等于没定义，所有面板都透出窗口底色） */
   --bg: #101015;
@@ -19,6 +21,9 @@
   --orange: #fb923c;
   --red: #f87171;
   --blue: #60a5fa;
+  /* antd 6 CSS 变量模式：浮层/弹窗的底色直接给足，避免叠在内容上透出来 */
+  --ant-color-bg-elevated: #2a2a35;
+  --ant-color-bg-container: #1a1a22;
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -488,7 +493,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .cal-run-name { font-size: 12px; }
 .cal-run-note { font-size: 11px; color: #7cc4ff; font-style: italic; line-height: 1.45; }
 .cal-run-err { font-size: 11px; color: #ff9b9b; }
-.cal-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; pointer-events: none; background: radial-gradient(ellipse at center, rgba(30,30,36,.94) 0%, rgba(30,30,36,.78) 55%, rgba(30,30,36,0) 78%); }
+.cal-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; pointer-events: none; background: radial-gradient(ellipse at center, color-mix(in srgb, var(--bg) 96%, transparent) 0%, color-mix(in srgb, var(--bg) 82%, transparent) 55%, transparent 78%); }
 .cal-empty > * { pointer-events: auto; }
 .cal-empty h2 { font-size: 26px; margin: 0; text-align: center; }
 .hero-sub { margin: 0; color: var(--text); font-size: 14px; }
@@ -552,6 +557,12 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
   --muted: #55555f;
   --accent: #7c5cf0;
   --accent-soft: rgba(124, 92, 240, 0.14);
+  /* 浅色下投影必须柔和：沿用深色的大黑影会糊成一团 */
+  --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-pop: 0 10px 26px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+  /* antd 6 的 CSS 变量模式：直接对齐到本主题的底色，浮层不再透出下层 */
+  --ant-color-bg-elevated: #ffffff;
+  --ant-color-bg-container: #ffffff;
 }
 :root[data-theme='light'] .conv-item.active,
 :root[data-theme='light'] .plugin-card.on { background: rgba(124, 92, 240, 0.10); }

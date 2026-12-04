@@ -702,7 +702,11 @@ function setupAutoUpdate() {
   if (!app.isPackaged) return;
   void (async () => {
     try {
-      const { autoUpdater } = await import('electron-updater');
+      // electron-updater 是 CJS，且导出是 getter 定义的，ESM 动态 import 只能拿到 default，
+      // 直接解构 autoUpdater 会是 undefined（0.1.6 安装版的日志里就是这个错）
+      const mod = await import('electron-updater') as typeof import('electron-updater') & { default?: typeof import('electron-updater') };
+      const autoUpdater = mod.autoUpdater ?? mod.default?.autoUpdater;
+      if (!autoUpdater) throw new Error('electron-updater 没有导出 autoUpdater');
       autoUpdater.autoDownload = false; // 只提醒，不偷跑下载；老板点了再装
       autoUpdater.on('update-available', (info) => log(`[更新] 有新版本 ${info.version}，等待老板确认`));
       autoUpdater.on('update-downloaded', (info) => log(`[更新] 已下载 ${info.version}，下次重启生效`));

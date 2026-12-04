@@ -8,6 +8,59 @@
 
 ---
 
+## v0.1.7 · 2026-12-04 · 找到根因：styles.css 首行 `//` 注释把深色变量块整块吞掉
+
+### 根因（实测，不是猜）
+
+`styles.css` 第一行是 `// 深色界面样式。基准色：…` —— 这是 JS 注释，**不是合法 CSS**。
+浏览器把 `// … :root` 当成一个选择器，于是紧随其后的整个 `:root { --bg: …; --bg-raise: … }`
+被解析成「选择器匹配不到任何元素」的废规则。
+
+后果：深色主题下 `--bg` / `--bg-raise` / `--line` / `--shadow-*` **全都没有值**。
+0.1.6 里写的 `background: var(--bg-raise) !important` 属于「计算时无效（invalid at
+computed-value time）」，会直接回落成 `transparent`，而且因为它是 `!important` 赢下了层叠，
+**连 antd 自己的实色背景也被顶掉** —— 这就是「加了强制实色还是透明」的原因。
+浅色一直正常，是因为 `:root[data-theme='light']` 排在 `*{}` 之后，能正常解析。
+
+实测（Electron 自检窗口 + `--demo-eval` 读计算样式）：
+
+| 项目 | 修复前 | 修复后 |
+|---|---|---|
+| `getComputedStyle(html).getPropertyValue('--bg-raise')` | `""` | `"#2a2a35"` |
+| `body` 的背景 | `rgba(0, 0, 0, 0)` | `rgb(16, 16, 21)` |
+| 打开后的 `.ant-select-dropdown` 背景 | `rgba(0, 0, 0, 0)` | `rgb(42, 42, 53)`（实色） |
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `src/renderer/styles.css` | ① 首行 `//` 注释改成 `/* … */`（根因）；② `.cal-empty` 的径向渐变从写死的深色 `rgba(30,30,36,.94)` 改成按当前主题底色算的 `color-mix(...)`，浅色下不再出现「黑色一团」；③ 深/浅两套都补齐 `--shadow-card` / `--shadow-pop` 与 `--ant-color-bg-elevated` / `--ant-color-bg-container` |
+| `src/main/index.ts` | `autoUpdater` 的动态导入兼容 CJS：`mod.autoUpdater ?? mod.default?.autoUpdater`（见下） |
+| `package.json`、`package-lock.json` | 版本 0.1.6 → 0.1.7 |
+
+### 顺手修的一个真 Bug：自动更新在安装版里一直是坏的
+
+0.1.6 安装版的 `main.log` 里每次启动都有：
+
+```
+[更新] 模块加载失败：Cannot set properties of undefined (setting 'autoDownload')
+```
+
+原因：`electron-updater` 是 CJS，导出用 `Object.defineProperty` 的 getter 定义，ESM 的
+`import('electron-updater')` 静态分析不到命名导出，只能拿到 `default`，所以解构出来的
+`autoUpdater` 是 `undefined`。已改为从 `default` 兜底取。**这条属于我没被要求的额外改动，如实记在这里，可单独回滚。**
+
+### 验证
+
+- `npm run typecheck`：通过
+- `npm test`：47 项全过
+- 深色自检截图：`.shots/verify-dd-dark6.png`（背景 #101015、顶栏/卡片有层次，下拉计算背景为实色）
+- 浅色日历空状态：**只有计算样式证据**（`.cal-empty` 的渐变实测为 `#f6f6f9` 96% → 82% → 透明），
+  没截到日历页截图 —— 测试数据里没有助手，界面停在引导向导，点不进日程页
+- **未验证**：安装包 exe 实机（截图用的是本地构建的渲染产物）；自动更新修好后的实际拉取
+
+---
+
 ## v0.1.6 · 2026-12-04 · 深色主题：下拉浮层实色化 + 层次感；版本号不再写死
 
 ### 改了什么
