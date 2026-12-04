@@ -51,12 +51,18 @@ export class Policy {
   constructor(
     private readonly agent: AgentConfig,
     sharedRoot: string,
+    /** 档位每次现取：老板在一轮对话中途改了权限，后续动作要立刻按新档位走，不能沿用开轮时的快照 */
+    private readonly accessOf?: () => AccessLevel | undefined,
   ) {
     this.roots = [agent.workspacePath, sharedRoot, ...agent.additionalFolders].map((p) => path.resolve(p));
   }
 
+  private get access(): AccessLevel {
+    return this.accessOf?.() ?? this.agent.access;
+  }
+
   get level(): AccessLevel {
-    return this.agent.access;
+    return this.access;
   }
 
   writableRoots(): string[] {
@@ -67,19 +73,19 @@ export class Policy {
   checkWrite(target: string): Decision {
     const real = realPathOrSelf(target);
     const inside = this.roots.some((r) => isInside(realPathOrSelf(r), real));
-    if (this.agent.access === 'full') return { allowed: true, approval: 'auto', reason: '全权：自动批准' };
-    if (this.agent.access === 'ask') return { allowed: false, approval: 'ask', reason: '先询问：每次写文件都要批准' };
+    if (this.access === 'full') return { allowed: true, approval: 'auto', reason: '全权：自动批准' };
+    if (this.access === 'ask') return { allowed: false, approval: 'ask', reason: '先询问：每次写文件都要批准' };
     if (inside) return { allowed: true, approval: 'none', reason: '仅工作区：目标在允许范围内' };
     return { allowed: false, approval: 'ask', reason: `仅工作区：目标 ${target} 不在工作区与允许目录内` };
   }
 
   checkCommand(command: string): Decision {
     const cmd = command.trim();
-    if (this.agent.access === 'full') return { allowed: true, approval: 'auto', reason: '全权：自动批准' };
-    if (this.agent.access === 'workspace' && READ_ONLY_COMMANDS.some((re) => re.test(cmd))) {
+    if (this.access === 'full') return { allowed: true, approval: 'auto', reason: '全权：自动批准' };
+    if (this.access === 'workspace' && READ_ONLY_COMMANDS.some((re) => re.test(cmd))) {
       return { allowed: true, approval: 'none', reason: '仅工作区：只读命令放行' };
     }
-    return { allowed: false, approval: 'ask', reason: this.agent.access === 'ask' ? '先询问：每条命令都要批准' : '仅工作区：非只读命令要批准' };
+    return { allowed: false, approval: 'ask', reason: this.access === 'ask' ? '先询问：每条命令都要批准' : '仅工作区：非只读命令要批准' };
   }
 
   /** 读文件：三档都允许读（与主流沙箱一致：限制写，不限制读） */

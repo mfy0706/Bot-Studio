@@ -672,3 +672,37 @@ test('助手菜单：置顶/未读/静音/隐藏能保存；复制带记忆；�
   list = (await studio.handle('agents.list')) as typeof list & Array<{ groupId?: string | null }>;
   assert.equal((list.find((x) => x.id === a.id) as { groupId?: string | null }).groupId, null, '删分组后成员回未分组');
 });
+
+test('老板改成全权后：正在等的审批自动放行，后面的命令不再问；发布类不代批', async (t) => {
+  const { studio } = await makeStudio(t, [
+    () => toolCall('run_command', { command: 'echo hi' }),
+    () => ({ content: '跑完了' }),
+  ]);
+  const created = (await studio.handle('agents.create', [{ name: '程序', access: 'ask' }])) as { id: string };
+  const id = created.id;
+
+  // 一轮对话里要跑命令 → 先询问档会挂起审批
+  await studio.handle('chat.send', [{ recipientAgentIds: [id], text: '跑个命令' }]);
+  await waitFor(() => studio.attention.list(id).find((p) => p.type === 'approval'), '命令审批挂起');
+
+  // 老板改全权：那条挂着的命令要立刻放行，而不是继续等第二下
+  await studio.handle('agents.update', [id, { access: 'full' }]);
+  await waitFor(() => (studio.attention.count(id) === 0 ? true : undefined), '审批被自动结算');
+  const d = await waitFor(() => studio.mailbox.listDeliveries(id).find((x) => x.status === 'completed' || x.status === 'failed'), '回合结束');
+  assert.equal(d.status, 'completed', d.error);
+
+  // 发布/推送类：全权也不代批，仍然挂着等老板本人
+  void studio.attention.requestApproval({
+    agentId: id,
+    turnId: 't2',
+    kind: 'publish',
+    command: 'git push origin main',
+    reason: '发布/推送类动作：任何权限档位都必须老板本人批准',
+    ownerOnly: true,
+  });
+  await waitFor(() => (studio.attention.count(id) === 1 ? true : undefined), '发布审批挂起');
+  await studio.handle('agents.update', [id, { access: 'full' }]);
+  assert.equal(studio.attention.count(id), 1, '发布类审批不能因为全权就自动通过');
+  studio.attention.respond(studio.attention.list(id)[0].requestId, { decision: 'decline' }, { owner: true });
+  assert.equal(studio.attention.count(id), 0);
+});

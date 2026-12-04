@@ -8,6 +8,44 @@
 
 ---
 
+## v0.1.8 · 2026-12-04 · 改成「全权」后还在反复问：三个原因一起修
+
+### 老板的问题
+
+在对话头部把权限切到「全权」，正在等的命令没有立刻执行，后面还不断弹审批。
+
+### 查到的原因（三条，都有代码依据）
+
+1. **档位是开轮时的快照**：`Policy` 里存的是 `input.agent.access`，一轮对话开始时取的。
+   中途改档位，这一轮后面的命令仍按旧档位判 → 继续问。
+2. **已经挂起的审批没人结算**：切到全权只改了配置，那条正在等你的命令还挂在 `Attention` 里，
+   必须再点一次才动。
+3. **"发布/推送"的正则太宽**：`OWNER_ONLY` 里写了 `\brelease\b`、`\bdeploy\b`、`发布`、`付费` 这些词，
+   于是 `dir release`、`git commit -m "release 0.1.8"`、`ls deploy` 全被判成"对外发布"，
+   **任何档位都要老板批** —— 全权档下照样一直弹。
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `src/backend/policy.ts` | 档位改成每次现取（`accessOf`），中途改档位立刻生效；`level` 也走同一个来源 |
+| `src/backend/providers/direct.ts` | ① 新增 `getAgent` 依赖，`Policy` 接实时档位；② `OWNER_ONLY` 从"包含关键字"改成"只认真实对外动作"（`npm publish`、`git push`、`docker push`、`gh release create/upload`、`--publish always`、`vercel/netlify/firebase ... deploy`、`kubectl apply/delete`、`terraform apply`、`deploy.sh` 这类脚本），并提供 `isOwnerOnlyCommand()`；③ 「全权」档下 `schedule_routine`、`create_task` 不再弹审批（其它档位照旧） |
+| `src/backend/studio.ts` | 老板改档位时，把"按新档位本来就不该问"的挂起审批直接放行（`#settleApprovalsByAccess`）；发布/付费（ownerOnly）和建助手（要选接口/模型）不代劳。另外：改档位不再清 provider 会话（以前切一下「全权」会把聊天上下文重置，等于制造断片） |
+
+### 验证
+
+- `npm run typecheck`：通过
+- `npm test`：53 项全过（新增 5 项 `policy.test.ts` + 1 项端到端：改全权 → 挂起的命令自动放行并跑完；发布类审批仍挂着）
+- **未验证**：安装包实机的界面点击（逻辑由上面的端到端用例覆盖）
+
+### 仍然会问的三处（有意为之）
+
+- 发布 / 推送 / 付费类：任何档位都必须老板本人批（这是「全权」文案里写明的例外）
+- `browser_eval`（在网页里执行任意脚本）：一直需要本人批
+- `create_agent`：要在弹窗里选接口和模型，没法替你选
+
+---
+
 ## v0.1.7 · 2026-12-04 · 找到根因：styles.css 首行 `//` 注释把深色变量块整块吞掉
 
 ### 根因（实测，不是猜）

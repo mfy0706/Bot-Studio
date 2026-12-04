@@ -10,6 +10,7 @@ import { openDb, type Db } from './db.js';
 import { AgentStore, type CreateAgentInput } from './agents.js';
 import { MailboxStore } from './mailbox.js';
 import { Attention, type Responder } from './attention.js';
+import { Policy } from './policy.js';
 import { Bus } from './events.js';
 import { SettingsStore } from './settings.js';
 import { DirectProvider } from './providers/direct.js';
@@ -184,6 +185,7 @@ export class Studio {
         settings: () => this.settings.get(),
         sharedRoot: this.paths.sharedRoot,
         resolveAgent: (id) => this.#resolveAgent(id),
+        getAgent: (id) => this.agents.get(id),
         teammates: () => this.agents.list().map((a) => ({ name: a.name, description: a.description })),
         createRoutine: (r) => this.routines.save({ ...r, enabled: true }),
         knowledge: this.knowledge,
@@ -475,6 +477,25 @@ export class Studio {
     return list.find((a) => a.id === idOrName) ?? list.find((a) => a.name === idOrName);
   }
 
+  /**
+   * 老板改了权限档位后，把"按新档位本来就不该问"的挂起审批直接放行。
+   * 不这么做的话会僵住：老板已经点了「全权」，但那条命令还在等他点第二下。
+   * 只结算普通审批：发布/付费（ownerOnly）和建助手（要在弹窗里选接口/模型）不代劳。
+   */
+  #settleApprovalsByAccess(agent: AgentConfig) {
+    const policy = new Policy(agent, this.paths.sharedRoot);
+    for (const item of this.attention.list(agent.id)) {
+      if (item.type !== 'approval' || item.ownerOnly || item.setup) continue;
+      const decision = item.command ? policy.checkCommand(item.command) : item.path ? policy.checkWrite(item.path) : null;
+      if (!decision || decision.approval === 'ask') continue;
+      try {
+        this.attention.respond(item.requestId, { decision: 'accept' }, { owner: true });
+      } catch {
+        // 已经结束/被拒了，忽略
+      }
+    }
+  }
+
   /** 主 agent 建助手：写规则 + 把专属技能落到它自己的工作区 */
   createAgentForParent(input: {
     name: string;
@@ -763,8 +784,11 @@ export class Studio {
         if (a.unread !== undefined) patch.unread = a.unread === true;
         if (a.groupId !== undefined) patch.groupId = a.groupId === null ? null : asOptionalString(a.groupId, 200) ?? null;
         const updated = this.agents.update(id, patch);
-        // 只改置顶/静音/隐藏/未读/分组时，不能清 provider 会话（否则上下文被无谓重置）
-        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId'].includes(k));
+        // 档位变了：正在等的审批立刻按新档位结算，别让老板"给了权限还要再点一次"
+        if (patch.access !== undefined) this.#settleApprovalsByAccess(updated);
+        // 只改置顶/静音/隐藏/未读/分组/权限档位时，不能清 provider 会话（否则上下文被无谓重置）
+        // 权限档位跟模型会话无关，切一下"全权"就把聊天上下文清掉，等于人为制造断片
+        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId', 'access'].includes(k));
         if (!metaOnly) this.agents.clearSessions(this.agents.ensureThread(id));
         this.#emitAgents();
         return updated;

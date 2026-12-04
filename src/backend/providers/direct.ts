@@ -14,6 +14,8 @@ export interface DirectDeps {
   settings: () => Settings;
   sharedRoot: string;
   resolveAgent: (agentIdOrName: string) => { id: string } | undefined;
+  /** 现取最新助手配置：老板在一轮对话中途改了权限档位，这一轮剩下的动作要立刻按新档位走 */
+  getAgent?: (agentId: string) => import('../../shared/types.js').AgentConfig | undefined;
   /** 团队名单（写进系统提示，让助手知道能找谁讨论） */
   teammates?: () => Array<{ name: string; description?: string }>;
   /** 建定时任务（每周例会之类），由 Studio 注入 */
@@ -72,7 +74,24 @@ function normalizeToolCall(c: ToolCall, i: number) {
 }
 
 // 发布 / 付费 / 推送：任何档位都不自动放行，只有老板能批。
-const OWNER_ONLY = /(?:\bnpm\s+publish\b|\bgit\s+push\b|\bdeploy\b|\brelease\b|docker\s+push|\brm\s+-rf\s+[~\/\\]|发布|上架|上线|付费|支付|删除全部)/i;
+// 只匹配真正的"对外动作"：以前把 \brelease\b、\bdeploy\b、"发布" 这类词当关键字，
+// 结果 `dir release`、`git commit -m "release 0.1.7"` 也被判成发布，全权档下还一直弹审批。
+const OWNER_ONLY: RegExp[] = [
+  /(?:^|[;&|]\s*)(?:npm|pnpm|yarn)\s+publish\b/i,
+  /\bgit\s+push\b/i,
+  /\bdocker\s+push\b/i,
+  /\bgh\s+release\s+(?:create|upload|edit|delete)\b/i,
+  /--publish\s+always\b/i,
+  /\b(?:vercel|netlify|firebase|heroku|flyctl|wrangler|surge)\s+(?:deploy|publish|release)\b/i,
+  /\bkubectl\s+(?:apply|delete|replace)\b/i,
+  /\bterraform\s+apply\b/i,
+  /(?:^|[\\/])(?:deploy|release|publish)\.(?:sh|ps1|bat|cmd)\b/i,
+];
+
+/** 这条命令是不是"对外发布/推送/付费"类：任何权限档位都必须老板本人批 */
+export function isOwnerOnlyCommand(command: string): boolean {
+  return OWNER_ONLY.some((re) => re.test(command.trim()));
+}
 
 export class DirectProvider implements ProviderAdapter {
   readonly id: ProviderId = 'direct';
@@ -102,7 +121,7 @@ export class DirectProvider implements ProviderAdapter {
     if (!ep.baseUrl || !ep.apiKey || !model) {
       throw new Error('内置 agent 未配置：请在设置里填接口地址、密钥与模型');
     }
-    const policy = new Policy(input.agent, this.deps.sharedRoot);
+    const policy = new Policy(input.agent, this.deps.sharedRoot, () => this.deps.getAgent?.(input.agent.id)?.access);
     const sys = this.#systemPrompt(input);
     const messages: Array<Record<string, unknown>> = [{ role: 'system', content: sys }];
     // 历史按“字符预算”截取而不是固定条数：前缀尽量不变，命中服务商的前缀缓存（输入费可降到 1/10）
@@ -819,15 +838,16 @@ export class DirectProvider implements ProviderAdapter {
       case 'run_command': {
         const command = String(args.command);
         const d = policy.checkCommand(command);
-        if (d.approval === 'ask' || OWNER_ONLY.test(command)) {
+        const ownerOnly = isOwnerOnlyCommand(command);
+        if (d.approval === 'ask' || ownerOnly) {
           const v = await host.requestApproval({
             agentId: input.agent.id,
             turnId: input.turnId,
-            kind: OWNER_ONLY.test(command) ? 'publish' : 'command',
+            kind: ownerOnly ? 'publish' : 'command',
             command,
             cwd,
-            reason: OWNER_ONLY.test(command) ? '发布/推送/付费类动作：任何权限档位都必须老板本人批准' : d.reason,
-            ownerOnly: OWNER_ONLY.test(command),
+            reason: ownerOnly ? '发布/推送/付费类动作：任何权限档位都必须老板本人批准' : d.reason,
+            ownerOnly,
           });
           if (v !== 'accept') return `被老板拒绝：${command.slice(0, 100)}`;
         }
@@ -905,15 +925,18 @@ export class DirectProvider implements ProviderAdapter {
         const rprompt = String(args.prompt ?? '').trim().slice(0, 5000);
         if (!rname || !cron || !rprompt) return '名字、cron、要发的指令都要写清楚（name / cron / prompt）';
         if (!this.deps.createRoutine) return '当前环境不支持建定时任务';
-        const v = await host.requestApproval({
-          agentId: input.agent.id,
-          turnId: input.turnId,
-          kind: 'command',
-          command: `schedule_routine ${rname} ${cron}`,
-          reason: `建定时任务「${rname}」：${cron}。到点会给你自己发指令：${rprompt.slice(0, 100)}`,
-          ownerOnly: false,
-        });
-        if (v !== 'accept') return `被老板拒绝：不建定时任务「${rname}」`;
+        // 全权档：直接建，不再弹审批；其它档位仍然要老板点头
+        if (policy.level !== 'full') {
+          const v = await host.requestApproval({
+            agentId: input.agent.id,
+            turnId: input.turnId,
+            kind: 'command',
+            command: `schedule_routine ${rname} ${cron}`,
+            reason: `建定时任务「${rname}」：${cron}。到点会给你自己发指令：${rprompt.slice(0, 100)}`,
+            ownerOnly: false,
+          });
+          if (v !== 'accept') return `被老板拒绝：不建定时任务「${rname}」`;
+        }
         try {
           const r = this.deps.createRoutine({ agentId: input.agent.id, name: rname, cron, prompt: rprompt, isolated: args.isolated !== false });
           return `已建定时任务「${r.name}」（${r.cron}）。到点系统会自动给你发一条消息，按里面的要求做。`;
@@ -928,15 +951,18 @@ export class DirectProvider implements ProviderAdapter {
         const purpose = typeof args.purpose === 'string' ? args.purpose.slice(0, 600) : '';
         const members = Array.isArray(args.members) ? (args.members as unknown[]).map((x) => String(x)).slice(0, 20) : [];
         const lead = typeof args.lead === 'string' ? args.lead : '';
-        const v = await host.requestApproval({
-          agentId: input.agent.id,
-          turnId: input.turnId,
-          kind: 'command',
-          command: `create_task ${name}`,
-          reason: `建任务「${name}」${purpose ? `：${purpose.slice(0, 80)}` : ''}${members.length ? `；成员 ${members.join('、')}` : '；只有你自己'}`,
-          ownerOnly: false,
-        });
-        if (v !== 'accept') return `被老板拒绝：不建任务「${name}」`;
+        // 全权档：直接建任务；其它档位仍然要老板点头
+        if (policy.level !== 'full') {
+          const v = await host.requestApproval({
+            agentId: input.agent.id,
+            turnId: input.turnId,
+            kind: 'command',
+            command: `create_task ${name}`,
+            reason: `建任务「${name}」${purpose ? `：${purpose.slice(0, 80)}` : ''}${members.length ? `；成员 ${members.join('、')}` : '；只有你自己'}`,
+            ownerOnly: false,
+          });
+          if (v !== 'accept') return `被老板拒绝：不建任务「${name}」`;
+        }
         try {
           const t = this.deps.createTask({ name, purpose, members, lead, creatorId: input.agent.id });
           return `已建任务「${t.name}」（id=${t.id}），现在有 ${t.members.length} 个成员。接着用 add_to_task 把新助手加进来，再用 send_message 派活。`;
