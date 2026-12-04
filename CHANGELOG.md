@@ -8,6 +8,57 @@
 
 ---
 
+## v0.1.2 · 2026-12-04 · 修复工具调用第二轮 422（missing field `type`）
+
+### 现象
+
+对话正常，但只要模型调用工具（如 `list_dir`），下一轮请求就报：
+
+```
+模型接口 HTTP 422：{"error":{"message":"Failed to deserialize the JSON body into the target type:
+messages[4]: missing field `type` at line 1 column 4673", ...}}
+```
+
+索引会随历史增长变成 `[5]`、`[6]`，表现为「一用工具就坏，越聊越坏」。
+
+### 根因（已用真实请求复现验证）
+
+- 流式解析里聚合工具调用时只建了 `{ id, function: { name, arguments } }`，**漏了 `type: 'function'`**（`direct.ts` 的 SSE 聚合处）。
+- 下一轮把这批 `tool_calls` 原样塞回 `messages` 发给 DeepSeek；它的 Rust 后端反序列化要求 `tool_calls[].type` 必填，缺了就整体 422 拒收。
+- 非流式分支拿到的是服务端完整字段，所以 v0.1.1 加流式输出后才暴露，属于回归。
+
+反查证据（对 `api.deepseek.com` 发构造请求）：
+
+| 构造的消息 | 返回 |
+|---|---|
+| `tool_calls:[{id,function:{...}}]`（无 type） | **422 missing field `type`**（与线上一致） |
+| 同样但带 `type:'function'` | 200 |
+| content 为对象而非字符串 | 422 `content should be a string or a list`（不同的错，可排除） |
+
+### 修复
+
+| 文件 | 改动 |
+|---|---|
+| `studio/src/backend/providers/direct.ts` | ① `ToolCall` 增加可选 `type` 字段并注释原因；② SSE 聚合时初始化 `type: 'function'`；③ 聚合结果 map 时强制补 `type: 'function'`；④ 回传 `messages` 时统一走 `normalizeToolCall()`（补 `type`、`id`，并把 `arguments` 保证为字符串）；⑤ 不再直接回传服务端原始 `msg.tool_calls` |
+
+### 验证（真实执行过）
+
+- `npm run build:node`：通过
+- `npm run typecheck`：通过
+- `npm test`：47 项全部通过
+- **真机复现验证**：用同一套设置与真实历史跑 `runTurn`，让模型调 `list_dir`：
+  - 修复前：第二轮 422
+  - 修复后：第 1 轮 200、第 2 轮 200，工具事件 `tool-started`/`tool-completed` 正常，模型基于结果给出回答
+- 抓包核对回传体：`"tool_calls":[{"id":"call_00_...","type":"function","function":{"name":"list_dir","arguments":"{\"path\": \"D:/mybot\"}"}}]`
+- 打包 `Bot Studio-0.1.2-x64.exe` 并发布到 GitHub Release
+
+### 未做 / 未验证
+
+- 只用 DeepSeek（`deepseek-flash`）验证；其它 OpenAI 兼容服务的工具调用未逐个回归。
+- 未做全新安装后的界面级实测（仅后端链路验证 + 打包核对）。
+
+---
+
 ## v0.1.1 · 2026-12-04 · 聊天体验对齐 Trae（图片/多行/思考/停止/插队/审批档位）
 
 ### 1. 输入框上传图片，并真正传给模型

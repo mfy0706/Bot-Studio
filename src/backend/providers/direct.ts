@@ -49,7 +49,22 @@ export interface DirectDeps {
 /** 接口原样的工具调用 */
 interface ToolCall {
   id: string;
+  /** 必须是 'function'：少这个字段，部分 OpenAI 兼容服务（如 DeepSeek）会 422 拒收整个请求 */
+  type?: string;
   function: { name: string; arguments: string };
+}
+
+/** 回传给模型前把工具调用补成标准形状：type 必填，arguments 必须是字符串 */
+function normalizeToolCall(c: ToolCall, i: number) {
+  const args = c.function?.arguments as unknown;
+  return {
+    id: c.id || `call_${i}`,
+    type: 'function',
+    function: {
+      name: c.function?.name ?? '',
+      arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}),
+    },
+  };
 }
 
 // 发布 / 付费 / 推送：任何档位都不自动放行，只有老板能批。
@@ -110,7 +125,7 @@ export class DirectProvider implements ProviderAdapter {
       if (content) final.push(content);
       if (!calls.length) break;
 
-      messages.push({ role: 'assistant', content: content || null, tool_calls: msg.tool_calls });
+      messages.push({ role: 'assistant', content: content || null, tool_calls: calls.map((c, i) => normalizeToolCall(c, i)) });
       for (const c of calls) {
         const result = await this.#runTool(input, host, onEvent, policy, c);
         messages.push({ role: 'tool', tool_call_id: c.id, content: result });
@@ -553,7 +568,7 @@ export class DirectProvider implements ProviderAdapter {
       if (Array.isArray(d.tool_calls)) {
         for (const tc of d.tool_calls) {
           const i = typeof tc.index === 'number' ? tc.index : calls.length;
-          const cur = (calls[i] ??= { id: '', function: { name: '', arguments: '' } });
+          const cur = (calls[i] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
           if (tc.id) cur.id = tc.id;
           if (tc.function?.name) cur.function.name += tc.function.name;
           if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
@@ -573,7 +588,13 @@ export class DirectProvider implements ProviderAdapter {
     }
     if (buf.trim()) onLine(buf.trim());
 
-    const tool_calls = calls.filter((c) => c.function.name).map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
+    const tool_calls = calls
+      .filter((c) => c.function.name)
+      .map((c, i) => ({
+        id: c.id || `call_${i}`,
+        type: 'function',
+        function: { name: c.function.name, arguments: c.function.arguments },
+      }));
     return {
       choices: [{ message: { content: content || null, tool_calls: tool_calls.length ? tool_calls : undefined } }],
       usage,
