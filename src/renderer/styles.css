@@ -657,7 +657,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 /* 浏览器常驻宿主：on = 整页显示；bg = 留在后台（助手在用），不抢老板的页面 */
 .browser-host { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .browser-host.on { padding: 10px 12px 12px; }
-.browser-host.bg { position: absolute; left: 0; top: 0; width: 960px; height: 640px; opacity: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.browser-host.bg { position: absolute; inset: 0; opacity: 0; pointer-events: none; z-index: 0; overflow: hidden; }
 
 /* 状态标签：不依赖 antd Tag 默认配色（浅色主题下曾渲染成黑块） */
 .state-tag { border: 0 !important; font-size: 11.5px !important; line-height: 18px !important; padding: 0 7px !important; margin: 0 !important; }
