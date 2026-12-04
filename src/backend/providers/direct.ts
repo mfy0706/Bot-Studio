@@ -14,6 +14,10 @@ export interface DirectDeps {
   settings: () => Settings;
   sharedRoot: string;
   resolveAgent: (agentIdOrName: string) => { id: string } | undefined;
+  /** 团队名单（写进系统提示，让助手知道能找谁讨论） */
+  teammates?: () => Array<{ name: string; description?: string }>;
+  /** 建定时任务（每周例会之类），由 Studio 注入 */
+  createRoutine?: (input: { agentId: string; name: string; cron: string; prompt: string; isolated?: boolean }) => { id: string; name: string; cron: string };
   /** 技能与记忆（读写该 agent 工作区里的 MEMORY.md / skills） */
   /** 内置浏览器（没开就返回 null） */
   browser?: () => BrowserExec | null;
@@ -175,7 +179,22 @@ export class DirectProvider implements ProviderAdapter {
       '9. 学到可复用的事实（流程、口径、踩过的坑、客户偏好）时，用 knowledge_write 记进你自己的知识库；下次遇到同类问题先用 knowledge_search 查，别重复踩。',
       '10. 老板给的是一句模糊需求（比如「做个塔防游戏」）时，先当项目经理，不要闷头自己干：\n   a) 先判断要不要组队；一个人能干的就直接干。\n   b) 要组队：先用 list_tasks 看有没有现成任务；没有就 create_task，你自己当负责人（lead 填自己）。\n   c) 每个角色先想清楚三件事：它具体交付什么、需要什么技能、用哪个模型。不要千篇一律地复制同一段规则——策划、程序、美术的规矩必须不一样。\n   d) create_agent 建人（skills 参数里写这个角色专属的最小技能，别抄通用模板）→ add_to_task 加进任务 → send_message 派第一个活（写清交付物和验收标准）。\n   e) 建完就把活派出去，你自己负责盯进度和验收，不要把别人的活也干了。',
       '11. 要在网页上做事（查资料、填表、点按钮）：先用 browser_open 打开，再用 browser_read / browser_snapshot 看页面，然后用 browser_click / browser_type 操作；每一步都基于刚读到的内容，不要凭印象点。',
+      '12. 遇到复杂、跨专业或有风险的问题，先和队友讨论再动手：用 send_message 一次说清「问题是什么、你倾向怎么办、需要对方判断哪一点」，并设 expects_reply=true。',
+      '13. 讨论必须收敛：同一个问题最多两轮往返；不要互相客套，不要只回"同意"，要么给结论，要么明确反对并说理由。',
+      '14. 讨论结束必须落成三句话——「结论 / 谁来做 / 怎么算做完（验收标准）」；然后各自执行，做完回给发起人。',
+      '15. 同一件事不要重复开话题；队友没回时先做自己能做的部分，不要空等。',
+      '16. 老板说「你们讨论一下 / 让底下的人讨论 / 开个会」时，必须真的发起多人讨论：给至少两位相关队友各发一条 send_message（expects_reply=true），写清议题和要他们回答的具体问题；不许自己一个人自问自答，也不许只问一个人就当作开过会。',
+      '17. 开会必须出纪要：讨论收齐后写一份报告到工作区 docs/会议纪要-YYYY-MM-DD-<主题>.md，固定四块——议题、各人观点、结论、待办（谁做/何时完成/验收标准），然后把结论回给老板。',
+      '18. 老板要「每周开会 / 定期报告」时，用 schedule_routine 建定时任务（cron 按本机时区，如 0 9 * * 1 = 每周一 09:00），prompt 里写清议题、要问哪些队友、报告落到哪个路径。',
     ];
+    const mates = (this.deps.teammates?.() ?? []).filter((m) => m.name && m.name.trim() && m.name.trim() !== a.name);
+    if (mates.length) {
+      rules.push(
+        '',
+        '团队里还有这些队友（需要时用 send_message，to 填名字）：',
+        ...mates.slice(0, 20).map((m) => `- ${m.name}${m.description ? `：${m.description.replace(/\s+/g, ' ').slice(0, 60)}` : ''}`),
+      );
+    }
     const kb = this.deps.knowledge?.promptBlock(input.agent);
     return kb ? `${rules.join('\n')}\n\n${kb}` : rules.join('\n');
   }
@@ -496,6 +515,23 @@ export class DirectProvider implements ProviderAdapter {
           },
         },
       },
+      {
+        type: 'function',
+        function: {
+          name: 'schedule_routine',
+          description: '给自己建一个定时任务（例如每周例会、每日巡检）。到点系统会自动给你发一条消息，你按消息里的要求去做。',
+          parameters: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '任务名，例如「每周例会」' },
+              cron: { type: 'string', description: '5 段 cron，按本机时区。例如 0 9 * * 1 = 每周一 09:00；0 18 * * 5 = 每周五 18:00' },
+              prompt: { type: 'string', description: '到点发给你的指令：写清议题、要问哪些队友、报告落到哪个路径、验收标准' },
+              isolated: { type: 'boolean', description: 'true = 每次在新线程里跑，不污染当前对话（默认 true）' },
+            },
+            required: ['name', 'cron', 'prompt'],
+          },
+        },
+      },
     ];
   }
 
@@ -677,6 +713,8 @@ export class DirectProvider implements ProviderAdapter {
         return '看现有任务';
       case 'spawn_thread':
         return `开子线程「${String(args.title)}」`;
+      case 'schedule_routine':
+        return `建定时任务「${String(args.name)}」${args.cron ? `（${String(args.cron)}）` : ''}`;
       case 'browser_open':
         return `打开网页 ${String(args.url).slice(0, 100)}`;
       case 'browser_read':
@@ -823,6 +861,28 @@ export class DirectProvider implements ProviderAdapter {
         const all = kb.list(cwd);
         if (!all.length) return '知识库还是空的';
         return all.map((e, i) => `${i + 1}. ${e.title}（更新于 ${e.updatedAt.slice(0, 10)}，命中 ${e.hits} 次）`).join('\n');
+      }
+      case 'schedule_routine': {
+        const rname = String(args.name ?? '').trim().slice(0, 60);
+        const cron = String(args.cron ?? '').trim().slice(0, 100);
+        const rprompt = String(args.prompt ?? '').trim().slice(0, 5000);
+        if (!rname || !cron || !rprompt) return '名字、cron、要发的指令都要写清楚（name / cron / prompt）';
+        if (!this.deps.createRoutine) return '当前环境不支持建定时任务';
+        const v = await host.requestApproval({
+          agentId: input.agent.id,
+          turnId: input.turnId,
+          kind: 'command',
+          command: `schedule_routine ${rname} ${cron}`,
+          reason: `建定时任务「${rname}」：${cron}。到点会给你自己发指令：${rprompt.slice(0, 100)}`,
+          ownerOnly: false,
+        });
+        if (v !== 'accept') return `被老板拒绝：不建定时任务「${rname}」`;
+        try {
+          const r = this.deps.createRoutine({ agentId: input.agent.id, name: rname, cron, prompt: rprompt, isolated: args.isolated !== false });
+          return `已建定时任务「${r.name}」（${r.cron}）。到点系统会自动给你发一条消息，按里面的要求做。`;
+        } catch (e) {
+          return `建定时任务失败：${(e as Error).message.slice(0, 200)}`;
+        }
       }
       case 'create_task': {
         const name = String(args.name ?? '').trim().slice(0, 60);

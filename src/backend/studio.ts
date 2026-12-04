@@ -67,6 +67,12 @@ function buildAgentRules(duty: string): string {
     '4. 交付前自己验一遍。没验证过的，不要说「已完成」。',
     '5. 做不了、没把握、范围变大，先问老板（ask_owner），不要自作主张。',
     '6. 不说大话。做不到就明说做不到，不要用漂亮话糊过去。',
+    '7. 复杂、跨专业或有风险的事，先找队友讨论（send_message + expects_reply=true），把「问题、你的倾向、要对方判断什么」一次说清；最多两轮，不要客套空转。',
+    '8. 讨论必须收敛成三句话：「结论 / 谁来做 / 怎么算做完（验收标准）」，然后各自执行，做完回给发起人。',
+    '9. 队友没回时，先推进自己能做的部分，不要空等；同一件事不要重复开话题。',
+    '10. 老板说「讨论一下 / 让底下人讨论 / 开个会」时，必须真的给至少两位队友发消息（send_message + expects_reply=true），不许一个人自问自答。',
+    '11. 开会必须出纪要：写到工作区 docs/会议纪要-YYYY-MM-DD-<主题>.md，含议题、各人观点、结论、待办（谁做/何时/验收标准），再把结论回给老板。',
+    '12. 老板要定期开会/报告时，用 schedule_routine 建 cron 定时任务，prompt 写清议题、要问谁、报告路径。',
   ].join('\n');
 }
 
@@ -174,6 +180,8 @@ export class Studio {
         settings: () => this.settings.get(),
         sharedRoot: this.paths.sharedRoot,
         resolveAgent: (id) => this.#resolveAgent(id),
+        teammates: () => this.agents.list().map((a) => ({ name: a.name, description: a.description })),
+        createRoutine: (r) => this.routines.save({ ...r, enabled: true }),
         knowledge: this.knowledge,
         knowledgeBase: { write: (ws, input) => this.kb.write(ws, input), search: (ws, q, n) => this.kb.search(ws, q, n), list: (ws) => this.kb.list(ws), remove: (ws, id) => this.kb.remove(ws, id) },
         browser: () => this.browser,
