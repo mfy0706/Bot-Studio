@@ -197,6 +197,15 @@ export class MailboxStore {
     this.db.run('UPDATE messages SET thread_id = ? WHERE id = ?', threadId, messageId);
   }
 
+  /** 助手之间的沟通记录（发送者是某个助手，不是老板/系统/自动化），按时间倒序 */
+  listTeamMessages(limit = 500): Message[] {
+    const rows = this.db.all<{ json: string }>(
+      "SELECT json FROM messages WHERE author_kind = 'agent' AND sender_agent_id IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?",
+      Math.max(1, Math.min(2_000, limit)),
+    );
+    return rows.map((r) => JSON.parse(r.json) as Message);
+  }
+
   /** 记录一条不进队列的消息（agent 的回答、系统提示、老板的直接留言） */
   recordMessage(m: { id?: string; agentId: string; threadId?: string; author: AuthorKind; senderAgentId?: string; text: string; replyToMessageId?: string }): Message {
     const message: Message = {

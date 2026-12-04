@@ -13,7 +13,7 @@ import type { AgentView, Channel, PendingItem, Thread } from '@shared/types';
 import { accessLabel, useT } from '../i18n';
 import { avatarColor } from '../avatarColor';
 
-export type IconKey = 'agents' | 'channels' | 'library' | 'workflow' | 'browser' | 'schedule' | 'plugins' | 'routines' | 'queue' | 'terminal' | 'drivers' | 'global';
+export type IconKey = 'agents' | 'channels' | 'library' | 'workflow' | 'browser' | 'schedule' | 'plugins' | 'team' | 'routines' | 'queue' | 'terminal' | 'drivers' | 'global';
 export type SideSection = 'agents' | 'channels' | 'library';
 export type LibraryScope = { kind: 'all' | 'recent' | 'unfiled'; agentId?: undefined } | { kind: 'agent'; agentId: string };
 
@@ -177,6 +177,7 @@ export function ConversationList(props: Props) {
         <Icon k="plugins" active={activeIcon} onIcon={onIcon} title={t('nav.plugins')}><AppstoreOutlined /></Icon>
         <Icon k="workflow" active={activeIcon} onIcon={onIcon} title={t('nav.workflow')}><NodeIndexOutlined /></Icon>
         <Icon k="schedule" active={activeIcon} onIcon={onIcon} title={t('nav.schedule')}><CalendarOutlined /></Icon>
+        <Icon k="team" active={activeIcon} onIcon={onIcon} title={t('nav.team')}><MessageOutlined /></Icon>
         <Icon k="queue" active={activeIcon} onIcon={onIcon} title={t('app.queue')}><UnorderedListOutlined /></Icon>
         <Icon k="terminal" active={activeIcon} onIcon={onIcon} title={t('app.terminal')}><CodeOutlined /></Icon>
         <Icon k="browser" active={activeIcon} onIcon={onIcon} title={t('nav.browser')}><GlobalOutlined /></Icon>

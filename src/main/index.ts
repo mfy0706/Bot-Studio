@@ -37,6 +37,7 @@ const METHODS = new Set<ApiMethod>([
   'agents.duplicate', 'agents.groups.list', 'agents.groups.create', 'agents.groups.rename', 'agents.groups.delete',
   'workflows.list', 'workflows.get', 'workflows.create', 'workflows.save', 'workflows.delete', 'workflows.run', 'workflows.runs',
   'workflows.templates', 'workflows.instantiate',
+  'team.messages',
 ]);
 
 let logFile: string | null = null;

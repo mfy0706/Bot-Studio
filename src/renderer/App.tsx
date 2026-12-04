@@ -18,6 +18,7 @@ import { AgentSettings } from './components/AgentSettings';
 import { SettingsPage, type SettingsTab } from './components/SettingsPage';
 import { WorkflowPage } from './components/WorkflowPage';
 import { SchedulePage } from './components/SchedulePage';
+import { TeamLogPage } from './components/TeamLogPage';
 import { PluginsPanel } from './components/PluginsPanel';
 import { CreateAgentView } from './components/CreateAgentView';
 import { OnboardingWizard } from './components/OnboardingWizard';
@@ -387,6 +388,10 @@ function AppShell() {
 
   const select = (agentId: string, tid: string) => {
     setSelectedId(agentId);
+    // 不管当前在浏览器/设置/日程/插件/沟通哪个页面，点左侧助手都回到聊天看它
+    setSection('agents');
+    setView('chat');
+    setSettingsTab(null);
     if (tid) setThreadId(tid);
     else setThreadId(threadsByAgent[agentId]?.[0]?.id ?? null);
   };
@@ -417,8 +422,8 @@ function AppShell() {
       err(e);
     }
   };
-  const iconToTab: Partial<Record<IconKey, PanelTab | 'workflow' | 'schedule' | 'plugins' | 'global'>> = { agents: 'agent', channels: 'agent', library: 'agent', workflow: 'workflow', schedule: 'schedule', plugins: 'plugins', routines: 'routines', queue: 'queue', terminal: 'terminal', global: 'global' };
-  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
+  const iconToTab: Partial<Record<IconKey, PanelTab | 'workflow' | 'schedule' | 'plugins' | 'team' | 'global'>> = { agents: 'agent', channels: 'agent', library: 'agent', workflow: 'workflow', schedule: 'schedule', plugins: 'plugins', team: 'team', routines: 'routines', queue: 'queue', terminal: 'terminal', global: 'global' };
+  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : view === 'team' ? 'team' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
   const onIcon = (k: IconKey | null) => {
     if (!k) return setPanelTab(null);
     // 「驱动与模型」= 服务商：整页显示，不用右侧窄面板
@@ -429,6 +434,7 @@ function AppShell() {
     if (target === 'workflow') return setView('workflow');
     if (target === 'schedule') return setView('schedule');
     if (target === 'plugins') return setView('plugins');
+    if (target === 'team') return setView('team');
     if (target === 'global') return setView('settings');
     setView('chat');
     setPanelTab(target);
@@ -444,6 +450,7 @@ function AppShell() {
   const showChat = view === 'chat';
   const showPanel = showChat && panelTab !== null;
   // 工作流 / 插件是整页视图：左侧只留图标条，不显示任务栏
+  // 沟通记录页也保留助手列表：老板在上面看完对话，点任意助手就能直接回到聊天
   const compactLeft = view === 'workflow' || view === 'plugins' || view === 'schedule' || view === 'settings';
 
   return (
@@ -478,6 +485,8 @@ function AppShell() {
               <section className="main browser-main"><BrowserPanel expanded /></section>
             ) : view === 'workflow' ? (
               <WorkflowPage onBack={() => setView('chat')} />
+            ) : view === 'team' ? (
+              <TeamLogPage agents={agents} onBack={() => setView('chat')} />
             ) : view === 'schedule' ? (
               <SchedulePage
                 agents={agents}

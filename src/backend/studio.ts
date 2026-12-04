@@ -1242,6 +1242,21 @@ export class Studio {
         const tpl = this.plugins.workflowTemplate(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 0);
         return this.workflows.create({ title: tpl.title, nodes: tpl.nodes, edges: tpl.edges });
       }
+      case 'team.messages': {
+        // 所有助手之间的沟通：只列 sender 是助手的消息（老板/系统/自动化的不算）
+        const limit = typeof args[0] === 'number' ? args[0] : 500;
+        const names = new Map(this.agents.list().map((a) => [a.id, a.name]));
+        return this.mailbox.listTeamMessages(limit).map((m) => ({
+          id: m.id,
+          at: m.at,
+          fromId: m.senderAgentId ?? '',
+          fromName: names.get(m.senderAgentId ?? '') ?? m.senderAgentId ?? '（已删除的助手）',
+          toId: m.agentId,
+          toName: names.get(m.agentId) ?? '（已删除的助手）',
+          text: m.text,
+          threadId: m.threadId,
+        }));
+      }
       default:
         throw new Error(`未知方法：${String(method)}`);
     }

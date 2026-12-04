@@ -250,6 +250,10 @@ test('agent 互发消息：A 派活给 B，B 的回答自动回到 A 的队列',
   assert.match(back.answer ?? '', /收到测试的回复/);
   const aMsgs = studio.mailbox.listMessages(a.id);
   assert.ok(aMsgs.some((m) => m.author === 'agent' && m.senderAgentId === b.id && /README 检查完毕/.test(m.text)), 'B 的原话要进 A 的对话');
+  // 沟通记录页：能一次看到所有助手之间互发的消息，且带收发双方的名字
+  const team = (await studio.handle('team.messages', [500])) as Array<{ fromName: string; toName: string; text: string }>;
+  assert.ok(team.some((m) => m.fromName === '头头' && m.toName === '测试' && /请检查 README/.test(m.text)), '应看到 头头 → 测试');
+  assert.ok(team.some((m) => m.fromName === '测试' && m.toName === '头头' && /检查完毕/.test(m.text)), '应看到 测试 → 头头');
   // 不许无限乒乓：等一会儿后调用次数固定、没有新投递
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(model.requests.length, 4, '模型只应被调用 4 次');

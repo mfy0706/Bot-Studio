@@ -713,6 +713,12 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .data-dir-path { font-size: 11.5px; color: var(--muted); margin-top: 4px; word-break: break-all; max-width: 520px; }
 .data-dir-actions { display: flex; gap: 8px; flex: 0 0 auto; align-self: center; }
 
+/* ===== 沟通记录：助手之间互发的消息 ===== */
+.team-log { padding: 14px 18px 40px; overflow: auto; min-height: 0; }
+.team-row { border: 1px solid var(--line); border-radius: 10px; background: var(--bg-card); padding: 8px 12px; margin-bottom: 10px; }
+.team-row-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.team-row-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; color: var(--text); max-height: 240px; overflow: auto; }
+
 /* 浮层必须是实色：antd 6 的浮层在深色下会透出下面的内容 */
 .ant-select-dropdown,
 .ant-dropdown-menu,

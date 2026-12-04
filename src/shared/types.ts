@@ -98,8 +98,19 @@ export interface Message {
   attachments?: AttachmentMeta[];
 }
 
-export type DeliveryStatus = 'queued' | 'starting' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled';
+/** 助手之间的一条沟通（给「沟通记录」页看）：谁是发送者、谁收到的、说了什么 */
+export interface TeamMessageView {
+  id: string;
+  at: string;
+  fromId: string;
+  fromName: string;
+  toId: string;
+  toName: string;
+  text: string;
+  threadId?: string;
+}
 
+export type DeliveryStatus = 'queued' | 'starting' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled';
 export interface Delivery {
   id: string;
   agentId: string;
@@ -558,7 +569,8 @@ export type ApiMethod =
   | 'agents.duplicate'
   | 'agents.groups.list' | 'agents.groups.create' | 'agents.groups.rename' | 'agents.groups.delete'
   | 'workflows.list' | 'workflows.get' | 'workflows.create' | 'workflows.save' | 'workflows.delete' | 'workflows.run' | 'workflows.runs'
-  | 'workflows.templates' | 'workflows.instantiate';
+  | 'workflows.templates' | 'workflows.instantiate'
+  | 'team.messages';
 
 // ===== 推给界面的事件 =====
 export type StudioEvent =
