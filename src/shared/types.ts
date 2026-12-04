@@ -196,7 +196,7 @@ export interface TransferManifest {
 
 export interface ChatItem {
   id: string;
-  kind: 'message' | 'tool' | 'approval' | 'prompt' | 'error' | 'system';
+  kind: 'message' | 'tool' | 'approval' | 'prompt' | 'error' | 'system' | 'thinking';
   turnId?: string;
   author?: AuthorKind;
   senderAgentId?: string;
@@ -207,6 +207,8 @@ export interface ChatItem {
   toolName?: string;
   toolSummary?: string;
   toolOk?: boolean;
+  // thinking: 模型的内部思考过程 / reasoning
+  thinkingDone?: boolean;
   // pending
   pending?: PendingItem;
 }
@@ -218,9 +220,11 @@ export interface TurnInput {
   agent: AgentConfig;
   text: string;
   /** 之前消息的摘要，用于新开会话时的交接 */
-  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  history: Array<{ role: 'user' | 'assistant'; text: string; attachments?: AttachmentMeta[] }>;
   resumeSessionId?: string;
   signal: AbortSignal;
+  /** 本条用户消息携带的附件（图片、PDF 等） */
+  attachments?: AttachmentMeta[];
 }
 
 export type ProviderEvent =
@@ -486,6 +490,8 @@ export interface SendMessageInput {
   text: string;
   expectsReply?: boolean;
   replyToMessageId?: string;
+  /** 附件的本地绝对路径数组，后端会复制进共享目录并做 sha256 校验 */
+  attachments?: string[];
 }
 export interface PendingResponse {
   decision?: 'accept' | 'decline';
@@ -502,6 +508,12 @@ export interface StudioApi {
   call<T = unknown>(method: ApiMethod, args?: unknown[]): Promise<IpcResult<T>>;
   /** 系统"选择文件夹"对话框；取消返回 null */
   pickFolder(): Promise<IpcResult<string | null>>;
+  /** 系统"选择文件"对话框；默认允许图片 + 多文件；取消返回空数组 */
+  pickFiles(filters?: { name: string; extensions: string[] }[]): Promise<IpcResult<string[]>>;
+  /** 读图片为 data URL（预览用）；非图片或未授权返回 null */
+  readFileData(p: string): Promise<IpcResult<{ dataUrl: string; size: number } | null>>;
+  /** 拖拽文件的真实路径 */
+  filePath(file: File): string;
   /** 用系统默认程序打开文件 */
   openPath(p: string): Promise<IpcResult<null>>;
   /** 在文件管理器里定位 */

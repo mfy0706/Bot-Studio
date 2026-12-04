@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Empty, Input, Tooltip } from 'antd';
-import { SendOutlined, PauseCircleOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined } from '@ant-design/icons';
-import type { AgentView, ChatItem, PendingItem } from '@shared/types';
+import { Dropdown, Empty, Input, Tooltip } from 'antd';
+import {
+  SendOutlined, StopOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined,
+  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined,
+} from '@ant-design/icons';
+import type { AccessLevel, AgentView, ChatItem, PendingItem } from '@shared/types';
 import { accessLabel, providerLabel, useT } from '../i18n';
+import { api, errorText } from '../api';
 import { PendingCard } from './PendingCard';
 import { MermaidCard } from './MermaidCard';
 import { Avatar } from './ConversationList';
@@ -15,12 +19,14 @@ interface Props {
   onTogglePanel: () => void;
   onComposerPlus: () => void;
   onNewThread: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, attachments?: string[], front?: boolean) => void;
   onRespond: (requestId: string, resp: Record<string, unknown>) => void;
   onInterrupt: () => void;
+  onAccess: (access: AccessLevel) => void;
 }
 
 type Block = { kind: 'text'; text: string } | { kind: 'code'; lang: string; text: string } | { kind: 'mermaid'; text: string };
+type Draft = { path: string; name: string; dataUrl?: string };
 
 /** 把正文按 ``` 围栏切块：mermaid 单独渲染成卡片，其余代码块灰底 */
 function splitBlocks(src: string): Block[] {
@@ -38,10 +44,15 @@ function splitBlocks(src: string): Block[] {
   return out;
 }
 
-export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onComposerPlus, onNewThread, onSend, onRespond, onInterrupt }: Props) {
+const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
+
+export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onComposerPlus, onNewThread, onSend, onRespond, onInterrupt, onAccess }: Props) {
   const t = useT();
   const [text, setText] = useState('');
   const [stick, setStick] = useState(true);
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [dragging, setDragging] = useState(false);
   const scroll = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -64,13 +75,54 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
     return { messages: msgs, stepsByTurn: steps };
   }, [items]);
 
+  const working = agent?.status === 'working';
+  const busy = agent?.status !== 'idle';
+  const canSend = Boolean(text.trim()) || drafts.length > 0;
+
   if (!agent) return <div className="main"><div className="chat-head" /><div className="chat-scroll"><Empty className="center-empty" description={t('app.select')} /></div><div className="composer" /></div>;
 
-  const submit = () => {
-    const v = text.trim();
-    if (!v) return;
-    onSend(v);
+  const addFiles = async (paths: string[]) => {
+    if (!paths.length) return;
+    const next: Draft[] = [];
+    for (const p of paths) {
+      const d: Draft = { path: p, name: baseName(p) };
+      if (IMAGE_RE.test(p)) {
+        try {
+          const r = await api.readFileData(p);
+          if (r?.dataUrl) d.dataUrl = r.dataUrl;
+        } catch { /* 预览失败不影响发送 */ }
+      }
+      next.push(d);
+    }
+    setDrafts((cur) => [...cur, ...next.filter((n) => !cur.some((c) => c.path === n.path))]);
+  };
+
+  const pick = async () => {
+    try {
+      await addFiles(await api.pickFiles());
+    } catch (e) {
+      console.error(errorText(e));
+    }
+  };
+
+  const submit = (front: boolean) => {
+    if (!canSend) return;
+    onSend(text.trim(), drafts.map((d) => d.path), front);
     setText('');
+    setDrafts([]);
+  };
+
+  const accessMenu = {
+    items: (['ask', 'workspace', 'full'] as AccessLevel[]).map((k) => ({
+      key: k,
+      label: (
+        <div className="access-item">
+          <div className="access-t">{accessLabel(k)}{agent.access === k ? <CheckOutlined className="access-ok" /> : null}</div>
+          <div className="access-d">{t(`access.${k}.help`)}</div>
+        </div>
+      ),
+    })),
+    onClick: ({ key }: { key: string }) => onAccess(key as AccessLevel),
   };
 
   return (
@@ -81,7 +133,12 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
         <span className="sub">· {agent.title || accessLabel(agent.access)}</span>
         <Tooltip title={t('app.newThread')}><button className="icon-btn" style={{ width: 26, height: 26 }} onClick={onNewThread}><PlusOutlined /></button></Tooltip>
         <div className="right">
-          <span className="model-badge"><span className="lv">{accessLabel(agent.access)}</span>{providerLabel(agent.provider)}{agent.model ? ` · ${agent.model}` : ''}</span>
+          <Dropdown menu={accessMenu} trigger={['click']} placement="bottomRight">
+            <button className="access-btn" title={t('agent.access')}>
+              <SafetyOutlined />{accessLabel(agent.access)}<DownOutlined style={{ fontSize: 10 }} />
+            </button>
+          </Dropdown>
+          <span className="model-badge">{providerLabel(agent.provider)}{agent.model ? ` · ${agent.model}` : ''}</span>
           <Tooltip title={t('chat.split')}><button className={`icon-btn ${panelOpen ? 'active' : ''}`} onClick={onTogglePanel}><ColumnWidthOutlined /></button></Tooltip>
         </div>
       </header>
@@ -98,6 +155,7 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
           if (it.kind === 'error') return <div key={it.id} className="sys-row error">{it.text}</div>;
           if (it.kind === 'system') return <div key={it.id} className="sys-row compact-note">{it.text}</div>;
           if (it.kind === 'approval' || it.kind === 'prompt') return <div key={it.id} className="sys-row"><pre>{it.text}</pre></div>;
+          if (it.kind === 'thinking') return <ThinkingBlock key={it.id} item={it} live={working && !it.thinkingDone} />;
           const mine = it.author === 'user' || it.author === 'automation';
           const isLast = messages[messages.length - 1]?.id === it.id;
           const streaming = it.author === 'agent' && agent.status === 'working' && isLast;
@@ -113,37 +171,126 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
               <div className={`msg-body ${streaming ? 'streaming' : ''}`}>
                 {splitBlocks(it.text ?? '').map((b, i) => b.kind === 'text' ? <span key={i}>{b.text}</span> : b.kind === 'code' ? <pre key={i} className="code">{b.text}</pre> : <MermaidCard key={i} code={b.text} />)}
               </div>
-              {it.attachments && it.attachments.length > 0 && (
-                <div className="att-row">
-                  {it.attachments.map((a) => (
-                    <div key={a.id} className="att"><FileTextOutlined /><span>{a.name}</span><span className="size">{a.size > 1024 ? `${Math.round(a.size / 1024)} KB` : `${a.size} B`}</span></div>
-                  ))}
-                </div>
-              )}
-              {steps.length > 0 && <Steps steps={steps} />}
+              {it.attachments && it.attachments.length > 0 && <AttachmentRow items={it.attachments.map((a) => ({ path: a.relativePath, name: a.name, size: a.size }))} />}
+              {steps.length > 0 && <Steps steps={steps} live={streaming} />}
             </div>
           );
         })}
         {pending.map((p) => <PendingCard key={p.requestId} item={p} onRespond={onRespond} />)}
       </div>
-      <div className="composer">
-        <Tooltip title={t('panel.agent')}><button className="round-btn" onClick={onComposerPlus}><PlusOutlined /></button></Tooltip>
-        <Input
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={t('chat.sendTo', { name: agent.name })}
-          onPressEnter={(e) => { if (!e.shiftKey) { e.preventDefault(); submit(); } }}
-        />
-        <Tooltip title={agent.status === 'working' ? t('chat.interrupt') : t('chat.noTurn')}>
-          <button className="round-btn" disabled={agent.status !== 'working'} onClick={onInterrupt}><PauseCircleOutlined /></button>
-        </Tooltip>
-        <button className="send-btn" disabled={!text.trim()} onClick={submit}><SendOutlined /></button>
+      <div
+        className={`composer ${dragging ? 'dragging' : ''}`}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            setDragging(true);
+          }
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          const paths = Array.from(e.dataTransfer?.files ?? []).map((f) => api.filePath(f)).filter(Boolean);
+          void addFiles(paths);
+        }}
+      >
+        {drafts.length > 0 && (
+          <div className="attach-row">
+            {drafts.map((d) => (
+              <div key={d.path} className="attach-chip" title={d.name}>
+                {d.dataUrl ? <img src={d.dataUrl} alt={d.name} /> : <FileTextOutlined />}
+                <span className="attach-name">{d.name}</span>
+                <button className="attach-x" onClick={() => setDrafts((cur) => cur.filter((x) => x.path !== d.path))}><CloseOutlined /></button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="composer-line">
+          <Tooltip title={t('chat.addImage')}><button className="round-btn" onClick={() => void pick()}><PictureOutlined /></button></Tooltip>
+          <Tooltip title={t('panel.agent')}><button className="round-btn" onClick={onComposerPlus}><PlusOutlined /></button></Tooltip>
+          <Input.TextArea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={t('chat.sendTo', { name: agent.name })}
+            autoSize={{ minRows: 1, maxRows: 10 }}
+            onPressEnter={(e) => {
+              if (!e.shiftKey) {
+                e.preventDefault();
+                submit(false);
+              }
+            }}
+          />
+          {busy ? (
+            <>
+              <Tooltip title={t('chat.interruptTip')}>
+                <button className="stop-btn" onClick={onInterrupt}><StopOutlined /></button>
+              </Tooltip>
+              <Tooltip title={t('chat.queueTip')}>
+                <button className="send-btn ghost" disabled={!canSend} onClick={() => submit(false)}><SendOutlined /></button>
+              </Tooltip>
+              <Tooltip title={t('chat.jumpTip')}>
+                <button className="send-btn jump" disabled={!canSend} onClick={() => submit(true)}><ThunderboltOutlined /></button>
+              </Tooltip>
+            </>
+          ) : (
+            <button className="send-btn" disabled={!canSend} onClick={() => submit(false)}><SendOutlined /></button>
+          )}
+        </div>
+        {dragging && <div className="drop-hint">{t('chat.dropHint')}</div>}
       </div>
     </section>
   );
 }
 
-function Steps({ steps }: { steps: ChatItem[] }) {
+/** 思考过程：流式时展开，结束后收起；点标题可手动开合 */
+function ThinkingBlock({ item, live }: { item: ChatItem; live: boolean }) {
+  const t = useT();
+  const [manual, setManual] = useState<boolean | null>(null);
+  const open = manual ?? live;
+  return (
+    <div className={`think ${live ? 'live' : ''}`}>
+      <button className="think-head" onClick={() => setManual(!open)}>
+        {live ? <LoadingOutlined /> : <span className="think-dot" />}
+        <span>{live ? t('chat.thinking') : t('chat.thought')}</span>
+        {open ? <DownOutlined /> : <RightOutlined />}
+      </button>
+      {open && <pre className="think-body">{item.text}</pre>}
+    </div>
+  );
+}
+
+/** 消息里的附件：图片直接显示缩略图，其他显示文件名 */
+function AttachmentRow({ items }: { items: Array<{ path: string; name: string; size: number }> }) {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const out: Record<string, string> = {};
+      for (const it of items) {
+        if (!IMAGE_RE.test(it.name)) continue;
+        try {
+          const r = await api.readFileData(it.path);
+          if (r?.dataUrl) out[it.path] = r.dataUrl;
+        } catch { /* 忽略单张失败 */ }
+      }
+      if (alive) setUrls(out);
+    })();
+    return () => { alive = false; };
+  }, [items]);
+  return (
+    <div className="att-row">
+      {items.map((a) =>
+        urls[a.path] ? (
+          <a key={a.path} className="att-img" href={urls[a.path]} target="_blank" rel="noreferrer" title={a.name}><img src={urls[a.path]} alt={a.name} /></a>
+        ) : (
+          <div key={a.path} className="att"><FileTextOutlined /><span>{a.name}</span><span className="size">{a.size > 1024 ? `${Math.round(a.size / 1024)} KB` : `${a.size} B`}</span></div>
+        ),
+      )}
+    </div>
+  );
+}
+
+function Steps({ steps, live }: { steps: ChatItem[]; live: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const done = steps.filter((s) => s.toolOk !== undefined).length;
@@ -152,7 +299,7 @@ function Steps({ steps }: { steps: ChatItem[] }) {
     <>
       <div className="meta">
         <span className="steps" onClick={() => setOpen((o) => !o)}>{open ? <DownOutlined /> : <RightOutlined />}{t('chat.steps', { n: steps.length })}{failed ? <span style={{ color: 'var(--red)' }}>· {failed} 失败</span> : null}</span>
-        <span>{done < steps.length ? '进行中…' : ''}</span>
+        <span>{live || done < steps.length ? t('chat.running') : ''}</span>
       </div>
       {open && (
         <div className="steps-list">

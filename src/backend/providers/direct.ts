@@ -85,8 +85,11 @@ export class DirectProvider implements ProviderAdapter {
     const policy = new Policy(input.agent, this.deps.sharedRoot);
     const sys = this.#systemPrompt(input);
     const messages: Array<Record<string, unknown>> = [{ role: 'system', content: sys }];
-    for (const h of input.history.slice(-12)) messages.push({ role: h.role, content: h.text });
-    messages.push({ role: 'user', content: input.text });
+    for (const h of input.history.slice(-12)) {
+      const atts = (h.attachments ?? []).map((a) => `[附件 ${a.name}]`).join('');
+      messages.push({ role: h.role, content: atts ? `${h.text}\n${atts}` : h.text });
+    }
+    messages.push({ role: 'user', content: this.#userContent(input) });
 
     const tools = this.#toolSpecs();
     const final: string[] = [];
@@ -94,7 +97,7 @@ export class DirectProvider implements ProviderAdapter {
 
     for (let round = 0; round < s.maxToolRounds; round++) {
       input.signal.throwIfAborted();
-      const data = await this.#chat(s, model, messages, tools, input.signal);
+      const data = await this.#chat(s, model, messages, tools, input.signal, onEvent);
       if (data.usage) {
         usage.inputTokens += Number(data.usage.prompt_tokens ?? 0);
         usage.outputTokens += Number(data.usage.completion_tokens ?? 0);
@@ -104,10 +107,7 @@ export class DirectProvider implements ProviderAdapter {
       if (!msg) throw new Error('接口返回里没有 choices[0].message');
       const content = typeof msg.content === 'string' ? msg.content : '';
       const calls: ToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-      if (content) {
-        final.push(content);
-        onEvent({ type: 'text-delta', delta: content });
-      }
+      if (content) final.push(content);
       if (!calls.length) break;
 
       messages.push({ role: 'assistant', content: content || null, tool_calls: msg.tool_calls });
@@ -118,6 +118,28 @@ export class DirectProvider implements ProviderAdapter {
       if (input.signal.aborted) break;
     }
     return { answer: final.join('\n\n') || '（模型没有返回文字）', interrupted: input.signal.aborted };
+  }
+
+  /** 用户消息内容：有图片就转成 OpenAI 多模态格式（image_url + base64），其余附件写成路径说明 */
+  #userContent(input: TurnInput): string | Array<Record<string, unknown>> {
+    const atts = input.attachments ?? [];
+    if (!atts.length) return input.text;
+    const images = atts.filter((a) => (a.mimeType ?? '').startsWith('image/'));
+    const others = atts.filter((a) => !(a.mimeType ?? '').startsWith('image/'));
+    const fileNote = others.length ? `\n\n【随消息附带的文件】\n${others.map((a) => `- ${a.name}（${a.relativePath}）`).join('\n')}` : '';
+    const text = `${input.text}${fileNote}`.trim();
+    if (!images.length) return text;
+
+    const parts: Array<Record<string, unknown>> = [];
+    if (text) parts.push({ type: 'text', text });
+    for (const img of images) {
+      const abs = path.join(this.deps.sharedRoot, 'transfers', img.relativePath);
+      if (!fs.existsSync(abs)) continue;
+      const b64 = fs.readFileSync(abs).toString('base64');
+      const mime = img.mimeType || 'image/png';
+      parts.push({ type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } });
+    }
+    return parts.length ? parts : text;
   }
 
   #systemPrompt(input: TurnInput): string {
@@ -461,20 +483,101 @@ export class DirectProvider implements ProviderAdapter {
     ];
   }
 
-  async #chat(s: Settings, model: string, messages: unknown[], tools: unknown[], signal: AbortSignal) {
+  /**
+   * 调模型。优先走 SSE 流式：正文逐字推给界面，reasoning_content（思考）也实时推。
+   * 服务端不支持流（没有 event-stream）时，退回一次性 JSON，行为跟以前一致。
+   */
+  async #chat(
+    s: Settings,
+    model: string,
+    messages: unknown[],
+    tools: unknown[],
+    signal: AbortSignal,
+    onEvent: (e: ProviderEvent) => void,
+  ) {
     const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.directApiKey}` },
-      body: JSON.stringify({ model, messages, tools, tool_choice: 'auto' }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
+      body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', stream: true }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
     });
-    const text = await r.text();
-    if (!r.ok) throw new Error(`模型接口 HTTP ${r.status}：${text.slice(0, 300)}`);
-    try {
-      return JSON.parse(text) as { choices?: Array<{ message?: { content?: unknown; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
-    } catch {
-      throw new Error(`模型接口返回的不是 JSON：${text.slice(0, 200)}`);
+    if (!r.ok) {
+      const text = await r.text().catch(() => '');
+      throw new Error(`模型接口 HTTP ${r.status}：${text.slice(0, 300)}`);
     }
+    const ctype = r.headers.get('content-type') ?? '';
+    if (!r.body || !ctype.includes('event-stream')) {
+      const text = await r.text();
+      let data: { choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown; tool_calls?: ToolCall[] } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw new Error(`模型接口返回的不是 JSON：${text.slice(0, 200)}`);
+      }
+      const msg = data.choices?.[0]?.message;
+      const reasoning = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '';
+      if (reasoning) onEvent({ type: 'reasoning-delta', delta: reasoning });
+      if (typeof msg?.content === 'string' && msg.content) onEvent({ type: 'text-delta', delta: msg.content });
+      return data;
+    }
+
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let content = '';
+    const calls: ToolCall[] = [];
+    let usage: { prompt_tokens?: number; completion_tokens?: number } | undefined;
+
+    const onLine = (line: string) => {
+      if (!line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      let j: {
+        choices?: Array<{ delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown; tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      try {
+        j = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      if (j.usage) usage = j.usage;
+      const d = j.choices?.[0]?.delta;
+      if (!d) return;
+      const reasoning = typeof d.reasoning_content === 'string' ? d.reasoning_content : typeof d.reasoning === 'string' ? d.reasoning : '';
+      if (reasoning) onEvent({ type: 'reasoning-delta', delta: reasoning });
+      if (typeof d.content === 'string' && d.content) {
+        content += d.content;
+        onEvent({ type: 'text-delta', delta: d.content });
+      }
+      if (Array.isArray(d.tool_calls)) {
+        for (const tc of d.tool_calls) {
+          const i = typeof tc.index === 'number' ? tc.index : calls.length;
+          const cur = (calls[i] ??= { id: '', function: { name: '', arguments: '' } });
+          if (tc.id) cur.id = tc.id;
+          if (tc.function?.name) cur.function.name += tc.function.name;
+          if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+        }
+      }
+    };
+
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        onLine(buf.slice(0, nl).trim());
+        buf = buf.slice(nl + 1);
+      }
+    }
+    if (buf.trim()) onLine(buf.trim());
+
+    const tool_calls = calls.filter((c) => c.function.name).map((c, i) => ({ ...c, id: c.id || `call_${i}` }));
+    return {
+      choices: [{ message: { content: content || null, tool_calls: tool_calls.length ? tool_calls : undefined } }],
+      usage,
+    };
   }
 
   async #runTool(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void, policy: Policy, c: ToolCall): Promise<string> {

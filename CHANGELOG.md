@@ -1,0 +1,147 @@
+# 修改日志（CHANGELOG）
+
+> 用途：记录 Bot Studio 每一次功能改动，方便日后定位、对比与回滚。
+> 规则：**只记录真实发生的事**。没做的、没验证的，必须写明「未做/未验证」。
+> 硬性约定（自 2026-12-04 起）：**每次动手改代码前，先把将被修改的文件复制到
+> `.backup/<yyyyMMdd-HHmmss>-<一句话说明>/`（保留原相对路径）**，再开始编辑；
+> 改完在本文件顶部加记录。回滚办法见文末。
+
+---
+
+## v0.1.1 · 2026-12-04 · 聊天体验对齐 Trae（图片/多行/思考/停止/插队/审批档位）
+
+### 1. 输入框上传图片，并真正传给模型
+
+| 文件 | 改动 |
+|---|---|
+| `studio/src/main/index.ts` | 新增 IPC `studio:pick-files`（选图片/文件）、`studio:read-file-data`（读成 data URL 供预览）；后者只允许「界面选过的文件」或「数据目录内的附件」，防止变成任意文件读取 |
+| `studio/src/preload/index.cts` | 暴露 `pickFiles` / `readFileData` / `filePath`（拖拽取真实路径） |
+| `studio/src/shared/types.ts` | `StudioApi` 增加上述三个方法；`SendMessageInput.attachments`、`TurnInput.attachments` |
+| `studio/src/renderer/api.ts` | 三个方法的渲染进程封装 |
+| `studio/src/renderer/components/ChatView.tsx` | 图片按钮、拖拽上传、缩略图预览、逐张删除 |
+| `studio/src/backend/studio.ts` | `chat.send` 允许「只有附件、没有文字」；附件仍走 `transfers` 复制 + sha256 校验 |
+| `studio/src/backend/providers/direct.ts` | 用户消息组装成 OpenAI 多模态格式 `[{type:'text'},{type:'image_url',image_url:{url:'data:...'}}]`；历史消息里的附件降级为 `[附件 文件名]` |
+| `studio/src/backend/transfers.ts` | MIME 表补 `.bmp` |
+
+### 2. 输入框支持多行
+
+- `ChatView.tsx`：`Input` 改为 `Input.TextArea`，`autoSize={{minRows:1,maxRows:10}}`。
+- Enter 发送、Shift+Enter 换行（原逻辑保留，只换了控件）。
+- `styles.css`：`.composer` 改为纵向布局，新增 `.composer-line`、`.attach-row` 等。
+
+### 3. 思考过程 / 操作步骤可视化
+
+| 文件 | 改动 |
+|---|---|
+| `studio/src/shared/types.ts` | `ChatItem.kind` 增加 `'thinking'`，增加 `thinkingDone` |
+| `studio/src/backend/providers/direct.ts` | `#chat` 改为 **SSE 流式**：`stream:true`，逐行解析 `data:`；`delta.content` → `text-delta`，`delta.reasoning_content` / `delta.reasoning` → `reasoning-delta`；服务端不返回 `event-stream` 时自动退回一次性 JSON |
+| `studio/src/backend/runtime.ts` | `#onProviderEvent` 处理 `reasoning-delta`，按 `ci-reason-<turnId>` 聚合；正文开始输出时把思考块标记 `thinkingDone`；回合结束时统一收尾 |
+| `studio/src/renderer/components/ChatView.tsx` | 新增 `ThinkingBlock`（流式时展开、结束后自动收起、可手动开合）；工具步骤仍按回合折叠为「N 个步骤」 |
+
+### 4. 停止按钮
+
+- `ChatView.tsx`：助手 `working` / `waiting` 时显示红色「停止」（`StopOutlined`），调用 `chat.interrupt`。
+- `runtime.ts`：中断不再报红色错误，改为一条灰色提示「这一轮被中断（上下文已保留）」。
+
+### 5. 插队（排队语义对齐 Trae）
+
+| 位置 | 行为 |
+|---|---|
+| 输入框「排队发送」 | 普通入队，当前回合跑完再接 |
+| 输入框「插队 ⚡」 | 新消息排到队首（`mailbox.reorder`），并立即 `runtime.interrupt` 当前回合 |
+| 右侧队列面板 | 排队中的条目可「置顶」「上移」（`queue.reorder`） |
+
+- `studio/src/backend/studio.ts`：`chat.send` 新增 `front:true` 分支。
+- `studio/src/backend/runtime.ts`：**上下文不丢**——被中断时，已流出的半截回答会以「（这条回答被中断，后续按老板的新指令继续）」落库，下一轮历史里仍能看到。
+- `studio/src/renderer/components/QueuePanel.tsx`：置顶/上移按钮。
+- `studio/src/renderer/App.tsx`：`send(text, attachments, front)`，发送后立即刷新会话，自己的消息马上可见（后端原本不为「自己发的消息」推 chat-item）。
+
+### 6. 权限审批档位
+
+- `ChatView.tsx`：右上角新增权限下拉（对齐 Trae 的三种模式）：
+  - 先询问（手动审批）
+  - 仅工作区（工作区内自动放行，越界才问）
+  - 全权（完全访问；发布/付费类动作仍只有老板能批）
+- `App.tsx`：切换后调 `agents.update { access }`。
+- 审批卡片沿用已有 `PendingCard.tsx`（允许一次 / 拒绝），未改动其逻辑。
+
+### 7. 文案与样式
+
+- `studio/src/renderer/i18n.ts`：新增 `chat.addImage / queueTip / jumpTip / dropHint / thinking / thought / running`、`queue.top / up / jumpLabel / jumpWhere`；`chat.sendTo` 补充操作提示。
+- `studio/src/renderer/styles.css`：`.composer-line`、`.attach-row/.attach-chip`、`.att-img`、`.think*`、`.access-btn/.access-item`、`.stop-btn`、`.send-btn.ghost/.jump`。
+
+### 版本与打包
+
+- `studio/package.json`、`studio/package-lock.json`：版本 `0.1.0` → **`0.1.1`**。
+- 产物：`studio/release/Bot Studio-0.1.1-x64.exe`（165.3 MB，2026-12-04 16:52 生成，FileVersion = 0.1.1）。
+- 打包命令（**必须是离线方式**，见下方「踩坑记录」）：
+
+```powershell
+cd e:\AIxiangmu\bot\studio
+$env:BOT_UPDATE_URL='https://example.com/updates'
+npx electron-builder --win --publish never --config.electronDist="e:\AIxiangmu\bot\studio\node_modules\electron\dist"
+```
+
+### 踩坑记录（2026-12-04）
+
+1. **直接用 `npm run dist` 会失败**：脚本里是 `--publish always`，会尝试上传更新包；更新地址是占位值 `https://example.com/updates`，必然失败。本地打包应改用 `--publish never`。
+2. **第一次打包报 `read ECONNRESET`**：electron-builder 去下载 Electron 45.5.0 运行时被网络重置。
+   解决：加 `--config.electronDist="...\node_modules\electron\dist"`，直接复用本机已有且版本一致的运行时，全程离线。
+3. 打包**没有代码签名证书**，exe 未签名，Windows SmartScreen 会提示「未知发布者」。
+4. 打包时日志里 `duplicate dependency references` 是 electron-builder 的提示，不影响产物，未处理。
+
+### 验证记录（真实执行过）
+
+- `npm run build`：通过（tsc + vite）
+- `npm run typecheck`：通过
+- `npm test`：47 项全部通过
+- 用演示数据 `--data-dir` 启动并截图：聊天头部、权限下拉、输入区、发送按钮布局正常
+- `electron-builder --win --publish never --config.electronDist=...`：**退出码 0**，生成 0.1.1 安装包并核对版本号
+
+### 本次「未做 / 未验证」——不要当成已完成
+
+1. 安装包只在本机生成，**没有上传到任何更新服务器**，也没有发给任何人。
+2. 流式解析只按 OpenAI 兼容的 SSE 规范实现；各家私有格式（Claude CLI 等）未逐个真机验证。
+3. 思考内容能否出现，取决于模型是否返回 `reasoning_content`（如 DeepSeek / GLM 深度思考模型）；不返回的模型不会显示思考块。
+4. 图片能否被「看懂」取决于模型是否支持视觉输入；纯文本模型会收到图片但无法理解。
+5. 剪贴板粘贴图片（Ctrl+V）未实现，只支持按钮选择与拖拽。
+6. 0.1.1 安装包只验证了「打出来、版本号对」，**没有做全新安装后的功能实测**。
+
+---
+
+## 回滚办法
+
+当前项目**不是 git 仓库**，所以没有自动 diff。回滚以本日志 + `.backup` 快照为准：
+
+1. 本次改动前的文件快照：无（改动前未做快照，这一点如实说明）。
+   本次改动**之后**的可运行状态快照在：
+   `.backup/20261204-162222-chat-ux-vision/`（13 个源文件，保留原相对路径）。
+2. 要回滚某一次改动：按下表把对应文件整份替换回去（若下次已做备份，则从对应 `.backup/<时间戳>-<名字>/` 取）。
+3. 回滚后必须重新执行：`npm run build`、`npm run typecheck`、`npm test`。
+
+以后每次改动都应：
+1. 改动前把要动的文件复制到 `.backup/<yyyyMMdd-HHmmss>-<一句话说明>/`；
+2. 在本文件顶部加一条新记录（含改动文件、验证结果、未验证项）。
+
+---
+
+## 记录模板（复制使用）
+
+```md
+## vX.Y.Z · YYYY-MM-DD · 一句话说明
+
+### 改了什么
+- 文件：具体改动
+
+### 验证
+- [ ] npm run build
+- [ ] npm run typecheck
+- [ ] npm test
+- [ ] 界面实测（怎么测的、看到什么）
+
+### 未做 / 未验证
+- ...
+
+### 回滚
+- 改动前快照：.backup/<时间戳>-<名字>/
+```

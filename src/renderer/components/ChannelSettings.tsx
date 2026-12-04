@@ -1,5 +1,5 @@
 // 任务设置：名称/称号/描述/指令/浏览器/记忆/自动化/文件夹/新对话/压缩上下文/删除历史/成员与负责人。
-// 布局参照 OpenBot 的 ChannelEditor；"浏览器"这一项我们的成员暂时没有浏览器能力，如实标注未接入。
+// 任务设置；"浏览器"这一项我们的成员暂时没有浏览器能力，如实标注未接入。
 import { useEffect, useMemo, useState } from 'react';
 import { App as AntApp, Avatar as AntAvatar, Button, Drawer, Input, Popconfirm, Select, Switch, Tag } from 'antd';
 import { CrownOutlined, DeleteOutlined, FolderOutlined, PlusOutlined } from '@ant-design/icons';

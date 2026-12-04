@@ -67,6 +67,13 @@ function flushLogs() {
 let studio: Studio | null = null;
 let win: BrowserWindow | null = null;
 
+/** 界面通过"选择文件"对话框拿到的路径才允许读回（用于图片预览/发给模型） */
+const allowedReadPaths = new Set<string>();
+const IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.gif': 'image/gif', '.bmp': 'image/bmp',
+};
+
 // ===== 内置浏览器桥：助手的浏览器工具 → 界面里的 <webview> =====
 type BrowserReply = { ok: boolean; data?: unknown; error?: string };
 const browserPending = new Map<string, (r: BrowserReply) => void>();
@@ -397,6 +404,48 @@ async function bootstrap() {
   ipcMain.handle('studio:pick-folder', async (event) => {    if (!trusted(event.senderFrame?.url)) return { ok: false, error: '来源不受信任' };
     const r = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     return { ok: true, data: r.canceled ? null : (r.filePaths[0] ?? null) };
+  });
+
+  ipcMain.handle('studio:pick-files', async (event, filters: unknown) => {
+    if (!trusted(event.senderFrame?.url)) return { ok: false as const, error: '来源不受信任' };
+    const defaultFilters = [
+      { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
+      { name: '所有文件', extensions: ['*'] },
+    ];
+    const r = await dialog.showOpenDialog({
+      properties: ['openFile', 'multiSelections'],
+      filters: Array.isArray(filters) && filters.length ? (filters as { name: string; extensions: string[] }[]) : defaultFilters,
+    });
+    const files = r.canceled ? [] : r.filePaths;
+    for (const f of files) allowedReadPaths.add(path.resolve(f));
+    return { ok: true as const, data: files };
+  });
+
+  // 读回图片（data URL）：只允许「界面选过的文件」和「数据目录里的附件」，避免变成任意文件读取
+  ipcMain.handle('studio:read-file-data', async (event, p: unknown) => {
+    if (!trusted(event.senderFrame?.url)) return { ok: false as const, error: '来源不受信任' };
+    const raw = typeof p === 'string' ? p : '';
+    if (!raw) return { ok: false as const, error: '缺少路径' };
+    let abs = path.resolve(raw);
+    // 聊天里的附件传的是相对 transfers 根目录的路径
+    if (!fs.existsSync(abs) && studio) {
+      const cand = path.join(studio.paths.transfersRoot, raw);
+      if (fs.existsSync(cand)) abs = cand;
+    }
+    const mime = IMAGE_MIME[path.extname(abs).toLowerCase()];
+    if (!mime) return { ok: true as const, data: null };
+    const underData = studio ? path.relative(studio.paths.dataDir, abs) : '..';
+    const inData = underData && !underData.startsWith('..') && !path.isAbsolute(underData);
+    if (!allowedReadPaths.has(abs) && !inData) return { ok: false as const, error: '这个文件没有授权读取' };
+    try {
+      const st = fs.statSync(abs);
+      if (!st.isFile()) return { ok: false as const, error: '不是文件' };
+      if (st.size > 20 * 1024 * 1024) return { ok: false as const, error: '图片太大（>20MB）' };
+      const b64 = fs.readFileSync(abs).toString('base64');
+      return { ok: true as const, data: { dataUrl: `data:${mime};base64,${b64}`, size: st.size } };
+    } catch (e) {
+      return { ok: false as const, error: (e as Error).message };
+    }
   });
 
   ipcMain.handle('studio:call', async (event, method: unknown, args: unknown) => {    if (!studio) return { ok: false as const, error: '后端尚未启动' };

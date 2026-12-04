@@ -1,5 +1,5 @@
 // 插件页：两个来源——「已安装」（本地，可启停）与「市场」（服务器端索引，点安装才下载）。
-// 布局参考 OpenBot 市场的页签 + 搜索 + 卡片网格 + 列表⇄详情，代码与资源全部自己写。
+// 布局：页签 + 搜索 + 卡片网格 + 列表⇄详情。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App as AntApp, Button, Empty, Input, Spin, Switch, Tabs, Tag } from 'antd';
 import { ArrowLeftOutlined, CloudDownloadOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';

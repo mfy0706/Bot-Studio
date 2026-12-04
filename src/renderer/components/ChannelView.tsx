@@ -1,4 +1,4 @@
-// 任务对话：左边消息流，右边抽屉式"任务设置"（对应 OpenBot 的频道页）。
+// 任务对话：左边消息流，右边抽屉式"任务设置"。
 import { useMemo, useState } from 'react';
 import { Avatar as AntAvatar, Button, Input, Select, Tooltip } from 'antd';
 import { CrownOutlined, SendOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';

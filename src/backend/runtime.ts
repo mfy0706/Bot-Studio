@@ -200,25 +200,33 @@ export class Runtime {
         }
       }
       const summary = readSummary(this.deps.db, threadId);
-      const history = this.deps.mailbox.listMessages(agent.id, this.historyLimit * 2, threadId)
+      const history: Array<{ role: 'user' | 'assistant'; text: string; attachments?: Message['attachments'] }> = this.deps.mailbox.listMessages(agent.id, this.historyLimit * 2, threadId)
         .filter((m) => (m.author === 'user' || m.author === 'agent' || m.author === 'automation') && m.id !== message.id)
         .slice(-this.historyLimit)
-        .map((m) => ({ role: m.author === 'agent' ? ('assistant' as const) : ('user' as const), text: m.text }));
+        .map((m) => ({ role: m.author === 'agent' ? ('assistant' as const) : ('user' as const), text: m.text, attachments: m.attachments }));
       if (summary) history.unshift({ role: 'user' as const, text: `【更早的对话要点，已压缩 ${summary.dropped} 条】\n${summary.summary}` });
-      const out = await provider.runTurn({ turnId, threadId, agent, text: message.text, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal }, host, onEvent);
+      const out = await provider.runTurn({ turnId, threadId, agent, text: message.text, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal, attachments: message.attachments }, host, onEvent);
       answer = out.answer;
       sessionId = out.sessionId;
       if (out.interrupted) status = 'interrupted';
     } catch (e) {
-      status = controller.signal.aborted ? 'interrupted' : 'failed';
-      error = (e as Error).message;
-      answer = controller.signal.aborted ? '（这一轮被中断）' : '';
+      const aborted = controller.signal.aborted;
+      status = aborted ? 'interrupted' : 'failed';
+      error = aborted ? '这一轮被中断' : (e as Error).message;
+      answer = aborted ? '（这一轮被中断）' : '';
     } finally {
       this.active.delete(agent.id);
       this.deps.attention.cancelAgent(agent.id, status === 'interrupted' ? '回合被中断' : '回合结束');
     }
 
     if (sessionId) this.deps.agents.bindSession(threadId, agent.provider, sessionId, agent.model);
+
+    // 思考块收尾（正常结束/被中断都要收起）
+    const thinkItem = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-reason-${turnId}`);
+    if (thinkItem && !thinkItem.thinkingDone) this.updateChat(agent.id, { ...thinkItem, thinkingDone: true });
+
+    // 被中断时把已经流出来的半截回答落库：这样下一轮（插队）仍能看到上文，不会"断片"
+    const partialText = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-text-${turnId}`)?.text?.trim() ?? '';
 
     // 结算：回合终态 + 投递终态 + agent 回答，同一事务
     const answerMessageId = newId('msg');
@@ -229,10 +237,15 @@ export class Runtime {
       if (status === 'completed' && answer) {
         this.deps.mailbox.recordMessage({ id: answerMessageId, agentId: agent.id, threadId, author: 'agent', text: answer, replyToMessageId: message.id });
       }
-      if (error) this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'system', text: `错误：${error}` });
+      if (status === 'interrupted' && partialText && partialText !== '（这一轮被中断）') {
+        this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'agent', text: `${partialText}\n\n（这条回答被中断，后续按老板的新指令继续）`, replyToMessageId: message.id });
+      }
+      if (error && status === 'failed') this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'system', text: `错误：${error}` });
     });
-    if (status !== 'completed') {
-      this.pushChat(agent.id, { kind: 'error', turnId, author: 'system', text: error ?? '回合被中断' });
+    if (status === 'failed') {
+      this.pushChat(agent.id, { kind: 'error', turnId, author: 'system', text: error ?? '回合失败' });
+    } else if (status === 'interrupted') {
+      this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: '这一轮被中断（上下文已保留）' });
     }
 
     // agent 互回：只在对方明确"期待回复"时，把回答送回去；回复消息本身不再期待回复（防止无限乒乓）。
@@ -260,11 +273,24 @@ export class Runtime {
         this.deps.agents.bindSession(this.deps.agents.ensureThread(agent.id), agent.provider, e.sessionId, agent.model);
         break;
       case 'text-delta': {
+        // 开始输出正文 = 思考结束；把思考块收起来
+        const thinkId = `ci-reason-${turnId}`;
+        const list0 = this.chatItems.get(agent.id) ?? [];
+        const think = list0.find((x) => x.id === thinkId);
+        if (think && !think.thinkingDone) this.updateChat(agent.id, { ...think, thinkingDone: true });
         const id = `ci-text-${turnId}`;
         const list = this.chatItems.get(agent.id) ?? [];
         const prev = list.find((x) => x.id === id);
         if (prev) this.updateChat(agent.id, { ...prev, text: (prev.text ?? '') + e.delta });
         else this.pushChat(agent.id, { id, kind: 'message', turnId, author: 'agent', text: e.delta });
+        break;
+      }
+      case 'reasoning-delta': {
+        const id = `ci-reason-${turnId}`;
+        const list = this.chatItems.get(agent.id) ?? [];
+        const prev = list.find((x) => x.id === id);
+        if (prev) this.updateChat(agent.id, { ...prev, text: (prev.text ?? '') + e.delta, thinkingDone: false });
+        else this.pushChat(agent.id, { id, kind: 'thinking', turnId, author: 'agent', text: e.delta, thinkingDone: false });
         break;
       }
       default:

@@ -1,5 +1,5 @@
 // 资料库：把助手工作区里的文件汇总成一处（所有文件 / 最近 / 未归档 / 按智能体 / 搜索）。
-// 交互参照 OpenBot 的资料库：网格/列表切换、点开文件、在文件夹中显示、归档。
+// 资料库：网格/列表切换、点开文件、在文件夹中显示、归档。
 import { useMemo, useState } from 'react';
 import { App as AntApp, Button, Dropdown, Empty, Segmented, Spin } from 'antd';
 import {

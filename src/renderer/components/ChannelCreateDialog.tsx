@@ -1,5 +1,5 @@
 // 新建任务（频道）：选名称 → 勾助手 → 选本地文件夹 → 指定负责人 → 创建。
-// 对应 OpenBot 的 ChannelCreateDialog，但按你的要求把"本地文件夹"提前到创建时就能选。
+// 创建任务：把"本地文件夹"提前到创建时就能选。
 import { useEffect, useMemo, useState } from 'react';
 import { App as AntApp, Avatar as AntAvatar, Button, Checkbox, Input, Modal, Select, Tag } from 'antd';
 import { FolderOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';

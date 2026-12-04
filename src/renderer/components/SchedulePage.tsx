@@ -1,4 +1,4 @@
-// 日程：月历视图 + 每次运行的备注（对齐 OpenBot 的 Schedule）。
+// 日程：月历视图 + 每次运行的备注。
 // 数据来自 routines.calendar：已有运行（含备注）+ 每个任务的下一次计划。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App as AntApp, Avatar as AntAvatar, Button, Drawer, Input, Modal, Popconfirm, Select, Switch } from 'antd';

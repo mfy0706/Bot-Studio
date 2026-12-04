@@ -1,5 +1,5 @@
 // 工作流：一张画布图（节点 + 连线），按拓扑顺序执行。
-// 模型参照 OpenBot 的 workflow：节点有类型和字段，边有方向；执行是逐节点传值。
+// 数据模型：节点有类型和字段，边有方向；执行是逐节点传值。
 // 这一版真实能跑的节点：文本/提示词/LLM/输出/便签；其余类型（智能体/图片/条件/审批）执行时明确报"未接入"，不假装成功。
 import type { Workflow, WorkflowEdge, WorkflowNode, WorkflowRun, WorkflowRunStep, WorkflowStroke } from '../shared/types.js';
 import { asOptionalString, asString } from '../shared/utils.js';

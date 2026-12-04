@@ -1,4 +1,4 @@
-// 工作流画布：对标 OpenBot 的 Workflows 页。
+// 工作流画布：拖节点、连线、缩放、自动整理。
 // 工具：选择 / 平移 / 画笔 / 便签 / 形状 / 文本 / 搜索；左下缩放、适应、整理、小地图；右侧属性面板。
 // 真能跑的节点：文本/提示词/LLM/输出/便签；智能体/图片/条件/审批运行时会明确报"未接入"。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

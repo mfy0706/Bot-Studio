@@ -1,11 +1,15 @@
 // preload：只暴露两个能力——call(method, args) 与 onEvent(cb)。界面拿不到 Node、拿不到 ipcRenderer。
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 
 export type IpcResult = { ok: true; data: unknown } | { ok: false; error: string };
 
 contextBridge.exposeInMainWorld('studio', {
   call: (method: string, args?: unknown[]): Promise<IpcResult> => ipcRenderer.invoke('studio:call', method, args),
   pickFolder: (): Promise<IpcResult> => ipcRenderer.invoke('studio:pick-folder'),
+  pickFiles: (filters?: { name: string; extensions: string[] }[]): Promise<IpcResult> => ipcRenderer.invoke('studio:pick-files', filters),
+  readFileData: (p: string): Promise<IpcResult> => ipcRenderer.invoke('studio:read-file-data', p),
+  /** 拖拽进来的文件：拿它的真实路径（Electron 不给 File.path 了） */
+  filePath: (file: File): string => webUtils.getPathForFile(file),
   openPath: (p: string): Promise<IpcResult> => ipcRenderer.invoke('studio:open-path', p),
   revealPath: (p: string): Promise<IpcResult> => ipcRenderer.invoke('studio:reveal-path', p),
   openAgentWindow: (agentId: string): Promise<IpcResult> => ipcRenderer.invoke('studio:open-agent-window', agentId),

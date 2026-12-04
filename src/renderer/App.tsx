@@ -399,10 +399,12 @@ function AppShell() {
       err(e);
     }
   };
-  const send = async (text: string) => {
-    if (!selectedId || !text.trim()) return;
+  const send = async (text: string, attachments?: string[], front?: boolean) => {
+    if (!selectedId || (!text.trim() && !attachments?.length)) return;
     try {
-      await api.call('chat.send', { recipientAgentIds: [selectedId], threadId: threadId ?? undefined, text, expectsReply: true });
+      await api.call('chat.send', { recipientAgentIds: [selectedId], threadId: threadId ?? undefined, text, expectsReply: true, attachments, front });
+      // 立即把刚发出去的消息显示出来（后端不会为"自己发的消息"推 chat-item）
+      await refreshSelected(selectedId, threadId);
     } catch (e) {
       err(e);
     }
@@ -561,6 +563,9 @@ function AppShell() {
                 onSend={send}
                 onRespond={respond}
                 onInterrupt={() => void api.call('chat.interrupt', selectedId).catch(err)}
+                onAccess={(access) => {
+                  void api.call('agents.update', selectedId, { access }).then(() => refreshAgents()).catch(err);
+                }}
               />
             )}
             {showPanel && (

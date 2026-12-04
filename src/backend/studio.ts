@@ -839,10 +839,22 @@ export class Studio {
         const a = (args[0] ?? {}) as Record<string, unknown>;
         const ids = asStringArray(a.recipientAgentIds, 16);
         const text = asString(a.text, 100_000);
-        if (!text.trim()) throw new Error('消息不能为空');
+        const files = Array.isArray(a.attachments) && a.attachments.length ? asStringArray(a.attachments, 16) : [];
+        if (!text.trim() && !files.length) throw new Error('消息不能为空');
         const threadId = asOptionalString(a.threadId, 200);
-        const attachments = Array.isArray(a.attachments) && a.attachments.length ? this.transfers.importFiles(undefined, asStringArray(a.attachments, 16)) : undefined;
+        const attachments = files.length ? this.transfers.importFiles(undefined, files) : undefined;
         const r = this.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: ids, text, threadId, expectsReply: a.expectsReply === true, replyToMessageId: asOptionalString(a.replyToMessageId, 200), attachments });
+        // 插队：新消息排到队首；如果这个助手正在跑，先停掉当前回合，让新指令立刻接上。
+        // 上下文不丢：历史仍从消息表重建，被中断的那一轮回答也会以"已中断"落库。
+        if (a.front === true) {
+          for (const id of ids) {
+            const queued = this.mailbox.listDeliveries(id, ['queued']);
+            const mine = queued.filter((d) => r.deliveries.some((x) => x.id === d.id));
+            const rest = queued.filter((d) => !r.deliveries.some((x) => x.id === d.id));
+            if (mine.length) this.mailbox.reorder(id, [...mine, ...rest].map((d) => d.id));
+            if (this.runtime.isRunning(id)) this.runtime.interrupt(id);
+          }
+        }
         for (const id of ids) this.runtime.kick(id);
         return r;
       }

@@ -1,5 +1,5 @@
 // 自动化任务（日程）：到点给某个助手发一条消息，跑完把它的回答摘要留成一条"备注"。
-// cron 用 croner 解析；保存时先校验；每次运行都落一条 routine_runs，日历按天展示（对齐 OpenBot 的 Schedule）。
+// cron 用 croner 解析；保存时先校验；每次运行都落一条 routine_runs，日历按天展示。
 import { Cron } from 'croner';
 import type { Delivery, Routine, RoutineCalendar, RoutineRun } from '../shared/types.js';
 import { asOptionalString, asString, newId, now } from '../shared/utils.js';

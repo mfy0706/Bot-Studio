@@ -24,6 +24,24 @@ export const api = {
     if (!r.ok) throw new Error(r.error);
     return r.data;
   },
+  /** 打开系统"选择文件"对话框；默认允许图片；取消返回空数组 */
+  async pickFiles(filters?: { name: string; extensions: string[] }[]): Promise<string[]> {
+    if (!window.studio) throw new Error('window.studio 不存在');
+    const r = await window.studio.pickFiles(filters);
+    if (!r.ok) throw new Error(r.error);
+    return r.data;
+  },
+  /** 读图片为 data URL（预览用）；非图片返回 null */
+  async readFileData(p: string): Promise<{ dataUrl: string; size: number } | null> {
+    if (!window.studio) throw new Error('window.studio 不存在');
+    const r = await window.studio.readFileData(p);
+    if (!r.ok) throw new Error(r.error);
+    return r.data;
+  },
+  /** 拖拽文件的真实路径 */
+  filePath(file: File): string {
+    return window.studio?.filePath(file) ?? '';
+  },
   async openPath(p: string): Promise<void> {
     if (!window.studio) throw new Error('window.studio 不存在');
     const r = await window.studio.openPath(p);

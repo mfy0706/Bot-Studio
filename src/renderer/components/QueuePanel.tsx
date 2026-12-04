@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Button, Empty, List, Popconfirm, Switch, Tag, Typography } from 'antd';
+import { Button, Empty, List, Popconfirm, Switch, Tag, Tooltip, Typography } from 'antd';
+import { ArrowUpOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
 import type { Delivery } from '@shared/types';
 import { api, errorText } from '../api';
 import { statusLabel, statusColor, useT } from '../i18n';
@@ -36,6 +37,19 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
   if (!agentId) return <Empty description={t('queue.pick')} />;
   if (err) return <div className="sys-row error">{err}</div>;
 
+  const queuedIds = () => deliveries.filter((d) => d.status === 'queued').map((d) => d.id);
+  const toTop = async (id: string) => {
+    const q = queuedIds();
+    await api.call('queue.reorder', agentId, [id, ...q.filter((x) => x !== id)]).catch((e) => errorText(e));
+  };
+  const moveUp = async (id: string) => {
+    const q = queuedIds();
+    const i = q.indexOf(id);
+    if (i <= 0) return;
+    [q[i - 1], q[i]] = [q[i], q[i - 1]];
+    await api.call('queue.reorder', agentId, q).catch((e) => errorText(e));
+  };
+
   return (
     <div className="queue">
       <div className="queue-help">
@@ -43,6 +57,7 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
         <div className="queue-help-points">
           <span><b>{t('queue.pauseLabel')}</b>{t('queue.pauseWhere')}</span>
           <span><b>{t('queue.cancelLabel')}</b>{t('queue.cancelWhere')}</span>
+          <span><b>{t('queue.jumpLabel')}</b>{t('queue.jumpWhere')}</span>
         </div>
       </div>
       <div className={`queue-head ${paused ? 'paused' : ''}`}>
@@ -59,9 +74,17 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
               <Tag color={statusColor(d.status)}>{statusLabel(d.status)}</Tag>
               <Typography.Text ellipsis className="queue-text">{d.message ?? ''}</Typography.Text>
               {d.status === 'queued' && (
-                <Popconfirm key="c" title={t('queue.cancel')} onConfirm={() => void api.call('queue.cancel', agentId, d.id).catch((e) => errorText(e))}>
-                  <Button size="small" danger className="queue-cancel">{t('queue.cancelBtn')}</Button>
-                </Popconfirm>
+                <>
+                  <Tooltip title={t('queue.top')}>
+                    <Button size="small" type="text" icon={<VerticalAlignTopOutlined />} className="queue-jump" onClick={() => void toTop(d.id)} />
+                  </Tooltip>
+                  <Tooltip title={t('queue.up')}>
+                    <Button size="small" type="text" icon={<ArrowUpOutlined />} className="queue-jump" onClick={() => void moveUp(d.id)} />
+                  </Tooltip>
+                  <Popconfirm key="c" title={t('queue.cancel')} onConfirm={() => void api.call('queue.cancel', agentId, d.id).catch((e) => errorText(e))}>
+                    <Button size="small" danger className="queue-cancel">{t('queue.cancelBtn')}</Button>
+                  </Popconfirm>
+                </>
               )}
               {d.error && <div className="muted">{d.error}</div>}
             </div>

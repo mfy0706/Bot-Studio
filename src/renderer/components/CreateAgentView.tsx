@@ -1,4 +1,4 @@
-// 创建助手页（对齐 OpenBot 的 New agent）：先选模板 → 命名 → 写用途 → 选模型 → 创建。
+// 创建助手页：先选模板 → 命名 → 写用途 → 选模型 → 创建。
 // 不预置任何"默认助手"：名字、岗位都由老板自己定，模板只是起点。
 import { useEffect, useMemo, useState } from 'react';
 import { App as AntApp, AutoComplete, Button, Collapse, Form, Input, Select } from 'antd';

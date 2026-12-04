@@ -1,4 +1,4 @@
-// 设置（整页）：左侧导航 + 右侧内容，对齐 OpenBot 的 Settings。
+// 设置（整页）：左侧导航 + 右侧内容。
 // 服务商：国内几家 + 国外各家 CLI（Claude / ChatGPT / OpenCode / Gemini / Cursor / Grok …），
 // 装没装、登没登都按本机探测结果如实显示；没有可靠安装命令的只提示去官网，不瞎跑。
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -16,7 +16,7 @@ import { getLocale, setLocale, useT } from '../i18n';
 export type SettingsTab = 'general' | 'providers' | 'assistant' | 'appearance' | 'notifications' | 'about' | 'pending';
 type Tab = SettingsTab;
 
-/** 标志色板（照 OpenBot 的命名） */
+/** 标志色板 */
 const LOGO_COLORS: Array<{ label: string; value: string }> = [
   { label: '薰衣草紫', value: '#8b6cf6' },
   { label: '绿色', value: '#4ade80' },
@@ -30,7 +30,7 @@ const LOGO_COLORS: Array<{ label: string; value: string }> = [
   { label: '白色', value: '#ffffff' },
 ];
 
-/** OpenBot 设置里我们还没做的子页：列出来但明确标"未实现"，不放假界面 */
+/** 还没做的设置子页：列出来但明确标"未实现"，不放假界面 */
 const PENDING: Array<{ label: string; desc: string }> = [
   { label: '语音', desc: '语音输入/朗读、声音模型' },
   { label: '键盘快捷键', desc: '发送快捷键、命令面板' },
@@ -379,7 +379,7 @@ function CustomSection({ settings, onSaved }: { settings: Settings | null; onSav
   );
 }
 
-/** 本地检测 / 其他模型服务器地址 / 助手的其他文件夹（对齐 OpenBot 服务商页下半部分） */
+/** 本地检测 / 其他模型服务器地址 / 助手的其他文件夹 */
 function Extras({ settings, onSaved }: { settings: Settings | null; onSaved: () => void }) {
   const { message } = AntApp.useApp();
   const t = useT();
