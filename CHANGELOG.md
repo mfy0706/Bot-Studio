@@ -8,6 +8,47 @@
 
 ---
 
+## v0.1.3 · 2026-12-04 · 每个助手可以绑定自己的接口与模型
+
+### 背景（老板的核心要求）
+
+「助手可以使用不同的模型」——一个助手用 DeepSeek，另一个用智谱 GLM，互不影响，不能因为切换接口就串。
+
+v0.1.2 及以前的问题：助手的 `model` 是各自存的，但**接口地址与密钥是全局的**。切了接口，老助手的模型名还在，于是拿 GLM 的模型名去问 DeepSeek，报 400 `The supported API model names are …`。
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `src/shared/types.ts` | `AgentConfig` 新增 `profileId?: string`（这条助手用哪条接口；空 = 跟随当前启用）；IPC 增加 `profiles.models` |
+| `src/backend/agents.ts` | `CreateAgentInput` 增加 `profileId`，`create()` 落库 |
+| `src/backend/studio.ts` | `agents.create` / `agents.update` 接收 `profileId`；新增 `profiles.models`（按接口 id 查该接口真实可用模型，不切换启用项）；`createAgentForParent` 改为**只给新助手绑接口**，不再偷偷切换全局启用接口 |
+| `src/backend/providers/direct.ts` | 新增 `#endpoint()`：优先用助手绑定的接口（baseUrl + apiKey），没绑定才回落到当前启用的接口；模型名不匹配时把服务端英文报错翻成中文可操作提示 |
+| `src/renderer/components/CreateAgentView.tsx` | 选「内置接口」时可再选**接口**，模型下拉按该接口实时拉取；创建时带上 `profileId` |
+| `src/renderer/components/AgentSettings.tsx` | 助手设置里新增「接口」选择，模型改成下拉（可手填），保存 `profileId` |
+| `src/renderer/i18n.ts` | 新增 `create.profile`、`agent.profile`、`agent.profileHint`（中英） |
+
+### 验证（真实执行过）
+
+- `npm run typecheck`：通过
+- `npm test`：47 项全部通过
+- 用假接口拦截请求，验证路由（不花钱、不联网）：
+
+| 场景 | 实际请求地址 |
+|---|---|
+| 绑定智谱接口 + `GLM-5.3-Flash` | `https://open.bigmodel.cn/api/paas/v4/chat/completions` |
+| 绑定默认接口 + `deepseek-flash` | `https://api.deepseek.com/v1/chat/completions` |
+| 不绑接口（跟随当前启用） | `https://api.deepseek.com/v1/chat/completions` |
+| 模型与接口对不上 | 提示改为中文：「模型名和接口对不上：这个助手用的是「GLM-5.3-Flash」，但当前接口只支持 deepseek-flash, deepseek-v4-pro…」 |
+
+### 未做 / 未验证
+
+- 未在真机上实际用智谱接口跑一轮对话（只用假接口验证了路由与报错文案）。
+- 界面上「接口」下拉的显示效果未截图核对。
+- 老助手（v0.1.2 之前创建）没有 `profileId`，默认跟随当前启用接口；「架构审计员」需要手动把接口选成智谱那条才能用 GLM。
+
+---
+
 ## v0.1.2 · 2026-12-04 · 修复工具调用第二轮 422（missing field `type`）
 
 ### 现象

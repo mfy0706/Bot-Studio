@@ -38,6 +38,8 @@ export interface AgentConfig {
   instructions?: string;
   provider: ProviderId;
   model: string;
+  /** 这个助手用哪条内置接口（directProfiles 的 id）。空 = 跟随当前启用的接口 */
+  profileId?: string;
   reasoningEffort?: string;
   access: AccessLevel;
   /** 工作区目录（agent 的 cwd 与默认可写根） */
@@ -545,7 +547,7 @@ export type ApiMethod =
   | 'pending.list' | 'pending.respond'
   | 'routines.list' | 'routines.save' | 'routines.delete' | 'routines.runNow'
   | 'routines.calendar' | 'routines.runs'
-  | 'providers.probe' | 'providers.catalog' | 'providers.action' | 'providers.testDirect' | 'localModels.detect' | 'profile.get' | 'customAssistants.run' | 'acpRegistry.list' | 'kb.list' | 'kb.write' | 'kb.remove' | 'profiles.save' | 'profiles.activate' | 'profiles.remove' | 'settings.get' | 'settings.set'
+  | 'providers.probe' | 'providers.catalog' | 'providers.action' | 'providers.testDirect' | 'localModels.detect' | 'profile.get' | 'customAssistants.run' | 'acpRegistry.list' | 'kb.list' | 'kb.write' | 'kb.remove' | 'profiles.save' | 'profiles.activate' | 'profiles.remove' | 'profiles.models' | 'settings.get' | 'settings.set'
   | 'pipeline.status' | 'pipeline.start' | 'pipeline.continue' | 'pipeline.drill' | 'pipeline.tools'
   | 'plugins.list' | 'plugins.set' | 'plugins.skill' | 'plugins.reload'
   | 'plugins.market.list' | 'plugins.market.install'

@@ -94,7 +94,8 @@ export class DirectProvider implements ProviderAdapter {
   async runTurn(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void) {
     const s = this.deps.settings();
     const model = input.agent.model || s.directModel;
-    if (!s.directBaseUrl || !s.directApiKey || !model) {
+    const ep = this.#endpoint(s, input.agent);
+    if (!ep.baseUrl || !ep.apiKey || !model) {
       throw new Error('内置 agent 未配置：请在设置里填接口地址、密钥与模型');
     }
     const policy = new Policy(input.agent, this.deps.sharedRoot);
@@ -112,7 +113,7 @@ export class DirectProvider implements ProviderAdapter {
 
     for (let round = 0; round < s.maxToolRounds; round++) {
       input.signal.throwIfAborted();
-      const data = await this.#chat(s, model, messages, tools, input.signal, onEvent);
+      const data = await this.#chat(ep, model, messages, tools, input.signal, onEvent);
       if (data.usage) {
         usage.inputTokens += Number(data.usage.prompt_tokens ?? 0);
         usage.outputTokens += Number(data.usage.completion_tokens ?? 0);
@@ -502,22 +503,40 @@ export class DirectProvider implements ProviderAdapter {
    * 调模型。优先走 SSE 流式：正文逐字推给界面，reasoning_content（思考）也实时推。
    * 服务端不支持流（没有 event-stream）时，退回一次性 JSON，行为跟以前一致。
    */
+  /** 这个助手该用哪条接口：优先它自己绑定的，没绑定才跟随当前启用的那条 */
+  #endpoint(s: Settings, agent: TurnInput['agent']): { baseUrl: string; apiKey: string } {
+    const pid = agent.profileId;
+    if (pid) {
+      const p = (s.directProfiles ?? []).find((x) => x.id === pid);
+      if (p?.baseUrl) return { baseUrl: p.baseUrl.replace(/\/$/, ''), apiKey: p.apiKey || s.directApiKey };
+    }
+    return { baseUrl: (s.directBaseUrl || '').replace(/\/$/, ''), apiKey: s.directApiKey };
+  }
+
   async #chat(
-    s: Settings,
+    ep: { baseUrl: string; apiKey: string },
     model: string,
     messages: unknown[],
     tools: unknown[],
     signal: AbortSignal,
     onEvent: (e: ProviderEvent) => void,
   ) {
-    const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const r = await fetch(`${ep.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.directApiKey}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ep.apiKey}` },
       body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', stream: true }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
     });
     if (!r.ok) {
       const text = await r.text().catch(() => '');
+      // 模型名和接口对不上时，把接口真正支持的模型名翻成一句人能看懂的话
+      const supported = /supported API model names are ([^".]+)/i.exec(text)?.[1].trim();
+      if (supported) {
+        throw new Error(
+          `模型名和接口对不上：这个助手用的是「${model}」，但当前接口只支持 ${supported}。` +
+            `在助手设置里把模型改成其中之一，或把接口换成提供「${model}」的那条。`,
+        );
+      }
       throw new Error(`模型接口 HTTP ${r.status}：${text.slice(0, 300)}`);
     }
     const ctype = r.headers.get('content-type') ?? '';

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { App as AntApp, AutoComplete, Button, Collapse, Form, Input, Select } from 'antd';
 import { CheckOutlined, RobotOutlined } from '@ant-design/icons';
-import type { AgentConfig, AgentTemplate, ProviderId, ProviderStatus } from '@shared/types';
+import type { AgentConfig, AgentTemplate, DirectProfile, ProviderId, ProviderStatus } from '@shared/types';
 import { PROVIDER_LABELS, SELECTABLE_PROVIDERS } from '@shared/labels';
 import { api, errorText } from '../api';
 import { useT } from '../i18n';
@@ -36,12 +36,42 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
   const [saving, setSaving] = useState(false);
   const [catalog, setCatalog] = useState<ProviderStatus[] | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
+  const [profiles, setProfiles] = useState<DirectProfile[]>([]);
+  const [profileId, setProfileId] = useState('');
+  const [profileModels, setProfileModels] = useState<string[] | null>(null);
+
+  // 助手可以绑不同的接口：先拿接口清单，再按所选接口列模型
+  useEffect(() => {
+    void api.call<{ directProfiles: DirectProfile[]; activeDirectProfile: string }>('settings.get')
+      .then((s) => {
+        setProfiles(s.directProfiles ?? []);
+        setProfileId((cur) => cur || s.activeDirectProfile || s.directProfiles?.[0]?.id || '');
+      })
+      .catch(() => setProfiles([]));
+  }, []);
+
+  useEffect(() => {
+    if (provider !== 'direct' || !profileId) { setProfileModels(null); return; }
+    let alive = true;
+    setProfileModels(null);
+    void api.call<string[]>('profiles.models', profileId)
+      .then((list) => {
+        if (!alive) return;
+        setProfileModels(list);
+        const own = profiles.find((p) => p.id === profileId);
+        setModel((cur) => (list.includes(cur) ? cur : (own?.model && list.includes(own.model) ? own.model : (list[0] ?? cur))));
+      })
+      .catch(() => { if (alive) setProfileModels([]); });
+    return () => { alive = false; };
+  }, [provider, profileId, profiles]);
 
   const selectedProvider = catalog?.find((p) => p.id === provider);
-  const modelOptions = (selectedProvider?.models ?? []).map((m) => ({
-    value: m.id,
-    label: m.label ? `${m.label} · ${m.id}` : m.id,
-  }));
+  const modelOptions = (provider === 'direct' && profileModels
+    ? profileModels.map((id) => ({ value: id, label: id }))
+    : (selectedProvider?.models ?? []).map((m) => ({
+        value: m.id,
+        label: m.label ? `${m.label} · ${m.id}` : m.id,
+      })));
   const modelHint = selectedProvider && selectedProvider.models.length === 0
     ? (selectedProvider.modelsReason || t('create.modelNoList'))
     : '';
@@ -88,6 +118,7 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
         instructions: instructions.trim() || undefined,
         provider,
         model: model.trim() || undefined,
+        profileId: provider === 'direct' ? (profileId || undefined) : undefined,
         access,
         workspacePath: workspace.trim(),
       });
@@ -158,6 +189,16 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
                   popupMatchSelectWidth={false}
                   style={{ width: 200 }}
                 />
+                {provider === 'direct' && profiles.length > 0 && (
+                  <Select
+                    value={profileId}
+                    onChange={(v) => setProfileId(v)}
+                    options={profiles.map((p) => ({ value: p.id, label: p.name }))}
+                    popupMatchSelectWidth={false}
+                    style={{ width: 180 }}
+                    placeholder={t('create.profile')}
+                  />
+                )}
                 <AutoComplete
                   value={model}
                   onChange={(v) => setModel(String(v).slice(0, 200))}

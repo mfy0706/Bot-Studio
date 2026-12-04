@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { App as AntApp, Alert, Button, Form, Input, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
-import type { AccessLevel, AgentConfig, ProviderId, SkillFile, SkillSummary } from '@shared/types';
+import { App as AntApp, Alert, AutoComplete, Button, Form, Input, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
+import type { AccessLevel, AgentConfig, DirectProfile, ProviderId, SkillFile, SkillSummary } from '@shared/types';
 import { SELECTABLE_PROVIDERS } from '@shared/labels';
 import { accessLabel, providerLabel, useT } from '../i18n';
 import { api, errorText } from '../api';
@@ -35,13 +35,30 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
   const t = useT();
   const { message } = AntApp.useApp();
   const [saving, setSaving] = useState(false);
-  const [form] = Form.useForm<{ name: string; title?: string; description?: string; instructions?: string; provider: ProviderId; model: string; access: AccessLevel; additionalFolders: string[]; allowAutomation: boolean }>();
+  const [form] = Form.useForm<{ name: string; title?: string; description?: string; instructions?: string; provider: ProviderId; model: string; profileId?: string; access: AccessLevel; additionalFolders: string[]; allowAutomation: boolean }>();
+  const [profiles, setProfiles] = useState<DirectProfile[]>([]);
+  const [models, setModels] = useState<string[]>([]);
+
+  useEffect(() => {
+    void api.call<{ directProfiles: DirectProfile[] }>('settings.get')
+      .then((s) => setProfiles(s.directProfiles ?? []))
+      .catch(() => setProfiles([]));
+  }, []);
 
   useEffect(() => {
     form.setFieldsValue(agent ? {
-      name: agent.name, title: agent.title, description: agent.description, instructions: agent.instructions, provider: agent.provider, model: agent.model, access: agent.access, additionalFolders: agent.additionalFolders, allowAutomation: agent.allowAutomation,
-    } : { name: '', provider: defaults.provider, model: defaults.model, access: 'ask', additionalFolders: [], allowAutomation: false });
+      name: agent.name, title: agent.title, description: agent.description, instructions: agent.instructions, provider: agent.provider, model: agent.model, profileId: agent.profileId, access: agent.access, additionalFolders: agent.additionalFolders, allowAutomation: agent.allowAutomation,
+    } : { name: '', provider: defaults.provider, model: defaults.model, profileId: undefined, access: 'ask', additionalFolders: [], allowAutomation: false });
   }, [agent, defaults, form]);
+
+  const watchProvider = Form.useWatch('provider', form) ?? 'direct';
+  const watchProfile = Form.useWatch('profileId', form) ?? '';
+  useEffect(() => {
+    if (watchProvider !== 'direct' || !watchProfile) { setModels([]); return; }
+    let alive = true;
+    void api.call<string[]>('profiles.models', watchProfile).then((list) => { if (alive) setModels(list); }).catch(() => { if (alive) setModels([]); });
+    return () => { alive = false; };
+  }, [watchProvider, watchProfile]);
 
   const save = async () => {
     const v = await form.validateFields();
@@ -64,11 +81,18 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
       <Form.Item name="title" label={t('agent.title')}><Input maxLength={60} placeholder={t('agent.titlePh')} /></Form.Item>
       <Form.Item name="description" label={t('agent.desc')}><Input.TextArea rows={2} maxLength={400} /></Form.Item>
       <Form.Item name="instructions" label={t('agent.instructions')}><Input.TextArea rows={7} maxLength={20000} placeholder={t('agent.instructionsPh')} /></Form.Item>
-      <Space style={{ display: 'flex' }} align="start">
-        <Form.Item name="provider" label={t('agent.provider')} rules={[{ required: true }]} style={{ width: 300 }}>
+      <Space style={{ display: 'flex' }} align="start" wrap>
+        <Form.Item name="provider" label={t('agent.provider')} rules={[{ required: true }]} style={{ width: 260 }}>
           <Select options={SELECTABLE_PROVIDERS.map((p) => ({ value: p, label: providerLabel(p) }))} />
         </Form.Item>
-        <Form.Item name="model" label={t('agent.model')} style={{ width: 220 }}><Input placeholder={t('agent.modelPh')} /></Form.Item>
+        {watchProvider === 'direct' && (
+          <Form.Item name="profileId" label={t('agent.profile')} style={{ width: 240 }}>
+            <Select allowClear options={profiles.map((p) => ({ value: p.id, label: p.name }))} placeholder={t('agent.profileHint')} />
+          </Form.Item>
+        )}
+        <Form.Item name="model" label={t('agent.model')} style={{ width: 240 }}>
+          <AutoComplete options={models.map((id) => ({ value: id }))} placeholder={t('agent.modelPh')} />
+        </Form.Item>
       </Space>
       <Form.Item name="access" label={t('agent.access')} extra={t(ACCESS_HELP_KEY[access])}>
         <Radio.Group>{(['workspace', 'ask', 'full'] as AccessLevel[]).map((k) => <Radio key={k} value={k}>{accessLabel(k)}</Radio>)}</Radio.Group>

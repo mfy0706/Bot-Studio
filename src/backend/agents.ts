@@ -17,6 +17,8 @@ export interface CreateAgentInput {
   instructions?: string;
   provider?: ProviderId;
   model?: string;
+  /** 绑定的内置接口 id（空 = 跟随当前启用的接口） */
+  profileId?: string;
   reasoningEffort?: string;
   access?: AccessLevel;
   additionalFolders?: string[];
@@ -72,6 +74,7 @@ export class AgentStore {
       instructions: input.instructions,
       provider: input.provider ?? this.defaults.provider,
       model: input.model ?? this.defaults.model,
+      profileId: input.profileId,
       reasoningEffort: input.reasoningEffort,
       access: input.access ?? 'workspace',
       workspacePath,

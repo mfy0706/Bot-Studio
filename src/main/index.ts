@@ -27,7 +27,7 @@ const METHODS = new Set<ApiMethod>([
   'queue.list', 'queue.cancel', 'queue.reorder', 'queue.pause',
   'pending.list', 'pending.respond',
   'routines.list', 'routines.save', 'routines.delete', 'routines.runNow', 'routines.calendar', 'routines.runs',
-  'providers.probe', 'providers.catalog', 'providers.action', 'providers.testDirect', 'localModels.detect', 'profile.get', 'customAssistants.run', 'acpRegistry.list', 'kb.list', 'kb.write', 'kb.remove', 'profiles.save', 'profiles.activate', 'profiles.remove', 'settings.get', 'settings.set',
+  'providers.probe', 'providers.catalog', 'providers.action', 'providers.testDirect', 'localModels.detect', 'profile.get', 'customAssistants.run', 'acpRegistry.list', 'kb.list', 'kb.write', 'kb.remove', 'profiles.save', 'profiles.activate', 'profiles.remove', 'profiles.models', 'settings.get', 'settings.set',
   'pipeline.status', 'pipeline.start', 'pipeline.continue', 'pipeline.drill', 'pipeline.tools',
   'plugins.list', 'plugins.set', 'plugins.skill', 'plugins.reload', 'plugins.market.list', 'plugins.market.install',
   'templates.list', 'templates.save', 'templates.remove',

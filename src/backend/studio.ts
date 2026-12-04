@@ -472,19 +472,21 @@ export class Studio {
     skills?: Array<{ name: string; content: string }>;
     setup?: { profile: string; model: string; newBaseUrl?: string; newApiKey?: string };
   }) {
-    // 老板在弹窗里选了「新建接口」：先存成一条新的，并切过去
+    // 老板在弹窗里选了「新建接口」：存成一条新接口，并**只给这个助手绑定**，不切换全局启用项
+    let profileId = this.settings.get().activeDirectProfile || undefined;
+    let model = input.model;
     if (input.setup?.newBaseUrl) {
       const cur = this.settings.get();
       const list = [...cur.directProfiles];
       const id = newId('prof');
       list.push({ id, name: `新接口 ${list.length + 1}`, baseUrl: input.setup.newBaseUrl, apiKey: input.setup.newApiKey ?? '', model: input.setup.model });
-      this.settings.set({ directProfiles: list, activeDirectProfile: id, directBaseUrl: input.setup.newBaseUrl, directApiKey: input.setup.newApiKey ?? '', directModel: input.setup.model });
+      this.settings.set({ directProfiles: list });
+      profileId = id;
+      model = model ?? input.setup.model;
     } else if (input.setup?.profile) {
-      const cur = this.settings.get();
-      const p = cur.directProfiles.find((x) => x.id === input.setup!.profile);
-      if (p && p.id !== cur.activeDirectProfile) {
-        this.settings.set({ activeDirectProfile: p.id, directBaseUrl: p.baseUrl, directApiKey: p.apiKey, directModel: p.model });
-      }
+      profileId = input.setup.profile;
+      const p = this.settings.get().directProfiles.find((x) => x.id === profileId);
+      model = model ?? p?.model;
     }
     const s = this.settings.get();
     const a = this.agents.create({
@@ -492,7 +494,8 @@ export class Studio {
       description: input.duty,
       instructions: buildAgentRules(input.duty),
       provider: s.defaultProvider,
-      model: input.model ?? (s.defaultModel || undefined),
+      model: model ?? (s.defaultModel || undefined),
+      profileId,
       access: input.access ?? 'ask',
     });
     for (const sk of input.skills ?? []) {
@@ -711,6 +714,7 @@ export class Studio {
           instructions: asOptionalString(a.instructions, 20_000),
           provider: isProviderId(a.provider) ? (a.provider as ProviderId) : s.defaultProvider,
           model: asOptionalString(a.model, 200) ?? s.defaultModel,
+          profileId: asOptionalString(a.profileId, 64) ?? (isProviderId(a.provider) && a.provider !== 'direct' ? undefined : s.activeDirectProfile || undefined),
           reasoningEffort: asOptionalString(a.reasoningEffort, 40),
           access: isAccessLevel(a.access) ? (a.access as AgentConfig['access']) : 'ask',
           additionalFolders: Array.isArray(a.additionalFolders) ? asStringArray(a.additionalFolders) : [],
@@ -733,6 +737,7 @@ export class Studio {
           patch.provider = a.provider;
         }
         if (a.model !== undefined) patch.model = asOptionalString(a.model, 200) ?? '';
+        if (a.profileId !== undefined) patch.profileId = asOptionalString(a.profileId, 64) ?? undefined;
         if (a.reasoningEffort !== undefined) patch.reasoningEffort = asOptionalString(a.reasoningEffort, 40);
         if (a.access !== undefined) {
           if (!isAccessLevel(a.access)) throw new Error('access 不合法');
@@ -992,6 +997,19 @@ export class Studio {
         if (!p) throw new Error('没有这个接口');
         this.settings.set({ activeDirectProfile: p.id, directBaseUrl: p.baseUrl, directApiKey: p.apiKey, directModel: p.model });
         return this.settings.get().directProfiles;
+      }
+      case 'profiles.models': {
+        // 列出某一条接口真实可用的模型（不切换启用项，只查询）
+        const id = asOptionalString(args[0], 64) ?? '';
+        const s = this.settings.get();
+        const p = id ? s.directProfiles.find((x) => x.id === id) : undefined;
+        const baseUrl = (p?.baseUrl || s.directBaseUrl || '').replace(/\/$/, '');
+        const apiKey = p?.apiKey || s.directApiKey;
+        if (!baseUrl || !apiKey) throw new Error('这条接口还没填地址或密钥');
+        const r = await fetch(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000) });
+        if (!r.ok) throw new Error(`接口返回 HTTP ${r.status}`);
+        const j = (await r.json()) as { data?: Array<{ id?: string }> };
+        return (j.data ?? []).map((m) => String(m.id ?? '')).filter(Boolean);
       }
       case 'profiles.remove': {
         const id = asString(args[0], 64);
