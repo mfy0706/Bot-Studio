@@ -36,6 +36,61 @@ export interface WorkflowDeps {
   writeOutput: (target: string, text: string) => string;
 }
 
+/** 助手建工作流时给的「人话规格」：目标 + 若干步骤 + 输出文件 */
+export interface PipelineSpec {
+  name: string;
+  goal?: string;
+  steps: Array<{ title?: string; prompt: string }>;
+  output?: string;
+}
+
+/**
+ * 把「目标 + 步骤」摊成一张可运行的画布：
+ *   目标(prompt) → 第1步(llm) → 第2步(llm) → … → 输出(output)
+ * 每个步骤同时连到输出节点，所以输出文件里是各步结果拼起来的全文。
+ * 只用了这一版真能跑的类型（prompt/llm/output），不生成"未接入"的节点。
+ */
+export function pipelineGraph(spec: PipelineSpec): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
+  const steps = (spec.steps ?? [])
+    .filter((s) => s && typeof s.prompt === 'string' && s.prompt.trim())
+    .slice(0, 12);
+  if (!steps.length) throw new Error('工作流至少要有一个有内容的步骤');
+  const nodes: WorkflowNode[] = [];
+  const edges: WorkflowEdge[] = [];
+  let prev: string | null = null;
+  let col = 0;
+  if (spec.goal && spec.goal.trim()) {
+    nodes.push({ id: 'goal', kind: 'prompt', x: 40, y: 40, title: '目标', fields: { text: spec.goal.trim() } });
+    prev = 'goal';
+    col = 1;
+  }
+  const stepIds: string[] = [];
+  steps.forEach((s, idx) => {
+    const id = `s${idx + 1}`;
+    nodes.push({
+      id,
+      kind: 'llm',
+      x: 40 + (col + idx) * 220,
+      y: 40,
+      title: (s.title ?? '').slice(0, 60) || `第 ${idx + 1} 步`,
+      fields: { prompt: s.prompt },
+    });
+    if (prev) edges.push({ id: `e-${prev}-${id}`, from: prev, to: id });
+    prev = id;
+    stepIds.push(id);
+  });
+  nodes.push({
+    id: 'out',
+    kind: 'output',
+    x: 40 + (col + steps.length) * 220,
+    y: 40,
+    title: '输出',
+    fields: { path: (spec.output ?? '').trim() || `${(spec.name || '工作流').replace(/[\\/:*?"<>|]/g, '-')}.md` },
+  });
+  for (const sid of stepIds) edges.push({ id: `e-${sid}-out`, from: sid, to: 'out' });
+  return { nodes, edges };
+}
+
 export class Workflows {
   constructor(private readonly deps: WorkflowDeps) {}
 

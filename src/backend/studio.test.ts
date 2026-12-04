@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { Studio } from './studio.js';
+import { pipelineGraph } from './workflows.js';
 
 type Script = (body: { messages: Array<{ role: string; content: unknown }> }, model: string) => unknown;
 /** 按 agent 名字分路的脚本：system 提示里含「名字」 */
@@ -714,4 +715,19 @@ test('老板改成全权后：正在等的审批自动放行，后面的命令�
   assert.equal(studio.attention.count(id), 1, '发布类审批不能因为全权就自动通过');
   studio.attention.respond(studio.attention.list(id)[0].requestId, { decision: 'decline' }, { owner: true });
   assert.equal(studio.attention.count(id), 0);
+});
+
+test('工作流：助手给的「目标+步骤」能摊成只有可运行节点的画布', () => {
+  const g = pipelineGraph({
+    name: '每日简报',
+    goal: '汇总今天的行业新闻',
+    steps: [{ title: '收集', prompt: '收集 5 条新闻' }, { prompt: '整理成 3 段' }],
+  });
+  assert.deepEqual(g.nodes.map((n) => n.kind), ['prompt', 'llm', 'llm', 'output']);
+  // 输出节点要把所有步骤的结果拼在一起，不能只写最后一步
+  assert.equal(g.edges.filter((e) => e.to === 'out').length, 2);
+  assert.equal(g.edges.filter((e) => e.to === 's2').length, 1, '步骤之间要串起来，后一步吃前一步');
+  const out = g.nodes.find((n) => n.id === 'out');
+  assert.equal(out?.fields.path, '每日简报.md');
+  assert.throws(() => pipelineGraph({ name: '空', steps: [{ title: 'x', prompt: '   ' }] }), /至少要有一个/);
 });

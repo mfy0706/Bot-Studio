@@ -49,6 +49,12 @@ export interface DirectDeps {
   addToTask?: (input: { task: string; agent: string }) => { name: string; members: string[] };
   /** 列出现有任务 */
   listTasks?: () => Array<{ name: string; lead: string; members: string[] }>;
+  /** 工作流：重复性固定的活（日报、巡检、批量整理）交给它，助手自己建、自己跑 */
+  workflows?: {
+    list: () => Array<{ id: string; title: string; steps: number }>;
+    create: (input: { name: string; goal?: string; steps: Array<{ title?: string; prompt: string }>; output?: string }) => { id: string; title: string };
+    run: (id: string) => Promise<{ status: string; error?: string; steps: Array<{ title?: string; status: string; output?: string; error?: string }> }>;
+  };
   knowledge?: { promptBlock(agent: TurnInput['agent']): string; appendMemory(agent: TurnInput['agent'], line: string): void; readSkill(agent: TurnInput['agent'], name: string): { content: string }; readSkillRef(agent: TurnInput['agent'], ref: string): { content: string } };
 }
 
@@ -226,6 +232,7 @@ export class DirectProvider implements ProviderAdapter {
       '20. 派活必须写清三件事：交付物是什么、什么时候要、怎么算合格。被指派的人只做分内事，做完回给发起人，不擅自扩大范围。',
       '21. 队友交活先验收：看证据（文件、命令输出、测试结果），不合格就打回并说清差在哪；合格才向老板汇报。',
       '22. 能本地做的事就用本地工具（读文件、跑命令、查本地知识库），不要把大段内容搬进对话；引用文件路径，只贴关键几行。',
+      '23. 同一套步骤要反复做（日报、巡检、批量整理、固定格式产出）时，把它做成工作流，别每次手动重来：先 list_workflows 看有没有现成的；没有就 create_workflow（goal 写清目标，steps 每步写清「输入是什么、产出什么、口径/验收」，output 写文件名，会落到 shared/workflows/ 下），建完用 run_workflow 立刻跑一遍验证；要定期执行，再用 schedule_routine 定时提醒自己 run_workflow。',
     ];
     const mates = (this.deps.teammates?.() ?? []).filter((m) => m.name && m.name.trim() && m.name.trim() !== a.name);
     if (mates.length) {
@@ -578,6 +585,51 @@ export class DirectProvider implements ProviderAdapter {
           },
         },
       },
+      {
+        type: 'function',
+        function: {
+          name: 'list_workflows',
+          description: '列出现有工作流（重复性固定流程先看这里，别重复建）',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'create_workflow',
+          description: '把一套固定步骤做成可运行的工作流：目标 → 若干步骤（每步由模型产出）→ 写进文件。做完可以 run_workflow 立刻跑',
+          parameters: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '工作流名，比如「每日行业简报」' },
+              goal: { type: 'string', description: '这个流程要达成什么、口径和边界（会作为第一个节点的目标说明）' },
+              steps: {
+                type: 'array',
+                description: '按顺序执行的步骤；每步写清输入是什么、要产出什么、怎么算合格',
+                items: {
+                  type: 'object',
+                  properties: { title: { type: 'string' }, prompt: { type: 'string', description: '这一步的完整指令' } },
+                  required: ['prompt'],
+                },
+              },
+              output: { type: 'string', description: '输出文件名（落到 shared/workflows/ 下），不填就用工作流名.md' },
+            },
+            required: ['name', 'steps'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'run_workflow',
+          description: '立刻跑一个已有工作流，返回每个步骤的结果摘要和输出文件位置',
+          parameters: {
+            type: 'object',
+            properties: { workflow: { type: 'string', description: '工作流名字或 id' } },
+            required: ['workflow'],
+          },
+        },
+      },
     ];
   }
 
@@ -761,6 +813,12 @@ export class DirectProvider implements ProviderAdapter {
         return `开子线程「${String(args.title)}」`;
       case 'schedule_routine':
         return `建定时任务「${String(args.name)}」${args.cron ? `（${String(args.cron)}）` : ''}`;
+      case 'list_workflows':
+        return '看现有工作流';
+      case 'create_workflow':
+        return `建工作流「${String(args.name)}」`;
+      case 'run_workflow':
+        return `跑工作流「${String(args.workflow)}」`;
       case 'browser_open':
         return `打开网页 ${String(args.url).slice(0, 100)}`;
       case 'browser_read':
@@ -943,6 +1001,71 @@ export class DirectProvider implements ProviderAdapter {
         } catch (e) {
           return `建定时任务失败：${(e as Error).message.slice(0, 200)}`;
         }
+      }
+      case 'list_workflows': {
+        if (!this.deps.workflows) return '当前环境不支持工作流';
+        const wfs = this.deps.workflows.list();
+        if (!wfs.length) return '现在还没有工作流。固定步骤、要反复做的活可以用 create_workflow 建一个。';
+        return wfs.map((w) => `- ${w.title}｜${w.steps} 个节点｜id=${w.id}`).join('\n');
+      }
+      case 'create_workflow': {
+        if (!this.deps.workflows) return '当前环境不支持建工作流';
+        const name = String(args.name ?? '').trim().slice(0, 80);
+        if (!name) return '工作流名不能空';
+        const rawSteps = Array.isArray(args.steps) ? (args.steps as Array<Record<string, unknown>>) : [];
+        const steps = rawSteps
+          .filter((s) => s && typeof s.prompt === 'string' && String(s.prompt).trim())
+          .slice(0, 12)
+          .map((s) => ({
+            title: typeof s.title === 'string' ? String(s.title).slice(0, 60) : undefined,
+            prompt: String(s.prompt).slice(0, 20_000),
+          }));
+        if (!steps.length) return '至少要有一个步骤（steps 里每步要有 prompt）';
+        const output = typeof args.output === 'string' ? args.output.trim().slice(0, 200) : '';
+        if (policy.level !== 'full') {
+          const v = await host.requestApproval({
+            agentId: input.agent.id,
+            turnId: input.turnId,
+            kind: 'command',
+            command: `create_workflow ${name}`,
+            reason: `建工作流「${name}」：${steps.length} 步，结果写到 shared/workflows/${output || `${name}.md`}`,
+            ownerOnly: false,
+          });
+          if (v !== 'accept') return `被老板拒绝：不建工作流「${name}」`;
+        }
+        try {
+          const w = this.deps.workflows.create({
+            name,
+            goal: typeof args.goal === 'string' ? args.goal : undefined,
+            steps,
+            output: output || undefined,
+          });
+          return `已建工作流「${w.title}」（id=${w.id}），${steps.length} 步，可在左侧「工作流」里打开修改。现在可以 run_workflow 跑一遍验证；要定期跑，用 schedule_routine 定时提醒自己 run_workflow。`;
+        } catch (e) {
+          return `建工作流失败：${(e as Error).message.slice(0, 200)}`;
+        }
+      }
+      case 'run_workflow': {
+        if (!this.deps.workflows) return '当前环境不支持跑工作流';
+        const key = String(args.workflow ?? '').trim();
+        if (!key) return '要给工作流名字或 id';
+        const wfs = this.deps.workflows.list();
+        const hit = wfs.find((w) => w.id === key) ?? wfs.find((w) => w.title === key) ?? wfs.find((w) => w.title.includes(key));
+        if (!hit) return `没有找到工作流「${key}」。现有：${wfs.map((w) => w.title).join('、') || '（空）'}`;
+        if (policy.level !== 'full') {
+          const v = await host.requestApproval({
+            agentId: input.agent.id,
+            turnId: input.turnId,
+            kind: 'command',
+            command: `run_workflow ${hit.title}`,
+            reason: `运行工作流「${hit.title}」：会调模型并把结果写进 shared/workflows/`,
+            ownerOnly: false,
+          });
+          if (v !== 'accept') return `被老板拒绝：不跑工作流「${hit.title}」`;
+        }
+        const r = await this.deps.workflows.run(hit.id);
+        const lines = r.steps.map((s, i) => `${i + 1}. ${s.title ?? ''} ${s.status === 'ok' ? '✓' : '✗'} ${(s.output ?? s.error ?? '').replace(/\s+/g, ' ').slice(0, 180)}`);
+        return `工作流「${hit.title}」${r.status === 'completed' ? '跑完了' : '失败了'}${r.error ? `：${r.error}` : ''}\n${lines.join('\n')}`;
       }
       case 'create_task': {
         const name = String(args.name ?? '').trim().slice(0, 60);

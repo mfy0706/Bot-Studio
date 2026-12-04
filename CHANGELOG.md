@@ -8,6 +8,39 @@
 
 ---
 
+## v0.2.3 · 2026-12-05 · 助手可以自己建工作流、跑工作流
+
+### 老板的需求
+
+重复性、步骤固定的活，助手应该自己判断出来并去配置工作流，而不是每次手动重来。
+
+### 之前为什么不行
+
+内置助手（走 API 的那条链）只有 `create_agent` / `create_task` / `spawn_thread` / `schedule_routine` 这些工具，**没有任何工作流工具**；`Workflows` 只能从界面里的 `workflows.*` 接口调用。所以助手既看不到现有工作流，也建不了。
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `src/backend/workflows.ts` | 新增 `pipelineGraph(spec)`：把「目标 + 若干步骤 + 输出文件」摊成一张画布。只用这一版**真能跑**的节点类型（prompt / llm / output），不生成 agent/image/condition 这类「未接入」节点；每个步骤同时连到输出节点，输出文件里是各步结果拼起来的全文；步骤之间有先后连线，后一步能吃到前一步的结果 |
+| `src/backend/providers/direct.ts` | 新增三个工具：`list_workflows`（先看有没有现成的）、`create_workflow`（name/goal/steps/output，1–12 步）、`run_workflow`（按名字或 id 跑，返回每步结果摘要）；建和跑在非全权档位仍要老板批；工具摘要、系统提示第 23 条（重复性活就做成工作流，定期的再用 schedule_routine 触发 run_workflow） |
+| `src/backend/studio.ts` | 给内置助手注入 `workflows` 能力：list / create（走 `pipelineGraph` + `workflows.create`）/ run（走 `workflows.run`） |
+| `studio.test.ts` | 新增用例：步骤摊成 `prompt→llm→llm→output`、输出节点吃到所有步骤、步骤串联、空步骤报错 |
+
+### 验证
+
+- `npm run typecheck` 通过
+- `npm test` 54 项全过（新增 1 项）
+- `npm run build` 通过（0.2.3）
+
+### 未验证 / 已知限制
+
+- **没有用真实模型跑过「助手自己决定建工作流」这条链**：自检只覆盖了画布生成（纯函数单测）和工作流执行（沿用插件用例里的真实执行 + 写文件）。工具描述和系统提示是否能让模型稳定地想到用它，得你实际用一次才知道
+- 工作流节点里的 `llm` 用的是「设置里启用那条内置接口 + 模型」，不是每个助手各自的模型；`agent` 类型节点仍未接入，所以工作流不能把某一步真正派给某个助手去干（这一步的描述只能写进 prompt）
+- 工作流本身不带定时；周期性执行靠 `schedule_routine` 到点提醒助手 `run_workflow`
+
+---
+
 ## v0.2.2 · 2026-12-05 · 沟通记录并入任务页（样式对齐），删掉外面的独立入口
 
 ### 老板的问题

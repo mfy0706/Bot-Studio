@@ -29,7 +29,7 @@ import { Knowledge } from './knowledge.js';
 import { AgentTemplates } from './templates.js';
 import { Channels } from './channels.js';
 import { Library } from './library.js';
-import { Workflows } from './workflows.js';
+import { Workflows, pipelineGraph } from './workflows.js';
 import { Plugins, type PipelineModule } from './plugins.js';
 import { PluginMarket } from './pluginMarket.js';
 import { loadOrchestrator, type OrchestratorLike, type PipelineReport } from './pipelineBridge.js';
@@ -202,6 +202,23 @@ export class Studio {
         createTask: (input) => this.createTaskForAgent(input),
         addToTask: (input) => this.addAgentToTask(input),
         listTasks: () => this.listTasksForAgents(),
+        // 工作流：助手把「固定步骤、要反复做」的活做成能跑的画布
+        workflows: {
+          list: () => this.workflows.list().map((w) => ({ id: w.id, title: w.title, steps: w.nodes.length })),
+          create: (input) => {
+            const { nodes, edges } = pipelineGraph(input);
+            const w = this.workflows.create({ title: input.name, nodes, edges });
+            return { id: w.id, title: w.title };
+          },
+          run: async (id) => {
+            const r = await this.workflows.run(id);
+            return {
+              status: r.status,
+              error: r.error,
+              steps: r.steps.map((s) => ({ title: s.title, status: s.status, output: s.output, error: s.error })),
+            };
+          },
+        },
       }),
       'claude-cli': this.claude,
       'codex-app-server': this.codex,
