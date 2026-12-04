@@ -36,7 +36,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 
 /* ===== 整体骨架 ===== */
 .app { display: grid; grid-template-rows: 48px 1fr; height: 100vh; }
-.body { display: grid; grid-template-columns: 332px 1fr auto; min-height: 0; }
+.body { display: grid; grid-template-columns: 332px 1fr auto; min-height: 0; position: relative; }
 .body.with-panel { grid-template-columns: 332px 1fr 380px; }
 
 /* ===== 顶栏 ===== */
@@ -332,6 +332,8 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .channel-members .ant-avatar:first-child { margin-left: 0; }
 .channel-members .more { font-size: 11px; color: var(--muted); margin-left: 6px; }
 .channel-scroll { padding: 18px 24px 8px; display: flex; flex-direction: column; gap: 14px; }
+/* 任务页只有两段：头部 + 只读的沟通记录（没有输入框） */
+.main.channel-view { grid-template-rows: 52px 1fr; }
 .channel-empty { margin: 60px auto; text-align: center; color: var(--muted); }
 .channel-empty .anticon { font-size: 30px; opacity: .5; }
 .channel-system { align-self: center; font-size: 11.5px; color: var(--muted); background: rgba(255,255,255,.05); padding: 3px 10px; border-radius: 999px; }
@@ -405,6 +407,17 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 
 /* ===== 助手分组 / 右键菜单相关 ===== */
 .conv-group-title { font-size: 11.5px; color: var(--muted); padding: 12px 10px 4px; letter-spacing: .03em; }
+/* 任务集合：标题就是分组，助手排在下面；点标题折叠，右侧按钮打开任务 */
+.task-group { margin-bottom: 2px; }
+.task-group-head { display: flex; align-items: center; gap: 6px; padding: 9px 8px 5px; border-radius: 8px; cursor: pointer; color: var(--muted); user-select: none; }
+.task-group-head:hover { background: rgba(255,255,255,.04); }
+.task-group-head .chev { font-size: 10px; transition: transform .15s; }
+.task-group-head.closed .chev { transform: rotate(-90deg); }
+.task-group-name { font-size: 12px; font-weight: 600; letter-spacing: .03em; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-group-count { font-size: 11px; color: var(--muted); }
+.task-group-open { margin-left: auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 2px 4px; border-radius: 6px; opacity: 0; transition: opacity .15s, color .15s; }
+.task-group-head:hover .task-group-open { opacity: 1; }
+.task-group-open:hover { color: var(--text); background: var(--bg-raise); }
 .pin-icon { font-size: 11px; color: #f0a742; margin-right: 5px; }
 .mute-icon { font-size: 11px; color: var(--muted); margin-left: 6px; }
 .unread-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: middle; }
@@ -566,6 +579,9 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 }
 :root[data-theme='light'] .conv-item.active,
 :root[data-theme='light'] .plugin-card.on { background: rgba(124, 92, 240, 0.10); }
+:root[data-theme='light'] .conv-item:hover,
+:root[data-theme='light'] .task-group-head:hover { background: rgba(0,0,0,.04); }
+:root[data-theme='light'] .task-group-open:hover { background: rgba(0,0,0,.06); }
 :root[data-theme='light'] .wf-canvas { background-color: #f1f1f6; background-image: radial-gradient(rgba(0,0,0,.10) 1px, transparent 1px); }
 :root[data-theme='light'] .wf-edge { stroke: rgba(0,0,0,.25); }
 :root[data-theme='light'] .skill-pre,
@@ -637,6 +653,11 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .browser-shot img { max-width: 96%; max-height: 88%; border-radius: 6px; }
 .browser-shot-hint { color: #fff; font-size: 12px; }
 .main.browser-main { padding: 10px 12px 12px; }
+
+/* 浏览器常驻宿主：on = 整页显示；bg = 留在后台（助手在用），不抢老板的页面 */
+.browser-host { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.browser-host.on { padding: 10px 12px 12px; }
+.browser-host.bg { position: absolute; left: 0; top: 0; width: 960px; height: 640px; opacity: 0; pointer-events: none; z-index: 0; overflow: hidden; }
 
 /* 状态标签：不依赖 antd Tag 默认配色（浅色主题下曾渲染成黑块） */
 .state-tag { border: 0 !important; font-size: 11.5px !important; line-height: 18px !important; padding: 0 7px !important; margin: 0 !important; }

@@ -23,6 +23,9 @@ interface Props {
   onRespond: (requestId: string, resp: Record<string, unknown>) => void;
   onInterrupt: () => void;
   onAccess: (access: AccessLevel) => void;
+  /** 草稿存在 App 里（按 agent+thread 分开），切页面/视图不丢 */
+  draft: string;
+  onDraft: (text: string) => void;
 }
 
 type Block = { kind: 'text'; text: string } | { kind: 'code'; lang: string; text: string } | { kind: 'mermaid'; text: string };
@@ -47,9 +50,8 @@ function splitBlocks(src: string): Block[] {
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
 
-export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onComposerPlus, onNewThread, onSend, onRespond, onInterrupt, onAccess }: Props) {
+export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onComposerPlus, onNewThread, onSend, onRespond, onInterrupt, onAccess, draft, onDraft }: Props) {
   const t = useT();
-  const [text, setText] = useState('');
   const [stick, setStick] = useState(true);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -77,7 +79,7 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
 
   const working = agent?.status === 'working';
   const busy = agent?.status !== 'idle';
-  const canSend = Boolean(text.trim()) || drafts.length > 0;
+  const canSend = Boolean(draft.trim()) || drafts.length > 0;
 
   if (!agent) return <div className="main"><div className="chat-head" /><div className="chat-scroll"><Empty className="center-empty" description={t('app.select')} /></div><div className="composer" /></div>;
 
@@ -107,8 +109,8 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
 
   const submit = (front: boolean) => {
     if (!canSend) return;
-    onSend(text.trim(), drafts.map((d) => d.path), front);
-    setText('');
+    onSend(draft.trim(), drafts.map((d) => d.path), front);
+    onDraft('');
     setDrafts([]);
   };
 
@@ -209,8 +211,8 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
           <Tooltip title={t('chat.addImage')}><button className="round-btn" onClick={() => void pick()}><PictureOutlined /></button></Tooltip>
           <Tooltip title={t('panel.agent')}><button className="round-btn" onClick={onComposerPlus}><PlusOutlined /></button></Tooltip>
           <Input.TextArea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
+            value={draft}
+            onChange={(e) => onDraft(e.target.value)}
             placeholder={t('chat.sendTo', { name: agent.name })}
             autoSize={{ minRows: 1, maxRows: 10 }}
             onPressEnter={(e) => {

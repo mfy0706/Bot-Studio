@@ -8,6 +8,55 @@
 
 ---
 
+## v0.2.0 · 2026-12-05 · 助手按任务集合分组 + 输入不再被打断 + 任务页改成只读沟通记录
+
+### 老板的三个问题
+
+1. 助手多了以后，左边一长串人分不清谁是谁，要按「任务」成集合展示。
+2. 输入时老被打断，打断后打字内容就没了；助手一开浏览器，界面直接跳到浏览器。
+3. 任务页看起来像聊天（底部有输入框），应该只放这个任务的沟通记录 + 任务设置；切任务要显示各自的内容，任务之间不能串。
+
+### 查到的原因（都有代码依据）
+
+| 现象 | 根因 |
+|---|---|
+| 打字被打断、内容丢 | ① `App.tsx` 监听 `studio:open-browser` 后直接 `setView('browser')`，主区域切走 → `ChatView` 卸载，它的 `useState` 草稿随组件一起没了；② 草稿本来就是 ChatView 的局部 state，任何视图切换/重挂载都会清空 |
+| 助手开浏览器就抢屏 | 同上：`studio:open-browser` 的处理器就是「切到浏览器页」。而浏览器 `<webview>` 只在浏览器页挂载，所以要让它后台可用，必须让它常驻 |
+| 任务之间会串 | `channelMessages` 是单个数组，切任务时先渲染着上一个任务的内容，等 `channels.messages` 回来才替换；`channel-message` 事件也只按「当前选中的任务」写入 |
+| 任务页像聊天 | `ChannelView` 自带输入框（`onSend` + `channels.send`），页面结构与助手对话一样 |
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `App.tsx` | ① 浏览器改成**常驻宿主**：`browserMounted` 之后只挂一次 `<BrowserPanel>`，`view==='browser'` 才加 `.on` 显示，否则 `.bg`（`opacity:0; pointer-events:none`）留在后台——`window.__browserView` 一直都在，助手的浏览器工具照常能用，但不会把老板的页面顶掉；② 监听 `studio:open-browser` 只做 `setBrowserMounted(true)`，**不再切视图**；③ 草稿提到 App：`drafts[agentId:threadId]`，切视图、切助手、重挂载都不丢；④ 任务消息改成 `messagesByChannel` 按任务分桶，切任务直接读自己的桶，`channel-message` 事件按事件里的 `channelId` 落桶；⑤ 任务页不再传 `onSend`/`busy`，新增 `onReload` |
+| `ChatView.tsx` | 输入框改成受控：`draft` + `onDraft` 由 App 持有；发送成功后清空草稿 |
+| `ChannelView.tsx` | 删掉输入框、@ 成员下拉、发送按钮和相关 state；页面只剩「头部（任务名 / 成员 / 刷新 / 任务设置）+ 沟通记录」；空态文案改成「这个任务还没有沟通记录」 |
+| `ConversationList.tsx` | 助手按**任务集合**分组：任务标题就是分组头（折叠箭头 + 任务名 + N 个助手 + 悬停出现「打开任务」）；任务按 `createdAt` 排序（稳定，不再因为最后更新时间乱跳）；置顶的助手不再被抽到顶部分组之外，而是在各自任务里排前面；点分组头折叠，点「打开任务」直接进那个任务的沟通记录 |
+| `RightPanel.tsx` | 去掉右栏的「浏览器」页签（它会再挂一个 `<webview>`，把 `__browserView` 抢走）；浏览器统一走左侧图标条的整页入口 |
+| `styles.css` | `.body{position:relative}`；`.browser-host.on/.bg`；任务页两行栅格（无输入框那一行）；`.task-group*` 分组头样式（深浅色都有 hover） |
+| `i18n.ts` | 新增 `conv.agentCount`、`channel.openTask`、`channel.recordReadonly`、`channel.recordEmpty`、`channel.reload`（中英） |
+
+### 验证
+
+- `npm run typecheck`：通过
+- `npm test`：53 项全过
+- `npm run build`：通过（0.2.0）
+- 真机自检（用 `BotStudio-data` 的**副本** + `--data-dir=` 跑构建产物，跑完已删除副本）：
+  - 左栏抓到分组：`{"groupHead":["塔防游戏4 个助手"]}`，组下 4 个助手（我的PM / 阿策 / 小码 / 小美），截图确认是「任务标题 → 助手」两级
+  - 模拟助手要浏览器：派发 `studio:open-browser` 后 `chatVisible:true`（聊天还在）、`browserHost:"browser-host bg"`、`getComputedStyle().opacity==='0'`、`window.__browserView` 存在
+  - 点左侧「浏览器」图标：`hostAfterClick:"browser-host on"`、浏览器面板出现、聊天让位
+  - 点分组里的「打开任务」：进入任务页，`composerInChannel:0`（无输入框）、`channelMsgs:4`、标题「塔防游戏」，截图确认头部只有「沟通记录」标签 + 刷新 + 任务设置
+
+### 未验证 / 已知限制
+
+- 没在安装版（打包后的 exe）里实际点过；上面是构建产物 + 数据副本跑的自检
+- 任务页去掉输入框后，老板不能再直接在任务里发言；任务消息只能由助手（或定时任务）产生——这是按老板「不能有像助手输入的地方」的要求做的
+- 草稿只存在内存里，重启应用会丢（按助手+对话分开存）
+- 自检退出时日志里有一条 `database is not open`（`--screenshot` 模式在 `studio.close()` 之后还有一次 transact），是自检路径的关闭时序，正常使用不经过这条路径，未改
+
+---
+
 ## v0.1.9 · 2026-12-04 · 点助手必定回到聊天 + 新增「沟通记录」页
 
 ### 改了什么

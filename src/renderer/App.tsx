@@ -93,9 +93,8 @@ function AppShell() {
   const [section, setSection] = useState<SideSection>('agents');
   const [channels, setChannels] = useState<Channel[]>([]);
   const [channelId, setChannelId] = useState<string | null>(null);
-  const [channelMessages, setChannelMessages] = useState<ChannelMessage[]>([]);
+  const [messagesByChannel, setMessagesByChannel] = useState<Record<string, ChannelMessage[]>>({});
   const [channelCreateOpen, setChannelCreateOpen] = useState(false);
-  const [channelBusy, setChannelBusy] = useState(false);
   const [libraryScope, setLibraryScope] = useState<LibraryScope>({ kind: 'all' });
   const [libraryQuery, setLibraryQuery] = useState('');
   const [libraryItems, setLibraryItems] = useState<LibraryItem[]>([]);
@@ -105,11 +104,15 @@ function AppShell() {
   const [deleting, setDeleting] = useState(false);
   const [panelTab, setPanelTab] = useState<PanelTab | null>(null);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  /** 浏览器面板只在需要时挂载一次，之后一直留在后台；只有点浏览器按钮才把它显示出来 */
+  const [browserMounted, setBrowserMounted] = useState(false);
+  /** 输入框草稿：按 助手+对话 分开存，切视图/重挂载都不会丢 */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
-  // 助手要用浏览器时：装好执行器，并自动把界面切到浏览器
+  // 助手要用浏览器时：装好执行器，并把浏览器在后台挂起来（不抢老板正在看的页面）
   useEffect(() => {
     const off = installBrowserAgent();
-    const onOpen = () => setView('browser');
+    const onOpen = () => setBrowserMounted(true);
     window.addEventListener('studio:open-browser', onOpen);
     return () => {
       off();
@@ -180,9 +183,12 @@ function AppShell() {
     }
   }, [message]);
 
-  const refreshChannelMessages = useCallback(async (id: string | null) => {    if (!id) return setChannelMessages([]);
+  const refreshChannelMessages = useCallback(async (id: string | null) => {
+    if (!id) return;
     try {
-      setChannelMessages(await api.call<ChannelMessage[]>('channels.messages', id, 200));
+      const list = await api.call<ChannelMessage[]>('channels.messages', id, 200);
+      // 按任务分开存：切到另一个任务时不会先闪出上一个任务的消息
+      setMessagesByChannel((m) => ({ ...m, [id]: list }));
     } catch (e) {
       message.error(errorText(e));
     }
@@ -303,15 +309,18 @@ function AppShell() {
           setChannelId((prev) => (prev && evt.channels.some((c) => c.id === prev) ? prev : (evt.channels[0]?.id ?? null)));
           break;
         case 'channel-message':
-          if (evt.channelId === channelId) {
-            setChannelMessages((list) => (list.some((m) => m.id === evt.message.id) ? list : [...list, evt.message]));
-          }
+          // 不管当前选的是不是这个任务都收进自己的桶里，切回去时立刻能看到
+          setMessagesByChannel((map) => {
+            const list = map[evt.channelId] ?? [];
+            if (list.some((m) => m.id === evt.message.id)) return map;
+            return { ...map, [evt.channelId]: [...list, evt.message] };
+          });
           break;
         default:
           break;
       }
     });
-  }, [selectedId, channelId, refreshPipeline, refreshThreads]);
+  }, [selectedId, refreshPipeline, refreshThreads]);
 
   const err = (e: unknown) => message.error(errorText(e));
 
@@ -428,7 +437,7 @@ function AppShell() {
     if (!k) return setPanelTab(null);
     // 「驱动与模型」= 服务商：整页显示，不用右侧窄面板
     if (k === 'drivers') { setView('settings'); setSettingsTab('providers'); setPanelTab(null); return; }
-    if (k === 'browser') { setView('browser'); setPanelTab(null); return; }
+    if (k === 'browser') { setBrowserMounted(true); setView('browser'); setPanelTab(null); return; }
     const target = iconToTab[k];
     if (!target) return setPanelTab(null);
     if (target === 'workflow') return setView('workflow');
@@ -481,9 +490,13 @@ function AppShell() {
               activeIcon={activeIcon}
               onIcon={onIcon}
             />
-            {view === 'browser' ? (
-              <section className="main browser-main"><BrowserPanel expanded /></section>
-            ) : view === 'workflow' ? (
+            {/* 浏览器只挂一次，之后留在后台：助手用它时不抢页面，老板点浏览器按钮才显示 */}
+            {browserMounted && (
+              <div className={`browser-host ${view === 'browser' ? 'on' : 'bg'}`} aria-hidden={view !== 'browser'}>
+                <BrowserPanel expanded={view === 'browser'} />
+              </div>
+            )}
+            {view === 'browser' ? null : view === 'workflow' ? (
               <WorkflowPage onBack={() => setView('chat')} />
             ) : view === 'team' ? (
               <TeamLogPage agents={agents} onBack={() => setView('chat')} />
@@ -518,21 +531,14 @@ function AppShell() {
                   channel={currentChannel}
                   agents={agents}
                   routines={routines}
-                  messages={channelMessages}
-                  busy={channelBusy}
-                  onSend={(text, mentionAgentId) => {
-                    setChannelBusy(true);
-                    void api.call('channels.send', { channelId: currentChannel.id, text, mentionAgentId })
-                      .catch((e) => message.error(errorText(e)))
-                      .finally(() => setChannelBusy(false));
-                  }}
+                  messages={messagesByChannel[currentChannel.id] ?? []}
                   onChanged={(c) => setChannels((list) => list.map((x) => (x.id === c.id ? c : x)))}
-                  onMessagesReset={() => setChannelMessages([])}
+                  onMessagesReset={() => setMessagesByChannel((m) => ({ ...m, [currentChannel.id]: [] }))}
+                  onReload={() => void refreshChannelMessages(currentChannel.id)}
                 />
               ) : (
-                <section className="main"><div className="chat-head"><span className="name">{tt('channel.new')}</span></div>
+                <section className="main channel-view"><div className="chat-head"><span className="name">{tt('channel.new')}</span></div>
                   <div className="chat-scroll"><div className="channel-empty"><p>{tt('channel.none')}</p><Button type="primary" onClick={() => setChannelCreateOpen(true)}>{tt('channel.createFirst')}</Button></div></div>
-                  <div className="composer" />
                 </section>
               )
             ) : editing === 'new' || agents.length === 0 ? (
@@ -575,6 +581,11 @@ function AppShell() {
                 onInterrupt={() => void api.call('chat.interrupt', selectedId).catch(err)}
                 onAccess={(access) => {
                   void api.call('agents.update', selectedId, { access }).then(() => refreshAgents()).catch(err);
+                }}
+                draft={drafts[`${selectedId ?? ''}:${threadId ?? ''}`] ?? ''}
+                onDraft={(v) => {
+                  const k = `${selectedId ?? ''}:${threadId ?? ''}`;
+                  setDrafts((m) => ({ ...m, [k]: v }));
                 }}
               />
             )}

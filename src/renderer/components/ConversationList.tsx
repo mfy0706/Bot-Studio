@@ -74,12 +74,14 @@ export function ConversationList(props: Props) {
     return e ? { [e]: false } : {};
   });
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  /** 任务集合折叠状态（默认展开） */
+  const [groupClosed, setGroupClosed] = useState<Record<string, boolean>>({});
 
   const needs = (a: AgentView) => (a.muted ? 0 : pending.filter((p) => p.agentId === a.id).length + (a.queueLength > 0 ? 1 : 0));
   const hits = (a: AgentView) => !q || a.name.toLowerCase().includes(q.toLowerCase()) || (a.title ?? '').toLowerCase().includes(q.toLowerCase());
   const visible = agents.filter((a) => !a.hidden && hits(a)).filter((a) => (tab === 'unread' ? needs(a) > 0 || a.unread : true));
-  const pinned = visible.filter((a) => a.pinned);
-  const rest = visible.filter((a) => !a.pinned);
+  const pinnedFirst = (list: AgentView[]) => [...list.filter((a) => a.pinned), ...list.filter((a) => !a.pinned)];
+  const rest = visible;
   const hidden = agents.filter((a) => a.hidden);
   const shownChannels = channels.filter((c) => !q || `${c.name} ${c.title}`.toLowerCase().includes(q.toLowerCase()));
 
@@ -228,32 +230,37 @@ export function ConversationList(props: Props) {
                 </button>
               )}
 
-              {pinned.length > 0 && (
-                <>
-                  <div className="conv-group-title">{t('sidebar.pinned')}</div>
-                  {pinned.map(renderAgent)}
-                </>
-              )}
-
               {(() => {
-                // 按"任务"归类：一个助手只出现在第一个包含它的任务组里，避免重复
+                // 按「任务集合」归类：任务是这一栏的分组标题，助手排在所属任务下面。
+                // 任务按创建时间排（稳定，不会因为最后更新时间乱跳）；一个助手只出现在第一个包含它的任务里。
                 const claimed = new Set<string>();
-                const blocks = channels
+                const ordered = [...channels].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+                const blocks = ordered
                   .map((c) => {
                     const list = rest.filter((a) => c.members.includes(a.id) && !claimed.has(a.id));
                     list.forEach((a) => claimed.add(a.id));
-                    return { c, list };
+                    return { c, list: pinnedFirst(list) };
                   })
                   .filter((b) => b.list.length > 0);
-                const ungrouped = rest.filter((a) => !claimed.has(a.id));
+                const ungrouped = pinnedFirst(rest.filter((a) => !claimed.has(a.id)));
                 return (
                   <>
-                    {blocks.map(({ c, list }) => (
-                      <div key={c.id}>
-                        <div className="conv-group-title">{c.name}</div>
-                        {list.map(renderAgent)}
-                      </div>
-                    ))}
+                    {blocks.map(({ c, list }) => {
+                      const closed = groupClosed[c.id] === true;
+                      return (
+                        <div key={c.id} className="task-group">
+                          <div className={`task-group-head ${closed ? 'closed' : ''}`} onClick={() => setGroupClosed((m) => ({ ...m, [c.id]: !closed }))}>
+                            <DownOutlined className="chev" />
+                            <span className="task-group-name">{c.name}</span>
+                            <span className="task-group-count">{t('conv.agentCount', { n: list.length })}</span>
+                            <Tooltip title={t('channel.openTask')}>
+                              <button className="task-group-open" onClick={(e) => { e.stopPropagation(); onSelectChannel(c.id); }}><ExportOutlined /></button>
+                            </Tooltip>
+                          </div>
+                          {!closed && list.map(renderAgent)}
+                        </div>
+                      );
+                    })}
                     {ungrouped.length > 0 && (
                       <div>
                         {blocks.length > 0 && <div className="conv-group-title">{t('agent.menu.noTask')}</div>}

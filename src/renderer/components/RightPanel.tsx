@@ -1,12 +1,11 @@
 import { AgentConfig, AgentView } from '@shared/types';
 import { Tooltip } from 'antd';
-import { UnorderedListOutlined, CodeOutlined, ClockCircleOutlined, RobotOutlined, SettingOutlined, CloseOutlined, GlobalOutlined, ReadOutlined } from '@ant-design/icons';
+import { UnorderedListOutlined, CodeOutlined, ClockCircleOutlined, RobotOutlined, SettingOutlined, CloseOutlined, ReadOutlined } from '@ant-design/icons';
 import { useT } from '../i18n';
 import { QueuePanel } from './QueuePanel';
 import { TerminalPanel } from './TerminalPanel';
 import { RoutinesPanel } from './RoutinesPanel';
 import { AgentSettings } from './AgentSettings';
-import { BrowserPanel } from './BrowserPanel';
 import { KnowledgePanel } from './KnowledgePanel';
 
 export type PanelTab = 'queue' | 'terminal' | 'routines' | 'agent' | 'agentSettings' | 'browser' | 'knowledge';
@@ -30,7 +29,6 @@ export function RightPanel({ tab, onTab, onClose, agent, routines, onPause, onAg
     { key: 'routines', label: t('panel.routines'), icon: <ClockCircleOutlined /> },
     { key: 'agent', label: t('panel.agent'), icon: <RobotOutlined /> },
     { key: 'agentSettings', label: t('panel.settings'), icon: <SettingOutlined /> },
-    { key: 'browser', label: t('panel.browser'), icon: <GlobalOutlined /> },
     { key: 'knowledge', label: t('panel.knowledge'), icon: <ReadOutlined /> },
   ];
   return (
@@ -48,7 +46,7 @@ export function RightPanel({ tab, onTab, onClose, agent, routines, onPause, onAg
         {tab === 'terminal' && <TerminalPanel agentId={agent?.id ?? null} workspacePath={agent?.workspacePath ?? ''} />}
         {tab === 'routines' && <RoutinesPanel agentId={agent?.id ?? null} routines={routines} />}
         {tab === 'agent' && agent && <AgentSettings agent={agent as AgentConfig} defaults={{ provider: 'direct', model: '' }} onSaved={onAgentSaved} initialTab="memory" />}
-        {tab === 'browser' && <BrowserPanel />}
+        {tab === 'browser' && <div className="muted">{t('panel.browser')}</div>}
         {tab === 'knowledge' && <KnowledgePanel agentId={agent?.id ?? null} agentName={agent?.name} />}
         {tab === 'agentSettings' && (agent ? <AgentSettings agent={agent as AgentConfig} defaults={{ provider: 'direct', model: '' }} onSaved={onAgentSaved} initialTab="basic" /> : <div className="muted">{t('app.select')}</div>)}
       </div>

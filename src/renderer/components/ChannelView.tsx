@@ -1,7 +1,8 @@
-// 任务对话：左边消息流，右边抽屉式"任务设置"。
+// 任务页：只读的沟通记录 + 任务设置。
+// 老板在助手页里跟助手说话；任务页只展示这个任务自己的沟通记录，任务之间互不串台。
 import { useMemo, useState } from 'react';
-import { Avatar as AntAvatar, Button, Input, Select, Tooltip } from 'antd';
-import { CrownOutlined, SendOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';
+import { Avatar as AntAvatar, Button, Tag, Tooltip } from 'antd';
+import { CrownOutlined, ReloadOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';
 import type { AgentView, Channel, ChannelMessage, Routine } from '@shared/types';
 import { useT } from '../i18n';
 import { avatarColor } from '../avatarColor';
@@ -12,18 +13,15 @@ interface Props {
   agents: AgentView[];
   routines: Routine[];
   messages: ChannelMessage[];
-  busy?: boolean;
-  onSend: (text: string, mentionAgentId?: string) => void;
   onChanged: (c: Channel) => void;
   onMessagesReset: () => void;
+  onReload: () => void;
 }
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-export function ChannelView({ channel, agents, routines, messages, busy, onSend, onChanged, onMessagesReset }: Props) {
+export function ChannelView({ channel, agents, routines, messages, onChanged, onMessagesReset, onReload }: Props) {
   const t = useT();
-  const [text, setText] = useState('');
-  const [mention, setMention] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(() => new URLSearchParams(location.hash.replace(/^#/, '')).get('settings') === '1');
 
   const members = useMemo(
@@ -32,19 +30,13 @@ export function ChannelView({ channel, agents, routines, messages, busy, onSend,
   );
   const lead = members.find((a) => a.id === channel.leadAgentId) ?? members[0];
 
-  const send = () => {
-    const v = text.trim();
-    if (!v) return;
-    onSend(v, mention ?? undefined);
-    setText('');
-  };
-
   return (
     <section className="main channel-view">
       <div className="chat-head">
         <span className="channel-dot" style={{ background: '#8b6cf6' }} />
         <span className="name">{channel.name}</span>
         {channel.title && <span className="sub">{channel.title}</span>}
+        <Tag className="state-tag">{t('channel.recordReadonly')}</Tag>
         <div className="right">
           <Tooltip title={members.map((m) => m.name).join('、')}>
             <span className="channel-members">
@@ -54,6 +46,9 @@ export function ChannelView({ channel, agents, routines, messages, busy, onSend,
               {members.length > 4 && <span className="more">+{members.length - 4}</span>}
             </span>
           </Tooltip>
+          <Tooltip title={t('channel.reload')}>
+            <Button size="small" icon={<ReloadOutlined />} onClick={onReload} />
+          </Tooltip>
           <Button size="small" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>{t('channel.settings')}</Button>
         </div>
       </div>
@@ -62,7 +57,7 @@ export function ChannelView({ channel, agents, routines, messages, busy, onSend,
         {messages.length === 0 && (
           <div className="channel-empty">
             <TeamOutlined />
-            <p>{t('channel.emptyHint', { name: channel.name })}</p>
+            <p>{t('channel.recordEmpty')}</p>
             <p className="muted">{t('channel.leadIs', { name: lead?.name ?? '—' })}</p>
           </div>
         )}
@@ -93,31 +88,6 @@ export function ChannelView({ channel, agents, routines, messages, busy, onSend,
             </div>
           );
         })}
-      </div>
-
-      <div className="composer channel-composer">
-        <div className="channel-composer-row">
-          <Select
-            size="small"
-            value={mention ?? ''}
-            onChange={(v) => setMention(v || null)}
-            style={{ width: 170 }}
-            options={[{ value: '', label: t('channel.toLead', { name: lead?.name ?? '—' }) }, ...members.map((m) => ({ value: m.id, label: `@${m.name}` }))]}
-          />
-          <Input.TextArea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={t('channel.inputPlaceholder', { name: channel.name })}
-            autoSize={{ minRows: 1, maxRows: 5 }}
-            onPressEnter={(e) => {
-              if (!e.shiftKey) {
-                e.preventDefault();
-                send();
-              }
-            }}
-          />
-          <Button type="primary" icon={<SendOutlined />} loading={busy} onClick={send} disabled={!text.trim()} />
-        </div>
       </div>
 
       <ChannelSettings
