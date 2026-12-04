@@ -146,6 +146,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .cmd-pre { background: var(--bg-deep); padding: 8px; border-radius: 6px; margin: 6px 0; }
 .pending-actions { margin-top: 10px; display: flex; justify-content: flex-end; }
 .question { margin-bottom: 10px; display: flex; flex-direction: column; gap: 6px; }
+.question-progress { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
 
 /* Mermaid 卡片 */
 .mm-card { background: var(--bg-bar); border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; overflow: hidden; }
