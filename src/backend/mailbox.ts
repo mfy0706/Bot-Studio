@@ -1,0 +1,274 @@
+// 邮箱：消息 + 投递。一条消息可同时发给多个 agent，每个收件人一条投递（delivery）。
+// 队列语义：每个 agent 一条 FIFO；状态 queued → starting → running → completed | failed | interrupted | cancelled。
+// 崩溃安全：消息与投递行先落库再派发；回合终态与投递终态同一事务写入；幂等键防止重发。
+import { createHash } from 'node:crypto';
+import type { AttachmentMeta, AuthorKind, Delivery, DeliveryStatus, Message } from '../shared/types.js';
+import { newId, now } from '../shared/utils.js';
+import type { Db } from './db.js';
+
+export interface Sender {
+  kind: AuthorKind;
+  agentId?: string;
+}
+
+export interface EnqueueInput {
+  sender: Sender;
+  recipientAgentIds: string[];
+  text: string;
+  /** 绑定到哪个线程（对话）；不填则运行时用该 agent 的默认线程 */
+  threadId?: string;
+  /** 发送方的幂等键（同一个发送方 + 同一个键 24 小时内只入队一次） */
+  clientMessageId?: string;
+  expectsReply?: boolean;
+  replyToMessageId?: string;
+  attachments?: AttachmentMeta[];
+}
+
+export interface Receipt {
+  messageId: string;
+  deliveries: Array<{ id: string; recipientAgentId: string; status: DeliveryStatus; position: number | null }>;
+}
+
+export const TERMINAL: ReadonlySet<DeliveryStatus> = new Set(['completed', 'failed', 'interrupted', 'cancelled']);
+
+/** 库里的原始行（下划线字段） */
+interface RawDelivery {
+  id: string;
+  agent_id: string;
+  message_id: string;
+  status: DeliveryStatus;
+  position: number | null;
+  turn_id: string | null;
+  error: string | null;
+  answer: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const toDelivery = (r: RawDelivery): Delivery => ({
+  id: r.id,
+  agentId: r.agent_id,
+  messageId: r.message_id,
+  status: r.status,
+  position: r.position,
+  turnId: r.turn_id ?? undefined,
+  error: r.error ?? undefined,
+  answer: r.answer,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export class MailboxStore {
+  constructor(private readonly db: Db, private readonly onChange: (agentId: string) => void = () => {}) {}
+
+  #changed(agentId: string) {
+    this.onChange(agentId);
+  }
+
+  enqueue(input: EnqueueInput): Receipt {
+    if (!input.recipientAgentIds.length) throw new Error('至少要有一个收件人');
+    const at = now();
+    const receipt: Receipt = { messageId: '', deliveries: [] };
+    this.db.transact(() => {
+      for (const agentId of input.recipientAgentIds) {
+        const key = input.clientMessageId
+          ? createHash('sha256').update(`${input.sender.kind}:${input.sender.agentId ?? ''}:${agentId}:${input.clientMessageId}`).digest('hex')
+          : null;
+        if (key) {
+          const hit = this.db.get<{ receipt: string }>('SELECT receipt FROM idempotency WHERE key = ?', key);
+          if (hit) {
+            const prev = JSON.parse(hit.receipt) as Receipt;
+            receipt.messageId = prev.messageId;
+            receipt.deliveries.push(...prev.deliveries.filter((d) => d.recipientAgentId === agentId));
+            continue;
+          }
+        }
+        const messageId = newId('msg');
+        const message: Message = {
+          id: messageId,
+          agentId,
+          threadId: input.threadId,
+          author: input.sender.kind,
+          senderAgentId: input.sender.agentId,
+          text: input.text,
+          at,
+          replyToMessageId: input.replyToMessageId,
+          clientMessageId: input.clientMessageId,
+          expectsReply: input.expectsReply,
+          attachments: input.attachments,
+        };
+        const pos = (this.db.get<{ p: number }>('SELECT COALESCE(MAX(position), 0) AS p FROM deliveries WHERE agent_id = ?', agentId)?.p ?? 0) + 1;
+        const deliveryId = newId('dlv');
+        this.db.run(
+          `INSERT INTO messages (id, thread_id, agent_id, author_kind, sender_agent_id, text, at, reply_to, client_message_id, expects_reply, json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          message.id,
+          message.threadId ?? null,
+          agentId,
+          message.author,
+          message.senderAgentId ?? null,
+          message.text,
+          at,
+          message.replyToMessageId ?? null,
+          message.clientMessageId ?? null,
+          message.expectsReply ? 1 : 0,
+          JSON.stringify(message),
+        );
+        this.db.run(
+          `INSERT INTO deliveries (id, agent_id, message_id, status, position, created_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
+          deliveryId,
+          agentId,
+          messageId,
+          pos,
+          at,
+          at,
+        );
+        const one: Receipt = { messageId, deliveries: [{ id: deliveryId, recipientAgentId: agentId, status: 'queued', position: pos }] };
+        if (key) this.db.run('INSERT INTO idempotency (key, receipt, created_at) VALUES (?, ?, ?)', key, JSON.stringify(one), at);
+        this.db.dispatch('agent', agentId, 'message-enqueued', { messageId, deliveryId, position: pos, sender: input.sender });
+        receipt.messageId ||= messageId;
+        receipt.deliveries.push(one.deliveries[0]);
+      }
+      for (const agentId of input.recipientAgentIds) this.#changed(agentId);
+    });
+    return receipt;
+  }
+
+  isPaused(agentId: string): boolean {
+    return this.db.get<{ paused: number }>('SELECT paused FROM queue_state WHERE agent_id = ?', agentId)?.paused === 1;
+  }
+
+  setPaused(agentId: string, paused: boolean) {
+    this.db.transact(() => {
+      this.db.run(
+        'INSERT INTO queue_state (agent_id, paused) VALUES (?, ?) ON CONFLICT(agent_id) DO UPDATE SET paused = excluded.paused',
+        agentId,
+        paused ? 1 : 0,
+      );
+      this.db.dispatch('agent', agentId, paused ? 'queue-paused' : 'queue-resumed', {});
+    });
+    this.#changed(agentId);
+  }
+
+  nextQueued(agentId: string): Delivery | undefined {
+    const r = this.db.get<RawDelivery>(
+      `SELECT * FROM deliveries WHERE agent_id = ? AND status = 'queued' ORDER BY position LIMIT 1`,
+      agentId,
+    );
+    return r ? toDelivery(r) : undefined;
+  }
+
+  listDeliveries(agentId: string, statuses?: DeliveryStatus[]): Delivery[] {
+    const rows = !statuses
+      ? this.db.all<RawDelivery>('SELECT * FROM deliveries WHERE agent_id = ? ORDER BY position', agentId)
+      : (() => {
+          const placeholders = statuses.map(() => '?').join(',');
+          return this.db.all<RawDelivery>(
+            `SELECT * FROM deliveries WHERE agent_id = ? AND status IN (${placeholders}) ORDER BY position`,
+            agentId,
+            ...statuses,
+          );
+        })();
+    return rows.map(toDelivery);
+  }
+
+  activeDelivery(agentId: string): Delivery | undefined {
+    return this.listDeliveries(agentId, ['starting', 'running'])[0];
+  }
+
+  getDelivery(agentId: string, deliveryId: string): Delivery | undefined {
+    const r = this.db.get<RawDelivery>('SELECT * FROM deliveries WHERE id = ? AND agent_id = ?', deliveryId, agentId);
+    return r ? toDelivery(r) : undefined;
+  }
+
+  getMessage(messageId: string): Message | undefined {
+    const r = this.db.get<{ json: string }>('SELECT json FROM messages WHERE id = ?', messageId);
+    return r ? (JSON.parse(r.json) as Message) : undefined;
+  }
+
+  listMessages(agentId: string, limit = 200, threadId?: string): Message[] {
+    const rows = threadId
+      ? this.db.all<{ json: string }>('SELECT json FROM messages WHERE agent_id = ? AND thread_id = ? ORDER BY at DESC, id DESC LIMIT ?', agentId, threadId, limit)
+      : this.db.all<{ json: string }>('SELECT json FROM messages WHERE agent_id = ? ORDER BY at DESC, id DESC LIMIT ?', agentId, limit);
+    return rows.reverse().map((r) => JSON.parse(r.json) as Message);
+  }
+
+  setMessageThread(messageId: string, threadId: string) {
+    this.db.run('UPDATE messages SET thread_id = ? WHERE id = ?', threadId, messageId);
+  }
+
+  /** 记录一条不进队列的消息（agent 的回答、系统提示、老板的直接留言） */
+  recordMessage(m: { id?: string; agentId: string; threadId?: string; author: AuthorKind; senderAgentId?: string; text: string; replyToMessageId?: string }): Message {
+    const message: Message = {
+      id: m.id ?? newId('msg'),
+      agentId: m.agentId,
+      threadId: m.threadId,
+      author: m.author,
+      senderAgentId: m.senderAgentId,
+      text: m.text,
+      at: now(),
+      replyToMessageId: m.replyToMessageId,
+    };
+    this.db.transact(() => {
+      this.db.run(
+        `INSERT INTO messages (id, thread_id, agent_id, author_kind, sender_agent_id, text, at, reply_to, client_message_id, expects_reply, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)`,
+        message.id, message.threadId ?? null, message.agentId, message.author, message.senderAgentId ?? null, message.text, message.at, message.replyToMessageId ?? null, JSON.stringify(message),
+      );
+      this.db.dispatch('agent', message.agentId, 'message-recorded', { messageId: message.id, author: message.author });
+    });
+    return message;
+  }
+
+  setStatus(deliveryId: string, status: DeliveryStatus, extra: { turnId?: string; error?: string; answer?: string } = {}): void {
+    const raw = this.db.get<RawDelivery>('SELECT * FROM deliveries WHERE id = ?', deliveryId);
+    if (!raw) throw new Error(`找不到投递 ${deliveryId}`);
+    const terminalNow = TERMINAL.has(status);
+    this.db.transact(() => {
+      this.db.run(
+        `UPDATE deliveries SET status = ?, turn_id = COALESCE(?, turn_id), error = ?, answer = ?, updated_at = ?, position = CASE WHEN ? THEN NULL ELSE position END WHERE id = ?`,
+        status,
+        extra.turnId ?? null,
+        extra.error ?? null,
+        extra.answer ?? null,
+        now(),
+        terminalNow ? 1 : 0,
+        deliveryId,
+      );
+      this.db.dispatch('agent', raw.agent_id, 'delivery-status', { deliveryId, status, ...extra });
+    });
+    this.#changed(raw.agent_id);
+  }
+
+  // 只能取消还在排队的；运行中的要发中断。
+  cancelQueued(agentId: string, deliveryId: string): boolean {
+    const d = this.getDelivery(agentId, deliveryId);
+    if (!d || d.status !== 'queued') return false;
+    this.setStatus(deliveryId, 'cancelled');
+    return true;
+  }
+
+  reorder(agentId: string, orderedIds: string[]) {
+    this.db.transact(() => {
+      orderedIds.forEach((id, i) => this.db.run('UPDATE deliveries SET position = ? WHERE id = ? AND agent_id = ? AND status = ?', i + 1, id, agentId, 'queued'));
+      this.db.dispatch('agent', agentId, 'queue-reordered', { orderedIds });
+    });
+    this.#changed(agentId);
+  }
+
+  // 崩溃恢复：进程里没有活跃回合、但库里还是 starting/running 的投递，结算为 interrupted。
+  recoverInterrupted(liveDeliveryIds: Set<string>): number {
+    const rows = this.db.all<{ id: string; agent_id: string }>(`SELECT id, agent_id FROM deliveries WHERE status IN ('starting','running')`);
+    let n = 0;
+    for (const d of rows) {
+      if (liveDeliveryIds.has(d.id)) continue;
+      this.setStatus(d.id, 'interrupted', { error: '应用重启时这一轮被打断' });
+      n += 1;
+    }
+    return n;
+  }
+
+  forgetOldIdempotency(hours = 24) {
+    const cutoff = new Date(Date.now() - hours * 3600_000).toISOString();
+    this.db.run('DELETE FROM idempotency WHERE created_at < ?', cutoff);
+  }
+}

@@ -1,0 +1,25 @@
+# 依赖与构建产物
+node_modules/
+dist/
+release/
+
+# 本地数据与临时文件
+.shots/
+.demo-data/
+.tmp-shot-data/
+.tmp-*.png
+*.log
+
+# 误建的系统目录
+Microsoft/
+
+# 环境变量
+.env
+.env.*
+!.env.example
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

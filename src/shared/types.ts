@@ -1,0 +1,779 @@
+// 进程边界契约：无 Node / Electron / Solid 依赖，main、preload、renderer、backend 共用。
+// 这里定义的是"数据长什么样"，不包含任何业务规则。
+
+export type ProviderId =
+  | 'direct'
+  | 'claude-cli'
+  | 'codex-app-server'
+  | 'opencode'
+  | 'workbuddy'
+  | 'qwenwork'
+  | 'trae'
+  /** 下面是各家官方 CLI：能探测装没装、能起非交互对话；参数按各家 --help 写，没逐个真机验证过 */
+  | 'grok'
+  | 'gemini'
+  | 'cursor'
+  | 'cline'
+  | 'kimi'
+  | 'devin'
+  | 'copilot'
+  | 'mistral'
+  | 'pi'
+  | 'muse'
+  | 'inception'
+  | 'deepseek'
+  | 'openrouter'
+  | 'hermes';
+
+/** 权限三档：仅工作区（只能写工作区与共享目录）/ 先询问（每个命令与越界改动都要批）/ 全权（自动批准） */
+export type AccessLevel = 'workspace' | 'ask' | 'full';
+
+export interface AgentConfig {
+  id: string;
+  name: string;
+  title?: string;
+  /** 给队友与老板看的简介 */
+  description?: string;
+  /** 系统指令（这个队友的岗位说明与规矩） */
+  instructions?: string;
+  provider: ProviderId;
+  model: string;
+  reasoningEffort?: string;
+  access: AccessLevel;
+  /** 工作区目录（agent 的 cwd 与默认可写根） */
+  workspacePath: string;
+  /** 额外允许读写的目录 */
+  additionalFolders: string[];
+  /** 是否允许本地脚本（自动化 API）给它发消息、代答问题、批普通审批 */
+  allowAutomation: boolean;
+  /** 置顶（排在列表最前） */
+  pinned?: boolean;
+  /** 静音（不显示待处理角标） */
+  muted?: boolean;
+  /** 隐藏（收在"已隐藏"里，可恢复） */
+  hidden?: boolean;
+  /** 手动标为未读 */
+  unread?: boolean;
+  /** 所属分组；null/空 = 未分组 */
+  groupId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AgentStatus = 'idle' | 'working' | 'waiting';
+
+export interface AgentView extends AgentConfig {
+  status: AgentStatus;
+  queueLength: number;
+  pendingCount: number;
+  paused: boolean;
+  /** 最后一条回答的预览 */
+  lastPreview?: string;
+}
+
+export type AuthorKind = 'user' | 'agent' | 'system' | 'automation';
+
+export interface AttachmentMeta {
+  id: string;
+  name: string;
+  relativePath: string;
+  size: number;
+  sha256: string;
+  mimeType?: string;
+}
+
+export interface Message {
+  id: string;
+  agentId: string;
+  threadId?: string;
+  author: AuthorKind;
+  senderAgentId?: string;
+  text: string;
+  at: string;
+  replyToMessageId?: string;
+  clientMessageId?: string;
+  expectsReply?: boolean;
+  attachments?: AttachmentMeta[];
+}
+
+export type DeliveryStatus = 'queued' | 'starting' | 'running' | 'completed' | 'failed' | 'interrupted' | 'cancelled';
+
+export interface Delivery {
+  id: string;
+  agentId: string;
+  messageId: string;
+  status: DeliveryStatus;
+  position: number | null;
+  turnId?: string;
+  error?: string;
+  /** 回合结束时 agent 的最后一条回答 */
+  answer: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TurnStatus = 'running' | 'completed' | 'failed' | 'interrupted';
+
+export interface Turn {
+  id: string;
+  threadId: string;
+  agentId: string;
+  status: TurnStatus;
+  startedAt: string;
+  endedAt?: string;
+  answer?: string;
+  error?: string;
+}
+
+export type ApprovalKind = 'command' | 'file-change' | 'permissions' | 'publish';
+
+/** 建助手时让老板选接口/模型（弹窗里的表单） */
+export interface AgentSetupChoice {
+  /** 已保存的接口（可切） */
+  profiles: Array<{ id: string; name: string; model: string }>;
+  defaultProfile: string;
+  defaultModel: string;
+}
+
+/** 老板在弹窗里选的结果 */
+export interface AgentSetupValues {
+  profile: string;
+  model: string;
+  /** 选「新建接口」时填的 */
+  newBaseUrl?: string;
+  newApiKey?: string;
+}
+
+export interface ApprovalRequest {
+  requestId: string;
+  agentId: string;
+  turnId: string;
+  kind: ApprovalKind;
+  command?: string;
+  cwd?: string;
+  path?: string;
+  reason: string;
+  /** 只有所有者（老板）能批；本地脚本不能代批 */
+  ownerOnly: boolean;
+  /** 建助手时的选择表单（没这个就是普通的是/否） */
+  setup?: AgentSetupChoice;
+  at: string;
+}
+
+export interface Question {
+  id: string;
+  header?: string;
+  question: string;
+  /** null = 自由文本 */
+  options?: { label: string; description?: string }[] | null;
+  multi?: boolean;
+  recommended?: string;
+}
+
+export interface PromptRequest {
+  requestId: string;
+  agentId: string;
+  turnId: string;
+  questions: Question[];
+  ownerOnly: boolean;
+  at: string;
+}
+
+export type PendingItem =
+  | ({ type: 'approval' } & ApprovalRequest)
+  | ({ type: 'prompt' } & PromptRequest);
+
+export interface TransferManifest {
+  version: 1;
+  kind: 'message-transfer' | 'generated';
+  id: string;
+  messageId?: string;
+  senderAgentId?: string;
+  recipientAgentIds?: string[];
+  createdAt: string;
+  attachments: AttachmentMeta[];
+}
+
+export interface ChatItem {
+  id: string;
+  kind: 'message' | 'tool' | 'approval' | 'prompt' | 'error' | 'system';
+  turnId?: string;
+  author?: AuthorKind;
+  senderAgentId?: string;
+  text?: string;
+  at: string;
+  attachments?: AttachmentMeta[];
+  // tool
+  toolName?: string;
+  toolSummary?: string;
+  toolOk?: boolean;
+  // pending
+  pending?: PendingItem;
+}
+
+// ===== provider 适配器契约 =====
+export interface TurnInput {
+  turnId: string;
+  threadId: string;
+  agent: AgentConfig;
+  text: string;
+  /** 之前消息的摘要，用于新开会话时的交接 */
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  resumeSessionId?: string;
+  signal: AbortSignal;
+}
+
+export type ProviderEvent =
+  | { type: 'session'; sessionId: string }
+  | { type: 'text-delta'; delta: string }
+  | { type: 'reasoning-delta'; delta: string }
+  | { type: 'tool-started'; toolCallId: string; name: string; summary: string }
+  | { type: 'tool-completed'; toolCallId: string; ok: boolean; summary: string }
+  | { type: 'usage'; inputTokens: number; outputTokens: number };
+
+export interface ProviderHost {
+  /** 适配器把需要人决定的事交给宿主；宿主按权限策略自动放行或挂起等老板 */
+  requestApproval(req: Omit<ApprovalRequest, 'requestId' | 'at'>, onChoice?: (v: AgentSetupValues) => void): Promise<'accept' | 'decline'>;
+  requestInput(req: { questions: Question[]; ownerOnly: boolean }): Promise<Record<string, string[]> | null>;
+  /** agent 给别的 agent 发消息（进对方队列） */
+  sendMessage(toAgentId: string, text: string, expectsReply: boolean): Promise<void>;
+  /** 开一个子任务线程（同一个 agent，独立上下文，排在其队列之后） */
+  spawnThread(title: string, firstMessage: string): Promise<{ threadId: string }>;
+  /** 本轮所属的投递 ID（供 ask_owner 之类的幂等记录） */
+  deliveryId?: string;
+}
+
+// ===== 服务商（驱动） =====
+/** 通用 CLI 驱动的参数说明（界面与后端共用） */
+export interface ProviderCliSpec {
+  /** PATH 里的可执行名 */
+  command: string;
+  /** 查版本用（多数是 --version） */
+  versionArgs: string[];
+  /** 传提示词的前置参数，例如 -p */
+  promptFlag: string;
+  modelFlag?: string;
+  extraArgs?: string[];
+  /** 登录方式（给老板看的一句话） */
+  loginHint: string;
+  /** 只登记、不驱动 */
+  noRun?: boolean;
+}
+
+export interface ProviderAdapter {
+  readonly id: ProviderId;
+  /** 探测可用性：命令在不在、端点通不通。不猜，返回事实与原因。 */
+  probe(): Promise<{ available: boolean; reason?: string }>;
+  /** 跑一轮：返回这一轮的最终回答与（新的）provider 会话 ID */
+  runTurn(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void): Promise<{ answer: string; sessionId?: string; interrupted?: boolean }>;
+  interrupt?(threadId: string): void;
+  release?(threadId: string): void;
+}
+
+// ===== 线程（一个 agent 可有多个对话；子任务线程由 agent 自己开） =====
+export interface Thread {
+  id: string;
+  agentId: string;
+  title: string;
+  /** 由哪个回合派生（子任务线程） */
+  parentTurnId?: string;
+  createdAt: string;
+}
+
+// ===== 定时例程 =====
+export interface Routine {
+  id: string;
+  agentId: string;
+  name: string;
+  prompt: string;
+  cron: string;
+  enabled: boolean;
+  createdAt: string;
+  /** 每次运行开一个新对话（不污染主对话） */
+  isolated?: boolean;
+  lastRunAt?: string;
+  lastStatus?: string;
+  lastError?: string;
+  nextRunAt?: string;
+}
+
+/** 一次运行记录（日程里的一格卡片） */
+export interface RoutineRun {
+  id: string;
+  routineId: string;
+  agentId: string;
+  /** 计划时间 */
+  scheduledFor: string;
+  status: 'scheduled' | 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted';
+  /** 运行结束后助手回答的摘要（"每次运行都会留下一条备注"） */
+  summary?: string;
+  error?: string;
+}
+
+export interface RoutineCalendar {
+  routines: Routine[];
+  runs: RoutineRun[];
+}
+
+// ===== 技能与记忆 =====
+export interface SkillSummary {
+  name: string;
+  description: string;
+}
+export interface SkillFile extends SkillSummary {
+  content: string;
+  path: string;
+}
+
+// ===== 模型目录与登录状态 =====
+export interface ProviderStatus {
+  id: ProviderId;
+  installed: boolean;
+  version?: string;
+  reason?: string;
+  /** 登录/凭据状态：unknown = 没法探测 */
+  login: 'ok' | 'required' | 'unknown';
+  loginDetail?: string;
+  models: Array<{ id: string; label?: string; isDefault?: boolean }>;
+  modelsReason?: string;
+}
+
+// ===== 全局设置 =====
+export interface Settings {
+  /** 界面语言 */
+  locale: 'zh-CN' | 'en';
+  /** 当前生效的内置接口（= directProfiles 里 active 的那条的三个字段镜像） */
+  directBaseUrl: string;
+  directApiKey: string;
+  directModel: string;
+  /** 新建 agent 的默认 provider / model */
+  defaultProvider: ProviderId;
+  defaultModel: string;
+  /** 内置 agent 单轮最多工具调用次数（防失控） */
+  maxToolRounds: number;
+  /** 单条命令超时（毫秒） */
+  commandTimeoutMs: number;
+  /** 本机自动化 API（仅 127.0.0.1 + 令牌）。默认关闭。 */
+  automationEnabled: boolean;
+  automationPort: number;
+  /** 旧 bot（含 src/orchestrator.js）的根目录；打包版必须填，开发版自动推断 */
+  legacyBotRoot: string;
+  /** 已启用的插件 id */
+  enabledPlugins: string[];
+  /** 插件市场地址（服务器端索引 + 插件包）；空 = 只用本地插件 */
+  pluginMarketUrl: string;
+  /** 桌面通知（助手需要你处理时弹系统通知） */
+  desktopNotifications: boolean;
+  /** 通知里显示消息预览 */
+  notificationPreview: boolean;
+  /** 主题 */
+  theme: 'dark' | 'light' | 'system';
+  /** 标志颜色（左侧图标条上的 B） */
+  logoColor: string;
+  /** 自己的消息气泡颜色 */
+  bubbleColor: string;
+  /** 其他模型服务器地址（OpenAI 兼容，例如 http://192.168.1.20:11434/v1） */
+  modelServers: string[];
+  /** 助手可执行文件所在的其他文件夹（会被加到探测/启动的 PATH 前面） */
+  agentFolders: string[];
+  /** 启动时顺手扫一下本机的 Ollama / LM Studio */
+  localDetection: boolean;
+  /** 自定义助手（命令行） */
+  customAssistants: CustomAssistant[];
+  /** 首次引导是否已完成（跟着数据目录走：删了数据目录就会重新引导） */
+  onboarded: boolean;
+  /** 多个内置接口 */
+  directProfiles: DirectProfile[];
+  /** 当前用哪一条 */
+  activeDirectProfile: string;
+}
+
+/** 一个「内置接口」配置（可以存多个，切着用） */
+export interface DirectProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+/** 知识库条目（每个助手独立） */
+export interface KbEntry {
+  id: string;
+  title: string;
+  body: string;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+  hits: number;
+  lastHitAt?: string;
+}
+
+/** 自定义助手：老板自己填命令行，能用 {prompt} 占位 */
+export interface CustomAssistant {
+  id: string;
+  name: string;
+  /** 完整命令行；含 {prompt} 时代入提示词，否则把提示词追加到末尾 */
+  command: string;
+  /** cli = 普通命令行（读标准输出）；acp = Agent Client Protocol（走 JSON-RPC 握手） */
+  kind: 'cli' | 'acp';
+}
+
+/** ACP 注册表里的一条 */
+export interface AcpAgent {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  website?: string;
+  /** 可直接跑的命令（npx -y 包名） */
+  command: string;
+}
+
+/** 个人中心（本机的，不是云账号） */
+export interface ProfileInfo {
+  user: string;
+  host: string;
+  platform: string;
+  version: string;
+  dataDir: string;
+  counts: { agents: number; threads: number; messages: number; channels: number; routines: number; plugins: number };
+  automation: { enabled: boolean; port: number };
+  storageBytes: number;
+}
+
+/** 本机模型服务探测结果 */
+export interface LocalModelServer {
+  kind: 'ollama' | 'lmstudio' | 'other';
+  url: string;
+  reachable: boolean;
+  models: string[];
+  error?: string;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  locale: 'zh-CN',
+  directBaseUrl: '',
+  directApiKey: '',
+  directModel: '',
+  defaultProvider: 'direct',
+  defaultModel: '',
+  maxToolRounds: 24,
+  commandTimeoutMs: 120_000,
+  automationEnabled: false,
+  automationPort: 47321,
+  legacyBotRoot: '',
+  enabledPlugins: ['game-studio'],
+  pluginMarketUrl: '',
+  desktopNotifications: true,
+  notificationPreview: true,
+  theme: 'dark',
+  logoColor: '#8b6cf6',
+  bubbleColor: '#8b6cf6',
+  modelServers: [],
+  agentFolders: [],
+  localDetection: true,
+  customAssistants: [],
+  onboarded: false,
+  directProfiles: [],
+  activeDirectProfile: '',
+};
+
+// ===== 界面 ↔ 主进程 的调用契约（preload 暴露 window.studio） =====
+export interface SendMessageInput {
+  recipientAgentIds: string[];
+  threadId?: string;
+  text: string;
+  expectsReply?: boolean;
+  replyToMessageId?: string;
+}
+export interface PendingResponse {
+  decision?: 'accept' | 'decline';
+  answers?: Record<string, string[]>;
+  skip?: boolean;
+  /** 建助手时选的接口/模型 */
+  setup?: AgentSetupValues;
+}
+export type PipelineDecision = 'yes' | 'no';
+
+export type IpcResult<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
+
+export interface StudioApi {
+  call<T = unknown>(method: ApiMethod, args?: unknown[]): Promise<IpcResult<T>>;
+  /** 系统"选择文件夹"对话框；取消返回 null */
+  pickFolder(): Promise<IpcResult<string | null>>;
+  /** 用系统默认程序打开文件 */
+  openPath(p: string): Promise<IpcResult<null>>;
+  /** 在文件管理器里定位 */
+  revealPath(p: string): Promise<IpcResult<null>>;
+  /** 在独立窗口打开某个助手的对话 */
+  openAgentWindow(agentId: string): Promise<IpcResult<null>>;
+  /** 服务商动作（登录/安装）：主进程自己向后端取命令并开终端，渲染进程不传命令 */
+  providerAction(providerId: string, action: 'login' | 'install'): Promise<IpcResult<{ opened: boolean; note?: string }>>;
+  /** 发一条系统通知（测试用） */
+  testNotification(): Promise<IpcResult<null>>;
+  /** 助手发来的浏览器指令；返回取消订阅函数 */
+  onBrowserCommand(cb: (cmd: { id: string; op: string; args: Record<string, unknown> }) => void): () => void;
+  /** 数据目录信息（路径、占用） */
+  dataInfo(): Promise<IpcResult<{ dir: string; sizeBytes: number; pointer: { dir: string; from?: string } | null }>>;
+  /** 把数据目录换到别处（下次启动时复制过去） */
+  dataMove(target: string): Promise<IpcResult<{ dir: string; restart: boolean }>>;
+  /** 界面执行完浏览器指令后回传结果 */
+  browserResult(payload: { id: string; ok: boolean; data?: unknown; error?: string }): void;
+  onEvent(cb: (evt: StudioEvent) => void): () => void;
+}
+
+export type ApiMethod =
+  | 'agents.list' | 'agents.create' | 'agents.update' | 'agents.delete'
+  | 'agents.memory.get' | 'agents.memory.set'
+  | 'agents.skills.list' | 'agents.skills.read' | 'agents.skills.write' | 'agents.skills.delete'
+  | 'threads.list' | 'threads.create' | 'threads.delete'
+  | 'chat.items' | 'chat.send' | 'chat.interrupt' | 'terminal.run'
+  | 'queue.list' | 'queue.cancel' | 'queue.reorder' | 'queue.pause'
+  | 'pending.list' | 'pending.respond'
+  | 'routines.list' | 'routines.save' | 'routines.delete' | 'routines.runNow'
+  | 'routines.calendar' | 'routines.runs'
+  | 'providers.probe' | 'providers.catalog' | 'providers.action' | 'providers.testDirect' | 'localModels.detect' | 'profile.get' | 'customAssistants.run' | 'acpRegistry.list' | 'kb.list' | 'kb.write' | 'kb.remove' | 'profiles.save' | 'profiles.activate' | 'profiles.remove' | 'settings.get' | 'settings.set'
+  | 'pipeline.status' | 'pipeline.start' | 'pipeline.continue' | 'pipeline.drill' | 'pipeline.tools'
+  | 'plugins.list' | 'plugins.set' | 'plugins.skill' | 'plugins.reload'
+  | 'plugins.market.list' | 'plugins.market.install'
+  | 'templates.list' | 'templates.save' | 'templates.remove'
+  | 'channels.list' | 'channels.create' | 'channels.update' | 'channels.delete'
+  | 'channels.messages' | 'channels.send' | 'channels.clear' | 'channels.compress'
+  | 'library.list' | 'library.archive' | 'library.unarchive'
+  | 'agents.duplicate'
+  | 'agents.groups.list' | 'agents.groups.create' | 'agents.groups.rename' | 'agents.groups.delete'
+  | 'workflows.list' | 'workflows.get' | 'workflows.create' | 'workflows.save' | 'workflows.delete' | 'workflows.run' | 'workflows.runs'
+  | 'workflows.templates' | 'workflows.instantiate';
+
+// ===== 推给界面的事件 =====
+export type StudioEvent =
+  | { type: 'agents-changed'; agents: AgentView[] }
+  | { type: 'chat-item'; agentId: string; item: ChatItem }
+  | { type: 'chat-item-updated'; agentId: string; item: ChatItem }
+  | { type: 'deliveries-changed'; agentId: string; deliveries: Delivery[] }
+  | { type: 'pending-changed'; agentId: string; pending: PendingItem[] }
+  | { type: 'pipeline-changed' }
+  | { type: 'plugins-changed'; plugins: PluginView[] }
+  | { type: 'channels-changed'; channels: Channel[] }
+  | { type: 'channel-message'; channelId: string; message: ChannelMessage }
+  | { type: 'routines-changed'; agentId: string; routines: Routine[] }
+  | { type: 'threads-changed'; agentId: string; threads: Thread[] }
+  | { type: 'terminal-output'; agentId: string; runId: string; chunk: string; done: boolean };
+
+export interface PipelineView {
+  outcome: string;
+  error?: string;
+  goal?: string;
+  gameDir?: string;
+  stages: Array<{ id: string; name: string; status: string; entryId?: string | null }>;
+  pending: null | {
+    kind: 'answer' | 'approval' | 'waiver' | 'gate';
+    stageName: string;
+    ask: string;
+    questions?: Array<{ key: string; question: string; recommended: string }>;
+    blocking?: Array<{ name: string; reason: string }>;
+  };
+  waivers: string[];
+  ohmygame: string;
+}
+
+// ===== 插件 =====
+export interface PluginManifestView {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  color?: string;
+  author?: string;
+  kind: 'skills' | 'pipeline' | 'workflow';
+  skills?: string[];
+  pipeline?: { entry: string; title: string };
+  /** 工作流插件提供的图（启用后可在工作流页"从插件新建"） */
+  workflows?: WorkflowTemplate[];
+  stages?: string[];
+}
+
+export interface WorkflowTemplate {
+  title: string;
+  description?: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+}
+
+export interface WorkflowTemplateRef {
+  pluginId: string;
+  pluginName: string;
+  index: number;
+  title: string;
+  description?: string;
+  nodeCount: number;
+}
+
+export interface PluginView extends PluginManifestView {
+  enabled: boolean;
+  source: 'builtin' | 'user';
+  path: string;
+  skillSummaries: SkillSummary[];
+}
+
+// ===== 插件市场（服务器端索引；点安装才下载） =====
+export interface MarketPlugin {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  kind: 'skills' | 'pipeline';
+  color?: string;
+  author?: string;
+  stages?: string[];
+  skills?: string[];
+  /** 包大小（字节）与 sha256，下载后必须校验 */
+  size: number;
+  sha256: string;
+  /** 相对索引的下载路径，如 packages/game-studio-0.1.0.bundle.json */
+  download: string;
+  updatedAt?: string;
+}
+
+export interface MarketIndex {
+  version: number;
+  plugins: MarketPlugin[];
+}
+
+export interface MarketEntry extends MarketPlugin {
+  installed: boolean;
+  installedVersion?: string;
+  updateAvailable: boolean;
+}
+
+// ===== 任务（频道）：把多个助手放进一个任务里，绑定本地文件夹，指定负责人 =====
+export type ChannelBrowser = 'members' | 'none' | { agentId: string };
+
+export interface Channel {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  instructions: string;
+  leadAgentId: string | null;
+  members: string[];
+  folders: string[];
+  browser: ChannelBrowser;
+  keepMemory: boolean;
+  summary?: string;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChannelMessage {
+  id: string;
+  channelId: string;
+  seq: number;
+  author: { kind: 'owner' | 'agent' | 'system'; id: string; name: string };
+  text: string;
+  at: string;
+}
+
+export interface AgentGroup {
+  id: string;
+  name: string;
+  sortOrder: number;
+  createdAt: string;
+}
+
+// ===== 资料库：助手工作区里的文件（生成的、上传的） =====
+export type LibraryKind = 'image' | 'text' | 'other';
+
+export interface LibraryItem {
+  path: string;
+  name: string;
+  ext: string;
+  size: number;
+  mtime: string;
+  agentId: string;
+  agentName: string;
+  kind: LibraryKind;
+  archived: boolean;
+}
+
+export interface LibraryQuery {
+  /** 只看某个助手 */
+  agentId?: string;
+  q?: string;
+  /** active=未归档（默认）；archived=已归档；all=全部 */
+  scope?: 'active' | 'archived' | 'all';
+  sort?: 'recent' | 'name';
+  limit?: number;
+}
+
+// ===== 工作流（画布）：节点 + 连线，按拓扑顺序执行 =====
+export type WorkflowNodeKind = 'trigger' | 'prompt' | 'llm' | 'agent' | 'image' | 'condition' | 'approval' | 'output' | 'note' | 'text' | 'shape';
+
+/** 画布上的自由绘制笔迹 */
+export interface WorkflowStroke {
+  color: string;
+  width: number;
+  /** [[x,y], ...] 画布坐标 */
+  points: number[][];
+}
+
+export interface WorkflowNode {
+  id: string;
+  kind: WorkflowNodeKind;
+  x: number;
+  y: number;
+  title?: string;
+  /** 各节点的字段：text/prompt/model/agentId/path/contains/note */
+  fields: Record<string, string>;
+}
+
+export interface WorkflowEdge {
+  id: string;
+  from: string;
+  to: string;
+}
+
+export interface Workflow {
+  id: string;
+  title: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  strokes: WorkflowStroke[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkflowRunStep {
+  nodeId: string;
+  kind: string;
+  status: 'ok' | 'error' | 'skipped';
+  title?: string;
+  output?: string;
+  error?: string;
+  ms: number;
+}
+
+export interface WorkflowRun {
+  id: string;
+  workflowId: string;
+  status: 'completed' | 'failed';
+  steps: WorkflowRunStep[];
+  error?: string;
+  startedAt: string;
+}
+
+// ===== 助手模板 =====
+export interface AgentTemplate {
+  id: string;
+  name: string;
+  title?: string;
+  description: string;
+  instructions: string;
+  access?: AccessLevel;
+  provider?: ProviderId;
+  model?: string;
+  color?: string;
+  builtin: boolean;
+}

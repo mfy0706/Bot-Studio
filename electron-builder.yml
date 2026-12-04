@@ -1,0 +1,38 @@
+# electron-builder 配置：Windows 安装包（NSIS）。
+# 签名：设置环境变量 WIN_CSC_LINK（证书 .pfx/.p12 的路径或 base64）与 WIN_CSC_KEY_PASSWORD 后自动签名；
+#       没有证书时照样能打包，只是未签名（Windows SmartScreen 会提示）。
+# 自动更新：发布时带 --publish always 会生成 latest.yml；更新地址来自 BOT_UPDATE_URL（generic provider）。
+appId: com.botstudio.app
+productName: Bot Studio
+copyright: Copyright © 2026
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - scripts/**/*
+  - plugins/**/*
+  - package.json
+asar: true
+# 这些要在 asar 外：MCP server 与插件运行时要按真实路径被 node 加载
+asarUnpack:
+  - scripts/**
+  - plugins/**
+npmRebuild: false
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: ${productName}-${version}-${arch}.${ext}
+nsis:
+  include: build/installer.nsh
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  # 卸载时保留安装目录下的 data（见 build/installer.nsh）
+  shortcutName: Bot Studio
+publish:
+  provider: generic
+  url: ${env.BOT_UPDATE_URL}
+  channel: latest

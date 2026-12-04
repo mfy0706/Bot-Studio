@@ -1,0 +1,1196 @@
+// Studio 门面：组装所有后端部件，并给主进程一个类型化、带校验的 handle(method, args)。
+// 界面只能走这里；每个入参都按"不可信"校验。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AgentConfig, AgentView, ApiMethod, ChatItem, LibraryQuery, PendingResponse, PipelineView, ProviderAdapter, ProviderId, Settings, StudioEvent } from '../shared/types.js';
+import { ACCESS_LABELS, asOptionalString, asString, asStringArray, isAccessLevel, isProviderId, newId } from '../shared/utils.js';
+import { openDb, type Db } from './db.js';
+import { AgentStore, type CreateAgentInput } from './agents.js';
+import { MailboxStore } from './mailbox.js';
+import { Attention, type Responder } from './attention.js';
+import { Bus } from './events.js';
+import { SettingsStore } from './settings.js';
+import { DirectProvider } from './providers/direct.js';
+import { ClaudeCliProvider } from './providers/claudeCli.js';
+import { CodexAppServerProvider } from './providers/codexAppServer.js';
+import { OpenCodeProvider } from './providers/openCode.js';
+import { WorkBuddyProvider } from './providers/workbuddy.js';
+import { QwenWorkProvider } from './providers/qwenwork.js';
+import { TraeProvider } from './providers/trae.js';
+import { Catalog } from './catalog.js';
+import { Runtime } from './runtime.js';
+import { Transfers } from './transfers.js';
+import { AutomationServer } from './automation.js';
+import { Routines } from './routines.js';
+import { Knowledge } from './knowledge.js';
+import { AgentTemplates } from './templates.js';
+import { Channels } from './channels.js';
+import { Library } from './library.js';
+import { Workflows } from './workflows.js';
+import { Plugins, type PipelineModule } from './plugins.js';
+import { PluginMarket } from './pluginMarket.js';
+import { loadOrchestrator, type OrchestratorLike, type PipelineReport } from './pipelineBridge.js';
+import { resolvePaths, type StudioPaths } from './paths.js';
+import { PlainCliProvider } from './providers/plainCli.js';
+import { setExtraPaths } from './providers/pathEnv.js';
+import { findWorkBuddy, findQwenWorkCli } from './providers/detect.js';
+import { QWENWORK_CONFIG_DIR } from './providers/qwenwork.js';
+import { detectLocalServers } from './localModels.js';
+import { runCustomAssistant } from './customAssistants.js';
+import { runAcp } from './providers/acpRunner.js';
+import { listAcpAgents } from './acpRegistry.js';
+import { KnowledgeBase } from './knowledgeBase.js';
+import { PROVIDERS, providerMeta } from '../shared/providers.js';
+
+export interface StudioOptions {
+  dataDir?: string;
+  /** 旧 bot（含 src/orchestrator.js）的根目录；默认 studio/ 的上一级 */
+  legacyBotRoot?: string;
+  log?: (s: string) => void;
+  /** 内置浏览器（没接就是 null，助手用浏览器工具时会如实说不可用） */
+  browser?: import('./browserHost.js').BrowserExec;
+}
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/** 新建助手时写死的规矩：不猜、要依据、先读再改、交付前自验 */
+function buildAgentRules(duty: string): string {
+  return [
+    `你的岗位：${duty}`,
+    '',
+    '你必须守的规矩（违反任何一条都算没做好）：',
+    '1. 不猜。不知道就查——看文件、跑命令、查网页；查不到就直说「查不到」，绝不编一个看起来合理的答案。',
+    '2. 说话要有依据。给结论时带上证据：哪个文件、哪条命令、什么输出。',
+    '3. 改东西之前先读。没读过就改，等于瞎改。',
+    '4. 交付前自己验一遍。没验证过的，不要说「已完成」。',
+    '5. 做不了、没把握、范围变大，先问老板（ask_owner），不要自作主张。',
+    '6. 不说大话。做不到就明说做不到，不要用漂亮话糊过去。',
+  ].join('\n');
+}
+
+function appVersion(): string {
+  for (const p of [path.join(HERE, '..', '..', 'package.json'), path.join(HERE, '..', '..', '..', 'package.json')]) {
+    try {
+      return String((JSON.parse(fs.readFileSync(p, 'utf8')) as { version?: string }).version ?? '0.1.0');
+    } catch {
+      // 继续找下一个位置
+    }
+  }
+  return '0.1.0';
+}
+/** 旧 bot 的根目录默认是 studio/ 的上一级（E:\AIxiangmu\bot） */
+const defaultLegacyBotRoot = (here: string) => path.resolve(here, '..', '..', '..');
+
+/** 统一流水线句柄：插件模块与旧桥接编排器都适配成这一种形状 */
+interface PipelineHandle {
+  stages: Array<{ id: string; name: string }>;
+  start(goal: string): Promise<PipelineReport>;
+  status(): PipelineReport;
+  continue(opts: { answer?: string; decision?: string }): Promise<PipelineReport>;
+  drill(id: string): unknown;
+  tools(): unknown;
+}
+
+export class Studio {
+  readonly paths: StudioPaths;
+  readonly db: Db;
+  readonly bus = new Bus();
+  readonly settings: SettingsStore;
+  readonly agents: AgentStore;
+  readonly mailbox: MailboxStore;
+  readonly attention: Attention;
+  readonly runtime: Runtime;
+  readonly transfers: Transfers;
+  readonly automation: AutomationServer;
+  readonly knowledge = new Knowledge();
+  readonly kb = new KnowledgeBase((ws) => KnowledgeBase.defaultFile(ws));
+  readonly claude = new ClaudeCliProvider(() => this.mcpConfigPath);
+  readonly codex = new CodexAppServerProvider();
+  readonly opencode = new OpenCodeProvider();
+  readonly workbuddy = new WorkBuddyProvider(() => this.mcpConfigPath);
+  readonly qwenwork = new QwenWorkProvider(() => this.mcpConfigPath);
+  readonly trae = new TraeProvider();
+  routines!: Routines;
+  readonly legacyBotRoot: string;
+  readonly browser: import('./browserHost.js').BrowserExec | null;
+  /** 浏览器 MCP 配置（给 CLI 助手用）；没生成就是 null */
+  private mcpConfigPath: string | null = null;
+  readonly plugins: Plugins;
+  readonly market: PluginMarket;
+  readonly templates: AgentTemplates;
+  readonly channels: Channels;
+  readonly library: Library;
+  readonly workflows: Workflows;
+  private pipelineMod: (PipelineModule & { stages?: Array<{ id: string; name: string }>; tools?: () => unknown }) | null = null;
+  /** 回退用的旧桥接编排器（没有启用流水线插件时） */
+  private orchestrator: OrchestratorLike | null = null;
+  /** 旧 bot 流水线加载失败的原因（给界面/日志看） */
+  orchestratorError: string | null = null;
+  private readonly log: (s: string) => void;
+
+  constructor(opts: StudioOptions = {}) {
+    this.log = opts.log ?? (() => {});
+    this.legacyBotRoot = opts.legacyBotRoot ?? defaultLegacyBotRoot(HERE);
+    this.browser = opts.browser ?? null;
+    this.paths = resolvePaths(opts.dataDir);
+    this.db = openDb(this.paths.dataDir);
+    this.settings = new SettingsStore(this.db);
+    this.plugins = new Plugins(
+      path.resolve(HERE, '..', '..', 'plugins'),
+      path.join(this.paths.dataDir, 'plugins'),
+      () => this.settings.get().enabledPlugins,
+      (ids) => this.settings.set({ enabledPlugins: ids }),
+    );
+    this.market = new PluginMarket({
+      baseUrl: () => this.settings.get().pluginMarketUrl,
+      plugins: this.plugins,
+      userRoot: path.join(this.paths.dataDir, 'plugins'),
+      trashRoot: path.join(this.paths.dataDir, 'plugins', '.trash'),
+      log: (s) => this.log(s),
+    });
+    this.templates = new AgentTemplates(
+      path.join(this.paths.dataDir, 'templates'),
+      path.join(this.paths.dataDir, 'templates', '.trash'),
+    );
+    // 启用插件提供的技能，对全体队友可见（引用名 插件id:技能名）
+    this.knowledge.pluginSkills = () => this.plugins.skills();
+
+    this.attention = new Attention(
+      (agentId, pending) => this.bus.emit({ type: 'pending-changed', agentId, pending }),
+      (t) => this.log(t),
+    );
+    this.mailbox = new MailboxStore(this.db, (agentId) => this.#onMailboxChanged(agentId));
+    this.agents = new AgentStore(this.db, this.paths, { provider: 'direct', model: '' });
+
+    // 只登记、暂不驱动的服务商：用通用 CLI 适配器（能查版本、能起非交互对话；noRun 的会明确报错）
+    const plainProviders = Object.fromEntries(
+      PROVIDERS.filter((p) => p.plain).map((p) => [p.id, new PlainCliProvider({ id: p.id, displayName: p.name, ...p.plain! })]),
+    ) as Partial<Record<ProviderId, ProviderAdapter>>;
+
+    const providers = {
+      direct: new DirectProvider({
+        settings: () => this.settings.get(),
+        sharedRoot: this.paths.sharedRoot,
+        resolveAgent: (id) => this.#resolveAgent(id),
+        knowledge: this.knowledge,
+        knowledgeBase: { write: (ws, input) => this.kb.write(ws, input), search: (ws, q, n) => this.kb.search(ws, q, n), list: (ws) => this.kb.list(ws), remove: (ws, id) => this.kb.remove(ws, id) },
+        browser: () => this.browser,
+        createAgent: (input) => this.createAgentForParent(input),
+        profiles: () => {
+          const cur = this.settings.get();
+          return {
+            list: cur.directProfiles.map((p) => ({ id: p.id, name: p.name, model: p.model })),
+            active: cur.activeDirectProfile || cur.directProfiles[0]?.id || '',
+          };
+        },
+        createTask: (input) => this.createTaskForAgent(input),
+        addToTask: (input) => this.addAgentToTask(input),
+        listTasks: () => this.listTasksForAgents(),
+      }),
+      'claude-cli': this.claude,
+      'codex-app-server': this.codex,
+      opencode: this.opencode,
+      workbuddy: this.workbuddy,
+      qwenwork: this.qwenwork,
+      trae: this.trae,
+      ...plainProviders,
+    } as Record<ProviderId, ProviderAdapter>;
+
+    this.runtime = new Runtime({
+      db: this.db,
+      agents: this.agents,
+      mailbox: this.mailbox,
+      attention: this.attention,
+      bus: this.bus,
+      providers,
+      settings: () => this.settings.get(),
+      resolveAgent: (id) => this.#resolveAgent(id),
+      onAgentsChanged: () => this.#emitAgents(),
+      onThreadsChanged: (agentId) => this.#emitThreads(agentId),
+    });
+    this.routines = new Routines(this.db, (agentId, routines) => this.bus.emit({ type: 'routines-changed', agentId, routines }), async (r) => {
+      const agent = this.agents.get(r.agentId);
+      if (!agent) throw new Error('这个队友已被删除');
+      const receipt = this.mailbox.enqueue({
+        sender: { kind: 'automation' },
+        recipientAgentIds: [r.agentId],
+        threadId: r.isolated ? this.agents.createThread(r.agentId, `自动化：${r.name}`).id : undefined,
+        text: `【自动化任务：${r.name}】\n${r.prompt}`,
+        clientMessageId: `routine:${r.id}:${Date.now()}`,
+      });
+      this.runtime.kick(r.agentId);
+      return receipt.deliveries.map((d) => d.id);
+    }, (agentId) => this.mailbox.listDeliveries(agentId));
+    this.channels = new Channels({
+      db: this.db,
+      agents: this.agents,
+      mailbox: this.mailbox,
+      bus: this.bus,
+      kick: (id) => this.runtime.kick(id),
+      log: (s) => this.log(s),
+    });
+    this.library = new Library(this.db, this.agents);
+    this.workflows = new Workflows({
+      db: this.db,
+      complete: async (prompt) => {
+        const s = this.settings.get();
+        if (!s.directBaseUrl || !s.directApiKey || !s.directModel) throw new Error('内置模型未配置：请在设置里填接口地址、密钥与模型');
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), s.commandTimeoutMs || 120_000);
+        try {
+          const res = await fetch(`${s.directBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
+            method: 'POST',
+            signal: ac.signal,
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.directApiKey}` },
+            body: JSON.stringify({ model: s.directModel, messages: [{ role: 'user', content: prompt }] }),
+          });
+          if (!res.ok) throw new Error(`模型接口失败 HTTP ${res.status}：${(await res.text()).slice(0, 200)}`);
+          const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const text = j.choices?.[0]?.message?.content;
+          if (!text) throw new Error('模型没有返回内容');
+          return String(text);
+        } catch (e) {
+          if ((e as Error).name === 'AbortError') throw new Error(`模型调用超时（${Math.round((s.commandTimeoutMs || 120_000) / 1000)}s）`);
+          throw e instanceof Error ? e : new Error(String(e));
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+      writeOutput: (target, text) => {
+        const abs = path.isAbsolute(target) ? target : path.join(this.paths.sharedRoot, 'workflows', target);
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, text, 'utf8');
+        return abs;
+      },
+    });
+    this.transfers = new Transfers(this.paths.transfersRoot, this.db);
+    this.automation = new AutomationServer({
+      dataDir: this.paths.dataDir,
+      enabled: () => this.settings.get().automationEnabled,
+      port: () => this.settings.get().automationPort,
+      listAgents: () => this.views().map((v) => ({ id: v.id, name: v.name, status: v.status, queueLength: v.queueLength, pendingCount: v.pendingCount, allowAutomation: v.allowAutomation })),
+      send: (agentId, text, expectsReply, clientMessageId) => {
+        const r = this.mailbox.enqueue({ sender: { kind: 'automation' }, recipientAgentIds: [agentId], text, expectsReply, clientMessageId });
+        this.runtime.kick(agentId);
+        return { messageId: r.messageId, deliveries: r.deliveries.map((d) => ({ id: d.id, status: d.status, position: d.position })) };
+      },
+      getDelivery: (agentId, deliveryId) => this.mailbox.getDelivery(agentId, deliveryId),
+      listPending: (agentId) => this.attention.list(agentId),
+      respond: (requestId, body) => this.attention.respond(requestId, this.#parseResponse(body), { owner: false, automation: true }),
+      browser: () => this.browser,
+      log: this.log,
+    });
+  }
+
+  async start(): Promise<void> {
+    // 老板在设置里加的"助手文件夹"要先进 PATH，探测和启动才找得到
+    setExtraPaths(this.settings.get().agentFolders);
+    // 不再自动创建"AI 头头"：老板进来自己创建助手、自己命名（模板只作起点）。
+    this.#retireLegacyDefaultAgent();
+    if (this.agents.list().length === 0) this.log('[启动] 还没有助手，等老板创建');
+    const recovered = this.runtime.start();
+    if (recovered) this.log(`[恢复] 上次有 ${recovered} 条未完成投递，已标为 interrupted`);
+    const scheduled = this.routines.start();
+    if (scheduled) this.log(`[定时] 已挂上 ${scheduled} 个定时任务`);
+    await this.automation.sync();
+    this.#writeBrowserMcpConfig();
+    await this.#loadPipeline();
+    this.#emitAgents();
+  }
+
+  /** 个人中心：本机的用户、数据目录、用量统计（没有云账号，就不假装有） */
+  #profile() {
+    const count = (sql: string): number => {
+      try {
+        const row = this.db.prepare(sql).get() as { n?: number } | undefined;
+        return Number(row?.n ?? 0);
+      } catch {
+        return 0;
+      }
+    };
+    let storageBytes = 0;
+    try {
+      for (const f of fs.readdirSync(this.paths.dataDir)) {
+        const st = fs.statSync(path.join(this.paths.dataDir, f));
+        if (st.isFile()) storageBytes += st.size;
+      }
+    } catch {
+      // 读不到就算 0，不影响其他信息
+    }
+    const s2 = this.settings.get();
+    return {
+      user: os.userInfo().username,
+      host: os.hostname(),
+      platform: `${os.type()} ${os.release()} (${process.arch})`,
+      version: appVersion(),
+      dataDir: this.paths.dataDir,
+      counts: {
+        agents: this.agents.list().length,
+        threads: count('SELECT COUNT(*) AS n FROM threads'),
+        messages: count('SELECT COUNT(*) AS n FROM messages'),
+        channels: count('SELECT COUNT(*) AS n FROM channels'),
+        routines: count('SELECT COUNT(*) AS n FROM routines'),
+        plugins: this.plugins.list().length,
+      },
+      automation: { enabled: s2.automationEnabled, port: s2.automationPort },
+      storageBytes,
+    };
+  }
+
+  /** 给 CLI 助手写一份 MCP 配置：指向本机自动化 API 的 /v1/browser 通道 */
+  #writeBrowserMcpConfig(): void {
+    try {
+      const s = this.settings.get();
+      const file = path.join(this.paths.dataDir, 'browser-mcp.json');
+      const script = path.resolve(HERE, '..', '..', 'scripts', 'mcp-browser.mjs');
+      fs.writeFileSync(
+        file,
+        JSON.stringify(
+          {
+            mcpServers: {
+              studio_browser: {
+                command: process.execPath,
+                args: [script],
+                env: {
+                  ELECTRON_RUN_AS_NODE: '1',
+                  STUDIO_BASE_URL: `http://127.0.0.1:${s.automationPort}`,
+                  STUDIO_TOKEN: this.automation.token,
+                },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+        { mode: 0o600 },
+      );
+      this.mcpConfigPath = file;
+    } catch (e) {
+      this.log(`[浏览器] MCP 配置写不出来：${(e as Error).message}`);
+      this.mcpConfigPath = null;
+    }
+  }
+
+  /** 服务商动作：只返回固定命令（不拼接任何用户输入），由主进程开终端执行 */
+  #providerAction(id: string, action: string): { command: string; note?: string } {
+    const scripts = path.resolve(HERE, '..', '..', 'scripts');
+    if (action === 'login') {
+      // 有专门登录脚本的走脚本（会帮用户把 CLI 起来）
+      if (id === 'workbuddy') {
+        const w = findWorkBuddy();
+        if (!w) throw new Error('没找到 WorkBuddy（可设置 BOT_WORKBUDDY_DIR 指向安装目录）');
+        // CLI 没有 login 子命令，桌面版登录也不共享：只能在交互模式里输入 /login。
+        // 所以打开一个跑着 CLI 的终端，并在窗口里写清楚该输什么。
+        return {
+          command: `echo Type  /login  then press Enter. Finish sign-in in the browser, then type  /exit  to quit.\r\necho.\r\n"${w.node}" "${w.cli}"`,
+          note: '窗口里输入 /login 完成登录，然后 /exit 退出，回来点「探测」',
+        };
+      }
+      if (id === 'qwenwork') {
+        const exe = findQwenWorkCli();
+        if (exe) {
+          // 登录完顺手自检：直接把 CLI 的真实结果打在同一个窗口里，省得回界面猜
+          return {
+            command: `"${exe}" --config-dir "${QWENWORK_CONFIG_DIR}" login\r\necho.\r\necho === after-login check ===\r\n"${exe}" --config-dir "${QWENWORK_CONFIG_DIR}" --list-models`,
+            note: '登录完成后窗口会自动跑一次自检，把结果发我或直接看',
+          };
+        }
+        return { command: `"${path.join(scripts, 'login-qwenwork.cmd')}"`, note: '在弹出的窗口里按提示登录' };
+      }
+      const meta = providerMeta(id as Parameters<typeof providerMeta>[0]);
+      if (!meta) throw new Error(`未知服务商：${id}`);
+      if (!meta.login) throw new Error(`${meta.name} 没有统一的登录命令，请直接运行 ${meta.cliName ?? meta.name}`);
+      return { command: meta.login, note: '在弹出的窗口里按提示登录，完成后回来点「探测」' };
+    }
+    if (action === 'install') {
+      const meta = providerMeta(id as Parameters<typeof providerMeta>[0]);
+      if (!meta) throw new Error(`未知服务商：${id}`);
+      if (!meta.install) {
+        throw new Error(meta.group === 'cn'
+          ? `${meta.name} 随桌面版安装，不用单独装`
+          : `${meta.name} 的安装方式以官网为准，这里不给可能跑错的命令`);
+      }
+      return { command: meta.install, note: '安装完成后回到这里点「探测」' };
+    }
+    throw new Error(`未知操作：${action}`);
+  }
+
+  /**
+   * 旧版本会自动建一个「AI 头头」。现在不建了，但老数据里可能还留着这一条。   * 只处理"确实是旧默认助手"且"一句话都没说过"的那一个：隐藏它（不删，能在"已隐藏"里恢复）。
+   */
+  #retireLegacyDefaultAgent(): void {
+    const legacy = this.agents
+      .list()
+      .find(
+        (a) =>
+          a.name === 'AI 头头' &&
+          a.title === '项目经理 · 唯一对接口' &&
+          (a.instructions ?? '').startsWith('你是「AI 头头」，老板唯一的对接人') &&
+          !a.hidden &&
+          this.mailbox.listMessages(a.id, 1).length === 0,
+      );
+    if (!legacy) return;
+    this.agents.update(legacy.id, { hidden: true });
+    this.log('[迁移] 旧版本自动创建的「AI 头头」已隐藏（没删，可在"已隐藏"里恢复）');
+  }
+
+  private closed = false;
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.routines.stop();
+    await this.runtime.shutdown();
+    await this.automation.close();
+    this.db.close();
+  }
+
+  // ===== 视图 =====
+  views(): AgentView[] {
+    return this.agents.list().map((a) => {
+      const q = this.mailbox.listDeliveries(a.id, ['queued']).length;
+      const pending = this.attention.count(a.id);
+      const msgs = this.mailbox.listMessages(a.id, 1);
+      const last = msgs.find((m) => m.author === 'agent');
+      return { ...a, status: this.runtime.isRunning(a.id) ? 'working' : pending ? 'waiting' : 'idle', queueLength: q, pendingCount: pending, paused: this.mailbox.isPaused(a.id), lastPreview: last?.text.slice(0, 80) };
+    });
+  }
+
+  #resolveAgent(idOrName: string): AgentConfig | undefined {
+    const list = this.agents.list();
+    return list.find((a) => a.id === idOrName) ?? list.find((a) => a.name === idOrName);
+  }
+
+  /** 主 agent 建助手：写规则 + 把专属技能落到它自己的工作区 */
+  createAgentForParent(input: {
+    name: string;
+    duty: string;
+    access?: 'workspace' | 'ask' | 'full';
+    model?: string;
+    skills?: Array<{ name: string; content: string }>;
+    setup?: { profile: string; model: string; newBaseUrl?: string; newApiKey?: string };
+  }) {
+    // 老板在弹窗里选了「新建接口」：先存成一条新的，并切过去
+    if (input.setup?.newBaseUrl) {
+      const cur = this.settings.get();
+      const list = [...cur.directProfiles];
+      const id = newId('prof');
+      list.push({ id, name: `新接口 ${list.length + 1}`, baseUrl: input.setup.newBaseUrl, apiKey: input.setup.newApiKey ?? '', model: input.setup.model });
+      this.settings.set({ directProfiles: list, activeDirectProfile: id, directBaseUrl: input.setup.newBaseUrl, directApiKey: input.setup.newApiKey ?? '', directModel: input.setup.model });
+    } else if (input.setup?.profile) {
+      const cur = this.settings.get();
+      const p = cur.directProfiles.find((x) => x.id === input.setup!.profile);
+      if (p && p.id !== cur.activeDirectProfile) {
+        this.settings.set({ activeDirectProfile: p.id, directBaseUrl: p.baseUrl, directApiKey: p.apiKey, directModel: p.model });
+      }
+    }
+    const s = this.settings.get();
+    const a = this.agents.create({
+      name: input.name,
+      description: input.duty,
+      instructions: buildAgentRules(input.duty),
+      provider: s.defaultProvider,
+      model: input.model ?? (s.defaultModel || undefined),
+      access: input.access ?? 'ask',
+    });
+    for (const sk of input.skills ?? []) {
+      const safe = sk.name.replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 40) || 'skill';
+      const dir = path.join(a.workspacePath, 'skills', safe);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), sk.content, 'utf8');
+    }
+    this.#emitAgents();
+    return { id: a.id, name: a.name };
+  }
+
+  /** 建任务：主 agent 用它把团队拉起来（自己默认是负责人） */
+  createTaskForAgent(input: { name: string; purpose?: string; members?: string[]; lead?: string; creatorId: string }) {
+    const all = this.agents.list();
+    const resolve = (x: string) => all.find((a) => a.id === x || a.name === x)?.id;
+    const ids = [...new Set((input.members ?? []).map(resolve).filter((x): x is string => Boolean(x)))];
+    if (!ids.includes(input.creatorId)) ids.unshift(input.creatorId);
+    const leadId = input.lead ? resolve(input.lead) : input.creatorId;
+    const c = this.channels.create({
+      name: input.name,
+      description: input.purpose,
+      members: ids,
+      leadAgentId: leadId && ids.includes(leadId) ? leadId : ids[0],
+    });
+    return { id: c.id, name: c.name, members: c.members };
+  }
+
+  /** 把人加进任务（已在里面就原样返回） */
+  addAgentToTask(input: { task: string; agent: string }) {
+    const c = this.channels.list().find((x) => x.id === input.task || x.name === input.task);
+    if (!c) throw new Error(`没有这个任务：${input.task}`);
+    const a = this.agents.list().find((x) => x.id === input.agent || x.name === input.agent);
+    if (!a) throw new Error(`没有这个助手：${input.agent}`);
+    const members = c.members.includes(a.id) ? c.members : [...c.members, a.id];
+    const next = members === c.members ? c : this.channels.update(c.id, { members });
+    return { name: next.name, members: next.members.map((id) => this.agents.get(id)?.name ?? id) };
+  }
+
+  /** 列任务（给主 agent 看有没有现成的） */
+  listTasksForAgents() {
+    return this.channels.list().map((c) => ({
+      name: c.name,
+      lead: this.agents.get(c.leadAgentId ?? '')?.name ?? '（未设）',
+      members: c.members.map((id) => this.agents.get(id)?.name ?? id),
+    }));
+  }
+
+  #emitAgents() {
+    this.bus.emit({ type: 'agents-changed', agents: this.views() });
+  }
+
+  #emitThreads(agentId: string) {
+    this.bus.emit({ type: 'threads-changed', agentId, threads: this.agents.listThreads(agentId) });
+  }
+
+  /** 老板在界面里对某个队友的工作区跑一条命令（老板亲自执行，不过审批） */
+  async #terminal(agentId: string, command: string, timeoutMs: number): Promise<{ runId: string; output: string; code: number | null }> {
+    const agent = this.agents.require(agentId);
+    const runId = `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const { spawn } = await import('node:child_process');
+    return new Promise((resolve) => {
+      const child = spawn(command, { cwd: agent.workspacePath, shell: true, windowsHide: true, env: { ...process.env, CI: '1' } });
+      let output = '';
+      const push = (s: string, done: boolean) => {
+        output += s;
+        if (output.length > 200_000) output = output.slice(-200_000);
+        this.bus.emit({ type: 'terminal-output', agentId, runId, chunk: s, done });
+      };
+      child.stdout.on('data', (d: Buffer) => push(d.toString('utf8'), false));
+      child.stderr.on('data', (d: Buffer) => push(d.toString('utf8'), false));
+      const timer = setTimeout(() => { child.kill(); push('\n（超时，已终止）', true); }, timeoutMs);
+      child.on('error', (e) => { clearTimeout(timer); const m = `无法执行：${e.message}`; push(m, true); resolve({ runId, output: output + m, code: null }); });
+      child.on('close', (code) => { clearTimeout(timer); push('', true); resolve({ runId, output, code }); });
+    });
+  }
+
+  #onMailboxChanged(agentId: string) {
+    this.bus.emit({ type: 'deliveries-changed', agentId, deliveries: this.mailbox.listDeliveries(agentId) });
+    this.bus.emit({ type: 'agents-changed', agents: this.views() });
+    // 任务里的派发完成了 → 把结果写回任务
+    this.channels.absorb();
+    // 自动化任务跑完了 → 写一条备注到日程
+    this.routines.absorb(agentId);
+  }
+
+  #parseResponse(body: Record<string, unknown>): PendingResponse {
+    const out: PendingResponse = {};
+    if (body.decision === 'accept' || body.decision === 'decline') out.decision = body.decision;
+    if (body.skip === true) out.skip = true;
+    if (body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers)) {
+      const a: Record<string, string[]> = {};
+      for (const [k, v] of Object.entries(body.answers as Record<string, unknown>)) {
+        a[k] = Array.isArray(v) ? v.map((x) => String(x)) : [String(v)];
+      }
+      out.answers = a;
+    }
+    // 建助手弹窗里选的接口/模型
+    if (body.setup && typeof body.setup === 'object' && !Array.isArray(body.setup)) {
+      const s = body.setup as Record<string, unknown>;
+      const setup: { profile: string; model: string; newBaseUrl?: string; newApiKey?: string } = {
+        profile: typeof s.profile === 'string' ? s.profile : '',
+        model: typeof s.model === 'string' ? s.model : '',
+      };
+      if (typeof s.newBaseUrl === 'string' && s.newBaseUrl.trim()) setup.newBaseUrl = s.newBaseUrl.trim();
+      if (typeof s.newApiKey === 'string' && s.newApiKey.trim()) setup.newApiKey = s.newApiKey.trim();
+      out.setup = setup;
+    }
+    return out;
+  }
+
+  // ===== 流水线 =====
+  /** 统一的流水线句柄：把"插件模块"和"旧桥接编排器"两种形状抹平 */
+  #adapt(mod: PipelineModule | OrchestratorLike): PipelineHandle {
+    const m = mod as Partial<PipelineModule> & Partial<OrchestratorLike> & { stages?: Array<{ id: string; name: string }> };
+    const stages = m.stages ?? (this.orchestrator as (OrchestratorLike & { stageDefs?: Array<{ id: string; name: string }> }) | null)?.stageDefs ?? [];
+    if (typeof m.runGame === 'function') {
+      const o = m as OrchestratorLike;
+      return { stages, start: (g) => o.runGame(g, { resume: false }), status: () => o.gameStatus(), continue: (x) => o.continueGame(x), drill: (id) => o.drill(id), tools: () => o.toolsStatus() };
+    }
+    const p = m as PipelineModule;
+    return {
+      stages,
+      start: (g) => p.run(g, { resume: false }) as Promise<PipelineReport>,
+      status: () => p.status() as PipelineReport,
+      continue: (x) => p.continue(x) as Promise<PipelineReport>,
+      drill: (id) => p.drill(id),
+      tools: () => (typeof (m as { tools?: () => unknown }).tools === 'function' ? (m as { tools: () => unknown }).tools() : {}),
+    };
+  }
+
+  async #loadPipeline(): Promise<PipelineHandle | null> {
+    const root = this.settings.get().legacyBotRoot || this.legacyBotRoot;
+    const plugin = this.plugins.list().find((p) => p.enabled && p.kind === 'pipeline');
+    if (plugin) {
+      // 插件启用却加载失败时如实报错，不拿旧桥接顶替——否则界面会显示"正常"，是骗人的
+      if (this.pipelineHandle && this.#loadedPlugin === plugin.id && this.#loadedRoot === root) return this.pipelineHandle;
+      try {
+        const mod = await this.plugins.pipeline(plugin.id, { legacyBotRoot: root });
+        this.pipelineMod = mod as typeof this.pipelineMod;
+        this.orchestrator = null;
+        this.#loadedPlugin = plugin.id;
+        this.#loadedRoot = root;
+        this.orchestratorError = null;
+        this.pipelineHandle = this.#adapt(mod);
+      } catch (e) {
+        this.orchestratorError = `插件「${plugin.name}」加载失败：${(e as Error).message}`;
+        this.pipelineHandle = null;
+        this.#loadedPlugin = '';
+      }
+      return this.pipelineHandle;
+    }
+    if (this.orchestrator && this.#loadedRoot === root) {
+      this.pipelineHandle = this.#adapt(this.orchestrator);
+      return this.pipelineHandle;
+    }
+    try {
+      this.orchestrator = await loadOrchestrator(root);
+      this.#loadedRoot = root;
+      this.#loadedPlugin = '';
+      this.orchestratorError = null;
+      this.pipelineHandle = this.#adapt(this.orchestrator);
+    } catch (e) {
+      this.orchestratorError = (e as Error).message;
+      this.orchestrator = null;
+      this.pipelineHandle = null;
+    }
+    return this.pipelineHandle;
+  }
+  #loadedRoot = '';
+  #loadedPlugin = '';
+  private pipelineHandle: PipelineHandle | null = null;
+
+  #pipelineView(r: PipelineReport | { error: string }): PipelineView {
+    if (!('stages' in r)) {
+      // 旧编排器只在"还没有记录"时返回 error：这不是故障，是"未开始"，给出空阶段表
+      const err = r.error ?? '';
+      const idle = /还没有/.test(err);
+      const defs = this.pipelineHandle?.stages ?? [];
+      return { outcome: idle ? 'idle' : 'error', stages: defs.map((s) => ({ id: s.id, name: s.name, status: 'pending' })), pending: null, waivers: [], ohmygame: '', error: idle ? undefined : err };
+    }
+    const rr = r;
+    const p = rr.pending ?? null;
+    return {
+      outcome: rr.outcome ?? 'in-progress',
+      goal: rr.goal,
+      gameDir: rr.gameDir,
+      stages: rr.stages ?? [],
+      waivers: rr.waivers ?? [],
+      ohmygame: rr.ohmygame ?? '',
+      error: rr.error,
+      pending: p
+        ? {
+            kind: p.kind,
+            stageName: p.stageName,
+            ask: p.ask,
+            questions: p.questions,
+            blocking: (p as { blocking?: Array<{ name: string; reason: string }> }).blocking,
+          }
+        : null,
+    } as PipelineView;
+  }
+
+  // ===== 唯一入口 =====
+  async handle(method: ApiMethod, args: unknown[] = []): Promise<unknown> {
+    switch (method) {
+      case 'agents.list':
+        return this.views();
+      case 'agents.create': {
+        const a = (args[0] ?? {}) as Record<string, unknown>;
+        const s = this.settings.get();
+        const input: CreateAgentInput = {
+          name: asString(a.name ?? '新队友', 80),
+          title: asOptionalString(a.title, 120),
+          description: asOptionalString(a.description, 2_000),
+          instructions: asOptionalString(a.instructions, 20_000),
+          provider: isProviderId(a.provider) ? (a.provider as ProviderId) : s.defaultProvider,
+          model: asOptionalString(a.model, 200) ?? s.defaultModel,
+          reasoningEffort: asOptionalString(a.reasoningEffort, 40),
+          access: isAccessLevel(a.access) ? (a.access as AgentConfig['access']) : 'ask',
+          additionalFolders: Array.isArray(a.additionalFolders) ? asStringArray(a.additionalFolders) : [],
+          allowAutomation: a.allowAutomation === true,
+        };
+        const created = this.agents.create(input);
+        this.#emitAgents();
+        return created;
+      }
+      case 'agents.update': {
+        const id = asString(args[0], 200);
+        const a = (args[1] ?? {}) as Record<string, unknown>;
+        const patch: Record<string, unknown> = {};
+        if (a.name !== undefined) patch.name = asString(a.name, 80);
+        if (a.title !== undefined) patch.title = asOptionalString(a.title, 120);
+        if (a.description !== undefined) patch.description = asOptionalString(a.description, 2_000);
+        if (a.instructions !== undefined) patch.instructions = asOptionalString(a.instructions, 20_000);
+        if (a.provider !== undefined) {
+          if (!isProviderId(a.provider)) throw new Error('provider 不合法');
+          patch.provider = a.provider;
+        }
+        if (a.model !== undefined) patch.model = asOptionalString(a.model, 200) ?? '';
+        if (a.reasoningEffort !== undefined) patch.reasoningEffort = asOptionalString(a.reasoningEffort, 40);
+        if (a.access !== undefined) {
+          if (!isAccessLevel(a.access)) throw new Error('access 不合法');
+          patch.access = a.access;
+        }
+        if (a.additionalFolders !== undefined) patch.additionalFolders = asStringArray(a.additionalFolders);
+        if (a.allowAutomation !== undefined) patch.allowAutomation = a.allowAutomation === true;
+        if (a.pinned !== undefined) patch.pinned = a.pinned === true;
+        if (a.muted !== undefined) patch.muted = a.muted === true;
+        if (a.hidden !== undefined) patch.hidden = a.hidden === true;
+        if (a.unread !== undefined) patch.unread = a.unread === true;
+        if (a.groupId !== undefined) patch.groupId = a.groupId === null ? null : asOptionalString(a.groupId, 200) ?? null;
+        const updated = this.agents.update(id, patch);
+        // 只改置顶/静音/隐藏/未读/分组时，不能清 provider 会话（否则上下文被无谓重置）
+        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId'].includes(k));
+        if (!metaOnly) this.agents.clearSessions(this.agents.ensureThread(id));
+        this.#emitAgents();
+        return updated;
+      }
+      case 'agents.duplicate': {
+        const copy = this.agents.duplicate(asString(args[0], 200));
+        this.#emitAgents();
+        return copy;
+      }
+      case 'agents.groups.list':
+        return this.agents.listGroups();
+      case 'agents.groups.create':
+        this.#emitAgents();
+        return this.agents.createGroup(asString(args[0], 60));
+      case 'agents.groups.rename': {
+        const g = this.agents.renameGroup(asString(args[0], 200), asString(args[1], 60));
+        this.#emitAgents();
+        return g;
+      }
+      case 'agents.groups.delete': {
+        this.agents.deleteGroup(asString(args[0], 200));
+        this.#emitAgents();
+        return this.agents.listGroups();
+      }
+      case 'agents.delete': {
+        const id = asString(args[0], 200);
+        if (this.runtime.isRunning(id)) this.runtime.interrupt(id);
+        for (const r of this.routines.list(id)) this.routines.delete(r.id);
+        this.agents.delete(id);
+        this.#emitAgents();
+        return { ok: true };
+      }
+      case 'agents.memory.get': {
+        const agent = this.agents.require(asString(args[0], 200));
+        return { path: this.knowledge.memoryPath(agent), content: this.knowledge.getMemory(agent) };
+      }
+      case 'agents.memory.set': {
+        const agent = this.agents.require(asString(args[0], 200));
+        const content = asString(args[1], 200_000);
+        this.knowledge.setMemory(agent, content);
+        this.db.dispatch('agent', agent.id, 'memory-updated', { bytes: content.length });
+        return { ok: true };
+      }
+      case 'agents.skills.list':
+        return this.knowledge.listSkills(this.agents.require(asString(args[0], 200)));
+      case 'agents.skills.read':
+        return this.knowledge.readSkill(this.agents.require(asString(args[0], 200)), asString(args[1], 80));
+      case 'agents.skills.write': {
+        const agent = this.agents.require(asString(args[0], 200));
+        const name = asString(args[1], 80).trim();
+        const content = asString(args[2], 500_000);
+        const existed = this.knowledge.listSkills(agent).some((s) => s.name === name);
+        const f = this.knowledge.writeSkill(agent, name, content);
+        this.db.dispatch('agent', agent.id, existed ? 'skill-updated' : 'skill-created', { name });
+        return f;
+      }
+      case 'agents.skills.delete': {
+        const agent = this.agents.require(asString(args[0], 200));
+        const name = asString(args[1], 80).trim();
+        this.knowledge.deleteSkill(agent, name);
+        this.db.dispatch('agent', agent.id, 'skill-deleted', { name });
+        return { ok: true };
+      }
+      case 'threads.list':
+        return this.agents.listThreads(asString(args[0], 200));
+      case 'threads.create': {
+        const id = asString(args[0], 200);
+        this.agents.require(id);
+        // 不再先 ensureThread（那会额外建一条空的"主对话"，点一次新对话多一条）
+        const t = this.agents.createThread(id, asOptionalString(args[1], 60) ?? '新对话');
+        this.#emitThreads(id);
+        return t;
+      }
+      case 'threads.delete': {
+        const r = this.agents.deleteThread(asString(args[0], 200));
+        this.#emitThreads(r.agentId);
+        return r.threads;
+      }
+      case 'chat.items': {
+        const id = asString(args[0], 200);
+        const threadId = args[1] ? asString(args[1], 200) : undefined;
+        this.agents.require(id);
+        const msgs = this.mailbox.listMessages(id, 300, threadId).map(
+          (m): ChatItem => ({ id: m.id, kind: 'message', author: m.author, senderAgentId: m.senderAgentId, text: m.text, at: m.at, attachments: m.attachments, replyToMessageId: m.replyToMessageId } as ChatItem),
+        );
+        return [...msgs, ...this.runtime.listChatItems(id, threadId)].sort((a, b) => a.at.localeCompare(b.at));
+      }
+      case 'chat.send': {
+        const a = (args[0] ?? {}) as Record<string, unknown>;
+        const ids = asStringArray(a.recipientAgentIds, 16);
+        const text = asString(a.text, 100_000);
+        if (!text.trim()) throw new Error('消息不能为空');
+        const threadId = asOptionalString(a.threadId, 200);
+        const attachments = Array.isArray(a.attachments) && a.attachments.length ? this.transfers.importFiles(undefined, asStringArray(a.attachments, 16)) : undefined;
+        const r = this.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: ids, text, threadId, expectsReply: a.expectsReply === true, replyToMessageId: asOptionalString(a.replyToMessageId, 200), attachments });
+        for (const id of ids) this.runtime.kick(id);
+        return r;
+      }
+      case 'chat.interrupt': {
+        const id = asString(args[0], 200);
+        return { interrupted: this.runtime.interrupt(id) };
+      }
+      case 'terminal.run': {
+        const id = asString(args[0], 200);
+        const command = asString(args[1], 4_000);
+        if (!command.trim()) throw new Error('命令不能为空');
+        return this.#terminal(id, command, Math.min(600_000, Math.max(1_000, Number(args[2]) || this.settings.get().commandTimeoutMs)));
+      }
+      case 'routines.list':
+        return this.routines.list(args[0] ? asString(args[0], 200) : undefined);
+      case 'routines.save': {
+        const a = (args[0] ?? {}) as Record<string, unknown>;
+        return this.routines.save({
+          id: asOptionalString(a.id, 200),
+          agentId: asString(a.agentId, 200),
+          name: asOptionalString(a.name, 80) ?? '定时任务',
+          prompt: asString(a.prompt, 20_000),
+          cron: asString(a.cron, 100),
+          enabled: a.enabled !== false,
+          isolated: a.isolated === true,
+        });
+      }
+      case 'routines.delete': {
+        this.routines.delete(asString(args[0], 200));
+        return { ok: true };
+      }
+      case 'routines.runNow': {
+        await this.routines.runNow(asString(args[0], 200));
+        return { ok: true };
+      }
+      case 'routines.calendar':
+        return this.routines.calendar(asString(args[0], 40), asString(args[1], 40));
+      case 'routines.runs':
+        return this.routines.runs(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 50);
+      case 'queue.list': {
+        const id = asString(args[0], 200);
+        return this.mailbox.listDeliveries(id).map((d) => ({ ...d, message: this.mailbox.getMessage(d.messageId)?.text ?? '' }));
+      }
+      case 'queue.cancel': {
+        const id = asString(args[0], 200);
+        const deliveryId = asString(args[1], 200);
+        return { ok: this.mailbox.cancelQueued(id, deliveryId) };
+      }
+      case 'queue.reorder': {
+        const id = asString(args[0], 200);
+        this.mailbox.reorder(id, asStringArray(args[1], 500));
+        return { ok: true };
+      }
+      case 'queue.pause': {
+        const id = asString(args[0], 200);
+        const paused = args[1] === true;
+        this.mailbox.setPaused(id, paused);
+        if (!paused) this.runtime.kick(id);
+        return { ok: true };
+      }
+      case 'pending.list':
+        return this.runtime.listPending(args[0] ? asString(args[0], 200) : undefined);
+      case 'pending.respond': {
+        const requestId = asString(args[0], 200);
+        const body = (args[1] ?? {}) as Record<string, unknown>;
+        this.runtime.respond(requestId, this.#parseResponse(body), { owner: true });
+        return { ok: true };
+      }
+      case 'providers.probe': {
+        const out: Record<string, { available: boolean; reason?: string }> = {};
+        for (const [k, p] of Object.entries(this.runtime.providers)) out[k] = await p.probe();
+        return out;
+      }
+      case 'providers.testDirect': {
+        // 首次向导用：只测"这个地址+密钥能不能用"，不写设置（用户点下一步才存）
+        const p = (args[0] ?? {}) as { baseUrl?: unknown; apiKey?: unknown };
+        const baseUrl = asString(p.baseUrl, 300).trim().replace(/\/$/, '');
+        const apiKey = asString(p.apiKey, 300).trim();
+        if (!/^https?:\/\//i.test(baseUrl)) throw new Error('接口地址要以 http:// 或 https:// 开头');
+        try {
+          const r = await fetch(`${baseUrl}/models`, {
+            headers: { Authorization: `Bearer ${apiKey}` },
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!r.ok) {
+            const body = await r.text().catch(() => '');
+            return { ok: false, error: `服务商返回 ${r.status}${body ? `：${body.slice(0, 120)}` : ''}` };
+          }
+          const j = (await r.json()) as { data?: Array<{ id?: string }> };
+          const models = (j.data ?? []).map((m) => String(m.id ?? '')).filter(Boolean).slice(0, 50);
+          if (!models.length) return { ok: false, error: '能连上，但这个地址没返回任何模型' };
+          return { ok: true, models };
+        } catch (e) {
+          return { ok: false, error: `连不上：${(e as Error).message.slice(0, 160)}` };
+        }
+      }
+      case 'providers.catalog': {
+        const cat = { ...this.runtime.providers } as unknown as Record<string, import('./catalogTypes.js').CatalogEntry>;
+        // Codex 的 status 在没装时会去起进程；只在探测为"已安装"时调用，Catalog 内部已按 probe 结果判断
+        return new Catalog({ settings: () => this.settings.get(), providers: cat }).status(Boolean(args[0]));
+      }
+      case 'customAssistants.run': {
+        const id = asString(args[0], 64);
+        const prompt = asString(args[1], 20_000);
+        const item = this.settings.get().customAssistants.find((x) => x.id === id);
+        if (!item) throw new Error('没找到这个自定义助手（可能已经被删除）');
+        if (item.kind === 'acp') {
+          const r = await runAcp(item.command, prompt, process.cwd());
+          return { ok: r.ok, stdout: r.text, stderr: r.error ?? '', code: r.ok ? 0 : 1, command: item.command };
+        }
+        const r = await runCustomAssistant(item.command, prompt);
+        return { ...r, command: item.command };
+      }
+      case 'profiles.save': {
+        const input = (args[0] ?? {}) as { id?: unknown; name?: unknown; baseUrl?: unknown; apiKey?: unknown; model?: unknown };
+        const cur = this.settings.get();
+        const list = [...cur.directProfiles];
+        const id = typeof input.id === 'string' && input.id ? input.id : newId('prof');
+        const item = {
+          id,
+          name: String(input.name ?? '接口').slice(0, 60),
+          baseUrl: String(input.baseUrl ?? '').slice(0, 2_000),
+          apiKey: String(input.apiKey ?? '').slice(0, 2_000),
+          model: String(input.model ?? '').slice(0, 200),
+        };
+        const i = list.findIndex((p) => p.id === id);
+        if (i >= 0) list[i] = item; else list.push(item);
+        const next = this.settings.set({ directProfiles: list, activeDirectProfile: cur.activeDirectProfile || id });
+        return next.directProfiles;
+      }
+      case 'profiles.activate': {
+        const id = asString(args[0], 64);
+        const cur = this.settings.get();
+        const p = cur.directProfiles.find((x) => x.id === id);
+        if (!p) throw new Error('没有这个接口');
+        this.settings.set({ activeDirectProfile: p.id, directBaseUrl: p.baseUrl, directApiKey: p.apiKey, directModel: p.model });
+        return this.settings.get().directProfiles;
+      }
+      case 'profiles.remove': {
+        const id = asString(args[0], 64);
+        const cur = this.settings.get();
+        const list = cur.directProfiles.filter((x) => x.id !== id);
+        const active = cur.activeDirectProfile === id ? (list[0]?.id ?? '') : cur.activeDirectProfile;
+        this.settings.set({ directProfiles: list, activeDirectProfile: active });
+        if (active) {
+          const p = list.find((x) => x.id === active);
+          if (p) this.settings.set({ directBaseUrl: p.baseUrl, directApiKey: p.apiKey, directModel: p.model });
+        }
+        return this.settings.get().directProfiles;
+      }
+      case 'kb.list': {
+        const agent = this.agents.get(asString(args[0], 60));
+        if (!agent) throw new Error('找不到这个助手');
+        return this.kb.list(agent.workspacePath);
+      }
+      case 'kb.write': {
+        const agent = this.agents.get(asString(args[0], 60));
+        if (!agent) throw new Error('找不到这个助手');
+        const body = (args[1] ?? {}) as { title?: unknown; body?: unknown; tags?: unknown };
+        return this.kb.write(agent.workspacePath, { title: String(body.title ?? ''), body: String(body.body ?? ''), tags: body.tags });
+      }
+      case 'kb.remove': {
+        const agent = this.agents.get(asString(args[0], 60));
+        if (!agent) throw new Error('找不到这个助手');
+        return { ok: this.kb.remove(agent.workspacePath, asString(args[1], 120)) };
+      }
+      case 'acpRegistry.list': {
+        return listAcpAgents(Boolean(args[0]));
+      }
+      case 'profile.get': {
+        return this.#profile();
+      }
+      case 'localModels.detect': {
+        return detectLocalServers(this.settings.get().modelServers);
+      }
+      case 'providers.action': {
+        const id = asString(args[0], 60);
+        const action = asString(args[1], 40);
+        return this.#providerAction(id, action);
+      }
+      case 'settings.get': {
+        const s = this.settings.get();
+        return { ...s, automationRunning: this.automation.running, automationTokenFile: path.join(this.paths.dataDir, 'automation', 'token') };
+      }
+      case 'settings.set': {
+        const before = this.settings.get();
+        const next = this.settings.set((args[0] ?? {}) as Record<string, unknown>);
+        setExtraPaths(next.agentFolders);
+        if (next.automationPort !== before.automationPort) this.#writeBrowserMcpConfig();
+        if (String(before.enabledPlugins) !== String(next.enabledPlugins)) {
+          this.plugins.forget();
+          this.pipelineHandle = null;
+          this.orchestrator = null;
+          this.#loadedPlugin = '';
+          this.bus.emit({ type: 'plugins-changed', plugins: this.plugins.list() });
+        }
+        await this.automation.sync();
+        this.#writeBrowserMcpConfig();
+        await this.#loadPipeline();
+        this.bus.emit({ type: 'pipeline-changed' });
+        return next;
+      }
+      case 'pipeline.status': {
+        const o = await this.#loadPipeline();
+        if (!o) return this.#pipelineView({ error: this.orchestratorError ?? '流水线不可用' });
+        return this.#pipelineView(o.status());
+      }
+      case 'pipeline.start': {
+        const o = await this.#loadPipeline();
+        if (!o) return this.#pipelineView({ error: this.orchestratorError ?? '流水线不可用' });
+        const r = await o.start(asString(args[0], 10_000));
+        this.bus.emit({ type: 'pipeline-changed' });
+        return this.#pipelineView(r);
+      }
+      case 'pipeline.continue': {
+        const o = await this.#loadPipeline();
+        if (!o) return this.#pipelineView({ error: this.orchestratorError ?? '流水线不可用' });
+        const a = (args[0] ?? {}) as Record<string, unknown>;
+        const r = await o.continue({ answer: asOptionalString(a.answer, 10_000) ?? '', decision: a.decision === 'no' ? 'no' : 'yes' });
+        this.bus.emit({ type: 'pipeline-changed' });
+        return this.#pipelineView(r);
+      }
+      case 'pipeline.drill': {
+        const o = await this.#loadPipeline();
+        if (!o) return { error: this.orchestratorError ?? '流水线不可用' };
+        return o.drill(asString(args[0], 200));
+      }
+      case 'pipeline.tools': {
+        const o = await this.#loadPipeline();
+        if (!o) return { error: this.orchestratorError ?? '流水线不可用' };
+        return o.tools();
+      }
+      case 'plugins.list':
+        return this.plugins.list();
+      case 'plugins.set': {
+        const id = asString(args[0], 200);
+        const enabled = args[1] === true;
+        const p = this.plugins.set(id, enabled);
+        this.plugins.forget(id);
+        this.pipelineHandle = null;
+        this.orchestrator = null;
+        this.#loadedPlugin = '';
+        await this.#loadPipeline();
+        const list = this.plugins.list();
+        this.bus.emit({ type: 'plugins-changed', plugins: list });
+        this.bus.emit({ type: 'pipeline-changed' });
+        return p;
+      }
+      case 'plugins.skill': {
+        const id = asString(args[0], 200);
+        const name = asString(args[1], 200);
+        return { name: `${id}:${name}`, content: this.plugins.readSkill(id, name) };
+      }
+      case 'plugins.reload': {
+        this.plugins.forget();
+        this.pipelineHandle = null;
+        this.orchestrator = null;
+        this.#loadedPlugin = '';
+        await this.#loadPipeline();
+        const list = this.plugins.list();
+        this.bus.emit({ type: 'plugins-changed', plugins: list });
+        this.bus.emit({ type: 'pipeline-changed' });
+        return list;
+      }
+      case 'plugins.market.list':
+        return this.market.list();
+      case 'plugins.market.install': {
+        const p = await this.market.install(asString(args[0], 200));
+        const list = this.plugins.list();
+        this.bus.emit({ type: 'plugins-changed', plugins: list });
+        return p;
+      }
+      case 'templates.list':
+        return this.templates.list();
+      case 'templates.save':
+        return this.templates.save((args[0] ?? {}) as Record<string, unknown>);
+      case 'templates.remove': {
+        this.templates.remove(asString(args[0], 200));
+        return this.templates.list();
+      }
+      case 'channels.list':
+        return this.channels.list();
+      case 'channels.create':
+        return this.channels.create((args[0] ?? {}) as Record<string, unknown>);
+      case 'channels.update': {
+        const id = asString(args[0], 200);
+        return this.channels.update(id, (args[1] ?? {}) as Record<string, unknown>);
+      }
+      case 'channels.delete': {
+        this.channels.remove(asString(args[0], 200));
+        return this.channels.list();
+      }
+      case 'channels.messages':
+        return this.channels.messages(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 200);
+      case 'channels.send': {
+        const a = (args[0] ?? {}) as Record<string, unknown>;
+        return this.channels.send(asString(a.channelId, 200), asString(a.text, 20_000), asOptionalString(a.mentionAgentId, 200));
+      }
+      case 'channels.clear': {
+        const id = asString(args[0], 200);
+        this.channels.clear(id);
+        return this.channels.messages(id);
+      }
+      case 'channels.compress':
+        return this.channels.compress(asString(args[0], 200));
+      case 'library.list':
+        return this.library.list((args[0] ?? {}) as LibraryQuery);
+      case 'library.archive':
+        return { archived: this.library.archive(Array.isArray(args[0]) ? args[0].map(String) : []) };
+      case 'library.unarchive':
+        return { unarchived: this.library.unarchive(Array.isArray(args[0]) ? args[0].map(String) : []) };
+      case 'workflows.list':
+        return this.workflows.list();
+      case 'workflows.get':
+        return this.workflows.get(asString(args[0], 200));
+      case 'workflows.create':
+        return this.workflows.create((args[0] ?? {}) as Record<string, unknown>);
+      case 'workflows.save':
+        return this.workflows.save(asString(args[0], 200), (args[1] ?? {}) as Record<string, unknown>);
+      case 'workflows.delete': {
+        this.workflows.remove(asString(args[0], 200));
+        return this.workflows.list();
+      }
+      case 'workflows.run':
+        return this.workflows.run(asString(args[0], 200));
+      case 'workflows.runs':
+        return this.workflows.runs(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 20);
+      case 'workflows.templates':
+        return this.plugins.workflowTemplates();
+      case 'workflows.instantiate': {
+        const tpl = this.plugins.workflowTemplate(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 0);
+        return this.workflows.create({ title: tpl.title, nodes: tpl.nodes, edges: tpl.edges });
+      }
+      default:
+        throw new Error(`未知方法：${String(method)}`);
+    }
+  }
+
+  /** 只读：供测试与自检 */  describe(): Record<string, unknown> {
+    return {
+      dataDir: this.paths.dataDir,
+      dbFile: this.db.file,
+      accessLabels: ACCESS_LABELS,
+      automationRunning: this.automation.running,
+      orchestratorError: this.orchestratorError,
+      legacyRoot: fs.existsSync(path.resolve(this.paths.dataDir)) ? this.paths.dataDir : null,
+    };
+  }
+}
+
+export type { StudioEvent };

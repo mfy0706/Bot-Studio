@@ -1,0 +1,831 @@
+// 内置 agent（direct）：走 OpenAI 兼容的 chat/completions + 工具调用。
+// 思考层交给模型；"能不能做"全部经 Policy（授权层）与 Attention（等老板）裁决。
+// 不猜接口行为：返回体缺字段就报错，不编造回答。
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import type { ApprovalKind, ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
+import { Policy } from '../policy.js';
+import type { Settings } from '../../shared/types.js';
+
+import type { BrowserExec } from '../browserHost.js';
+
+export interface DirectDeps {
+  settings: () => Settings;
+  sharedRoot: string;
+  resolveAgent: (agentIdOrName: string) => { id: string } | undefined;
+  /** 技能与记忆（读写该 agent 工作区里的 MEMORY.md / skills） */
+  /** 内置浏览器（没开就返回 null） */
+  browser?: () => BrowserExec | null;
+  /** 每个助手独立的知识库（存在它自己的工作区） */
+  knowledgeBase?: {
+    write: (workspacePath: string, input: { title: string; body: string; tags?: unknown }) => { id: string; title: string };
+    search: (workspacePath: string, query: string, limit?: number) => Array<{ id: string; title: string; body: string; score: number }>;
+    list: (workspacePath: string) => Array<{ id: string; title: string; body: string; updatedAt: string; hits: number }>;
+    remove: (workspacePath: string, idOrTitle: string) => boolean;
+  };
+  /** 建一个能干活的助手（由 Studio 注入，负责落库、建工作区） */
+  createAgent?: (input: {
+    name: string;
+    duty: string;
+    access?: 'workspace' | 'ask' | 'full';
+    model?: string;
+    /** 这个角色专用的技能：{name, content}，会写成它工作区里的 skills/<name>/SKILL.md */
+    skills?: Array<{ name: string; content: string }>;
+    /** 老板在弹窗里选的接口/模型 */
+    setup?: { profile: string; model: string; newBaseUrl?: string; newApiKey?: string };
+  }) => { id: string; name: string };
+  /** 已保存的接口（建助手时给老板选） */
+  profiles?: () => { list: Array<{ id: string; name: string; model: string }>; active: string };
+  /** 建任务（频道） */
+  createTask?: (input: { name: string; purpose?: string; members?: string[]; lead?: string; creatorId: string }) => { id: string; name: string; members: string[] };
+  /** 把人加进任务 */
+  addToTask?: (input: { task: string; agent: string }) => { name: string; members: string[] };
+  /** 列出现有任务 */
+  listTasks?: () => Array<{ name: string; lead: string; members: string[] }>;
+  knowledge?: { promptBlock(agent: TurnInput['agent']): string; appendMemory(agent: TurnInput['agent'], line: string): void; readSkill(agent: TurnInput['agent'], name: string): { content: string }; readSkillRef(agent: TurnInput['agent'], ref: string): { content: string } };
+}
+
+/** 接口原样的工具调用 */
+interface ToolCall {
+  id: string;
+  function: { name: string; arguments: string };
+}
+
+// 发布 / 付费 / 推送：任何档位都不自动放行，只有老板能批。
+const OWNER_ONLY = /(?:\bnpm\s+publish\b|\bgit\s+push\b|\bdeploy\b|\brelease\b|docker\s+push|\brm\s+-rf\s+[~\/\\]|发布|上架|上线|付费|支付|删除全部)/i;
+
+export class DirectProvider implements ProviderAdapter {
+  readonly id: ProviderId = 'direct';
+  constructor(private readonly deps: DirectDeps) {}
+
+  async probe(): Promise<{ available: boolean; reason?: string }> {
+    const s = this.deps.settings();
+    if (!s.directBaseUrl || !s.directApiKey || !s.directModel) {
+      return { available: false, reason: '未配置内置 agent 的接口地址 / 密钥 / 模型（设置里填 OpenAI 兼容接口）' };
+    }
+    try {
+      const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, {
+        headers: { Authorization: `Bearer ${s.directApiKey}` },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!r.ok) return { available: false, reason: `接口返回 HTTP ${r.status}` };
+      return { available: true };
+    } catch (e) {
+      return { available: false, reason: `接口连不上：${(e as Error).message}` };
+    }
+  }
+
+  async runTurn(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void) {
+    const s = this.deps.settings();
+    const model = input.agent.model || s.directModel;
+    if (!s.directBaseUrl || !s.directApiKey || !model) {
+      throw new Error('内置 agent 未配置：请在设置里填接口地址、密钥与模型');
+    }
+    const policy = new Policy(input.agent, this.deps.sharedRoot);
+    const sys = this.#systemPrompt(input);
+    const messages: Array<Record<string, unknown>> = [{ role: 'system', content: sys }];
+    for (const h of input.history.slice(-12)) messages.push({ role: h.role, content: h.text });
+    messages.push({ role: 'user', content: input.text });
+
+    const tools = this.#toolSpecs();
+    const final: string[] = [];
+    let usage = { inputTokens: 0, outputTokens: 0 };
+
+    for (let round = 0; round < s.maxToolRounds; round++) {
+      input.signal.throwIfAborted();
+      const data = await this.#chat(s, model, messages, tools, input.signal);
+      if (data.usage) {
+        usage.inputTokens += Number(data.usage.prompt_tokens ?? 0);
+        usage.outputTokens += Number(data.usage.completion_tokens ?? 0);
+        onEvent({ type: 'usage', ...usage });
+      }
+      const msg = data.choices?.[0]?.message;
+      if (!msg) throw new Error('接口返回里没有 choices[0].message');
+      const content = typeof msg.content === 'string' ? msg.content : '';
+      const calls: ToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+      if (content) {
+        final.push(content);
+        onEvent({ type: 'text-delta', delta: content });
+      }
+      if (!calls.length) break;
+
+      messages.push({ role: 'assistant', content: content || null, tool_calls: msg.tool_calls });
+      for (const c of calls) {
+        const result = await this.#runTool(input, host, onEvent, policy, c);
+        messages.push({ role: 'tool', tool_call_id: c.id, content: result });
+      }
+      if (input.signal.aborted) break;
+    }
+    return { answer: final.join('\n\n') || '（模型没有返回文字）', interrupted: input.signal.aborted };
+  }
+
+  #systemPrompt(input: TurnInput): string {
+    const a = input.agent;
+    const rules = [
+      a.instructions?.trim() || `你是团队里的「${a.name}」，${a.title ?? '按老板的要求完成任务'}。`,
+      '',
+      '工作规矩（必须遵守）：',
+      '1. 实事求是：只陈述你用工具亲眼确认的事；没确认的明确写"未核实"，不要猜。',
+      '2. 缺信息时，用工具去查，或用 ask_owner 问老板；不要想当然地继续。',
+      '3. 完成与否由系统检查决定，不要自称"已完成"除非你真的跑过验证。',
+      `4. 你的工作目录是 ${a.workspacePath}；写文件只能落在工作区与允许目录内。`,
+      '5. 需要其他队友配合时用 send_message 给对方发消息（写清要什么、什么时候要）；需要回复就设 expects_reply=true。',
+      '6. 回答老板时用简洁中文，先给结论，再给依据（哪个文件、哪条命令、什么结果）。',
+      '7. 需要独立推进的子任务，用 spawn_thread 开一个新线程（写清标题和第一条指令），不要把主线对话塞满。',
+      '8. 值得长期记住的事（老板的偏好、项目的约定、踩过的坑）用 remember 记下来；下一次你会自动看到。',
+      '9. 学到可复用的事实（流程、口径、踩过的坑、客户偏好）时，用 knowledge_write 记进你自己的知识库；下次遇到同类问题先用 knowledge_search 查，别重复踩。',
+      '10. 老板给的是一句模糊需求（比如「做个塔防游戏」）时，先当项目经理，不要闷头自己干：\n   a) 先判断要不要组队；一个人能干的就直接干。\n   b) 要组队：先用 list_tasks 看有没有现成任务；没有就 create_task，你自己当负责人（lead 填自己）。\n   c) 每个角色先想清楚三件事：它具体交付什么、需要什么技能、用哪个模型。不要千篇一律地复制同一段规则——策划、程序、美术的规矩必须不一样。\n   d) create_agent 建人（skills 参数里写这个角色专属的最小技能，别抄通用模板）→ add_to_task 加进任务 → send_message 派第一个活（写清交付物和验收标准）。\n   e) 建完就把活派出去，你自己负责盯进度和验收，不要把别人的活也干了。',
+      '11. 要在网页上做事（查资料、填表、点按钮）：先用 browser_open 打开，再用 browser_read / browser_snapshot 看页面，然后用 browser_click / browser_type 操作；每一步都基于刚读到的内容，不要凭印象点。',
+    ];
+    const kb = this.deps.knowledge?.promptBlock(input.agent);
+    return kb ? `${rules.join('\n')}\n\n${kb}` : rules.join('\n');
+  }
+
+  #toolSpecs() {
+    return [
+      {
+        type: 'function',
+        function: {
+          name: 'read_file',
+          description: '读取一个文本文件的内容（最多 200KB）',
+          parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'write_file',
+          description: '创建或覆盖一个文件（需经过权限检查）',
+          parameters: {
+            type: 'object',
+            properties: { path: { type: 'string' }, content: { type: 'string' } },
+            required: ['path', 'content'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'list_dir',
+          description: '列出目录内容（两层）',
+          parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'run_command',
+          description: '在工作目录里执行一条 shell 命令（可能需要老板批准）',
+          parameters: {
+            type: 'object',
+            properties: { command: { type: 'string' }, cwd: { type: 'string' }, timeoutMs: { type: 'number' } },
+            required: ['command'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'send_message',
+          description: '给另一个队友发消息（进对方队列）',
+          parameters: {
+            type: 'object',
+            properties: { to: { type: 'string', description: '队友名字或 ID' }, text: { type: 'string' }, expects_reply: { type: 'boolean' } },
+            required: ['to', 'text'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'ask_owner',
+          description: '向老板提问并等待回答（用于缺信息、需要拍板的时候）',
+          parameters: {
+            type: 'object',
+            properties: {
+              questions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    header: { type: 'string' },
+                    question: { type: 'string' },
+                    options: { type: 'array', items: { type: 'string' } },
+                    recommended: { type: 'string' },
+                  },
+                  required: ['id', 'question'],
+                },
+              },
+            },
+            required: ['questions'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'remember',
+          description: '把一条值得长期记住的事写进你的长期记忆（下次对话自动可见）',
+          parameters: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'load_skill',
+          description: '读取一个技能的全文（技能索引已在你的指令里）',
+          parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_open',
+          description: '在内置浏览器里打开一个网址（会显示给老板看）',
+          parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_read',
+          description: '读当前网页的标题、地址和正文文字（截断到 20000 字）',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_snapshot',
+          description: '列出页面上可交互的元素（链接、按钮、输入框），每个带编号；点/填之前先看这个',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_click',
+          description: '点击页面元素（用 browser_snapshot 给出的编号或 CSS 选择器）',
+          parameters: { type: 'object', properties: { ref: { type: 'string' } }, required: ['ref'] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_type',
+          description: '往输入框里填文字；submit=true 时填完按回车提交',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' }, text: { type: 'string' }, submit: { type: 'boolean' } },
+            required: ['ref', 'text'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_scroll',
+          description: '上下滚动页面',
+          parameters: {
+            type: 'object',
+            properties: { direction: { type: 'string', enum: ['up', 'down'] }, amount: { type: 'number' } },
+            required: ['direction'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_back',
+          description: '浏览器后退',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_forward',
+          description: '浏览器前进',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_reload',
+          description: '刷新当前页',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_wait_for',
+          description: '等页面上出现某个选择器或文字（最多 20 秒）',
+          parameters: {
+            type: 'object',
+            properties: { ref: { type: 'string' }, text: { type: 'string' }, timeoutMs: { type: 'number' } },
+            required: [],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_screenshot',
+          description: '截一张当前网页的图，老板能在浏览器面板里看到',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'browser_eval',
+          description: '在页面里执行一段 JavaScript 并返回结果（高危，必须老板批准）',
+          parameters: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'knowledge_write',
+          description: '把一条可复用的经验写进你自己的知识库（存在你的工作区，别的助手看不到）',
+          parameters: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: '一句话标题；同名会覆盖旧内容' },
+              body: { type: 'string', description: '正文：做法、口径、注意事项、证据' },
+              tags: { type: 'string', description: '可选标签，逗号分隔，方便以后检索' },
+            },
+            required: ['title', 'body'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'knowledge_search',
+          description: '在你的知识库里按关键词找相关经验（先查再干，别重复踩坑）',
+          parameters: {
+            type: 'object',
+            properties: { query: { type: 'string' }, limit: { type: 'number' } },
+            required: ['query'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'knowledge_list',
+          description: '列出你知识库里所有条目的标题',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'create_agent',
+          description: '新建一个助手（会继承你的模型、自带干活规则）。客户说不清要什么时，你来决定搭哪几个人。',
+          parameters: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '名字，短一点，比如「资料员」' },
+              duty: { type: 'string', description: '它的岗位：负责什么、交付什么、什么时候算完成' },
+              access: { type: 'string', enum: ['workspace', 'ask', 'full'], description: '权限档位，默认 ask（先问你）' },
+              model: { type: 'string', description: '可选，不填就用你当前用的模型' },
+              skills: {
+                type: 'array',
+                description: '这个角色专属的技能（按它的岗位写，别抄通用模板）',
+                items: {
+                  type: 'object',
+                  properties: { name: { type: 'string' }, content: { type: 'string' } },
+                  required: ['name', 'content'],
+                },
+              },
+            },
+            required: ['name', 'duty'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'create_task',
+          description: '建一个任务（把几个助手拉进同一个工作区一起干），你自己可以当负责人',
+          parameters: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: '任务名，比如「塔防」' },
+              purpose: { type: 'string', description: '这个任务要交付什么' },
+              members: { type: 'array', items: { type: 'string' }, description: '成员名字或 id；不填就只有你自己' },
+              lead: { type: 'string', description: '负责人名字；不填就是你自己' },
+            },
+            required: ['name'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'add_to_task',
+          description: '把一个助手加进已有任务',
+          parameters: {
+            type: 'object',
+            properties: { task: { type: 'string' }, agent: { type: 'string' } },
+            required: ['task', 'agent'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'list_tasks',
+          description: '列出现有任务和成员（组队前先看有没有现成的，别重复建）',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'spawn_thread',
+          description: '开一个子任务线程（同一个你、独立上下文、排在你当前队列之后）',
+          parameters: {
+            type: 'object',
+            properties: { title: { type: 'string' }, first_message: { type: 'string', description: '给新线程里自己的第一条指令：目标、范围、验收标准' } },
+            required: ['title', 'first_message'],
+          },
+        },
+      },
+    ];
+  }
+
+  async #chat(s: Settings, model: string, messages: unknown[], tools: unknown[], signal: AbortSignal) {
+    const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.directApiKey}` },
+      body: JSON.stringify({ model, messages, tools, tool_choice: 'auto' }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
+    });
+    const text = await r.text();
+    if (!r.ok) throw new Error(`模型接口 HTTP ${r.status}：${text.slice(0, 300)}`);
+    try {
+      return JSON.parse(text) as { choices?: Array<{ message?: { content?: unknown; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    } catch {
+      throw new Error(`模型接口返回的不是 JSON：${text.slice(0, 200)}`);
+    }
+  }
+
+  async #runTool(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void, policy: Policy, c: ToolCall): Promise<string> {
+    let args: Record<string, unknown> = {};
+    try {
+      args = c.function?.arguments ? (JSON.parse(c.function.arguments) as Record<string, unknown>) : {};
+    } catch {
+      return `参数不是合法 JSON：${c.function?.arguments}`;
+    }
+    const summary = this.#summarize(c.function?.name ?? '', args);
+    const toolCallId = c.id || `call-${Math.random().toString(36).slice(2)}`;
+    onEvent({ type: 'tool-started', toolCallId, name: c.function?.name ?? '', summary });
+    let ok = true;
+    let result: string;
+    try {
+      result = await this.#dispatch(input, host, policy, c.function?.name ?? '', args, summary);
+    } catch (e) {
+      ok = false;
+      result = `错误：${(e as Error).message}`;
+    }
+    if (result.startsWith('已拒绝') || result.startsWith('被老板拒绝')) ok = false;
+    onEvent({ type: 'tool-completed', toolCallId, ok, summary: ok ? summary : `${summary} → ${result.slice(0, 160)}` });
+    return result;
+  }
+
+  #summarize(name: string, args: Record<string, unknown>): string {
+    switch (name) {
+      case 'read_file':
+        return `读取 ${String(args.path)}`;
+      case 'write_file':
+        return `写入 ${String(args.path)}（${String(args.content ?? '').length} 字）`;
+      case 'list_dir':
+        return `列出 ${String(args.path)}`;
+      case 'run_command':
+        return `执行：${String(args.command).slice(0, 120)}`;
+      case 'send_message':
+        return `发消息给 ${String(args.to)}`;
+      case 'ask_owner':
+        return `向老板提问`;
+      case 'remember':
+        return `记住：${String(args.text ?? '').slice(0, 80)}`;
+      case 'load_skill':
+        return `读取技能 ${String(args.name)}`;
+      case 'knowledge_write':
+        return `记进知识库：${String(args.title)}`;
+      case 'knowledge_search':
+        return `查知识库：${String(args.query)}`;
+      case 'knowledge_list':
+        return '列出知识库';
+      case 'create_agent':
+        return `新建助手「${String(args.name)}」`;
+      case 'create_task':
+        return `建任务「${String(args.name)}」`;
+      case 'add_to_task':
+        return `把 ${String(args.agent)} 加进任务「${String(args.task)}」`;
+      case 'list_tasks':
+        return '看现有任务';
+      case 'spawn_thread':
+        return `开子线程「${String(args.title)}」`;
+      case 'browser_open':
+        return `打开网页 ${String(args.url).slice(0, 100)}`;
+      case 'browser_read':
+        return '读网页正文';
+      case 'browser_snapshot':
+        return '看页面可点元素';
+      case 'browser_click':
+        return `点击 ${String(args.ref)}`;
+      case 'browser_type':
+        return `在 ${String(args.ref)} 输入 ${String(args.text).slice(0, 40)}`;
+      case 'browser_scroll':
+        return `页面${args.direction === 'up' ? '上' : '下'}滚`;
+      case 'browser_back':
+        return '浏览器后退';
+      case 'browser_forward':
+        return '浏览器前进';
+      case 'browser_reload':
+        return '刷新网页';
+      case 'browser_wait_for':
+        return `等页面出现 ${String(args.ref ?? args.text ?? '')}`;
+      case 'browser_screenshot':
+        return '截网页图';
+      case 'browser_eval':
+        return `在页面执行脚本：${String(args.code).slice(0, 80)}`;
+      default:
+        return name;
+    }
+  }
+
+  async #dispatch(input: TurnInput, host: ProviderHost, policy: Policy, name: string, args: Record<string, unknown>, summary: string): Promise<string> {
+    const cwd = input.agent.workspacePath;
+    switch (name) {
+      case 'read_file': {
+        const p = path.resolve(cwd, String(args.path));
+        if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return `文件不存在：${p}`;
+        if (fs.statSync(p).size > 200_000) return `文件太大（>200KB），只读前 200KB：\n${fs.readFileSync(p, 'utf8').slice(0, 200_000)}`;
+        return fs.readFileSync(p, 'utf8');
+      }
+      case 'list_dir': {
+        const p = path.resolve(cwd, String(args.path));
+        if (!fs.existsSync(p)) return `目录不存在：${p}`;
+        const out: string[] = [];
+        const walk = (dir: string, depth: number) => {
+          for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+            if (e.name === 'node_modules' || e.name === '.git') continue;
+            const rel = path.relative(p, path.join(dir, e.name));
+            out.push(`${e.isDirectory() ? '[目录] ' : '        '}${rel}`);
+            if (e.isDirectory() && depth < 1) walk(path.join(dir, e.name), depth + 1);
+          }
+        };
+        walk(p, 0);
+        return out.slice(0, 500).join('\n') || '（空目录）';
+      }
+      case 'write_file': {
+        const p = path.resolve(cwd, String(args.path));
+        const d = policy.checkWrite(p);
+        if (d.approval === 'ask') {
+          const v = await host.requestApproval({ agentId: input.agent.id, turnId: input.turnId, kind: 'file-change', path: p, reason: d.reason, ownerOnly: false });
+          if (v !== 'accept') return `被老板拒绝：${d.reason}`;
+        }
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, String(args.content ?? ''), 'utf8');
+        return `已写入 ${p}（${String(args.content ?? '').length} 字）`;
+      }
+      case 'run_command': {
+        const command = String(args.command);
+        const d = policy.checkCommand(command);
+        if (d.approval === 'ask' || OWNER_ONLY.test(command)) {
+          const v = await host.requestApproval({
+            agentId: input.agent.id,
+            turnId: input.turnId,
+            kind: OWNER_ONLY.test(command) ? 'publish' : 'command',
+            command,
+            cwd,
+            reason: OWNER_ONLY.test(command) ? '发布/推送/付费类动作：任何权限档位都必须老板本人批准' : d.reason,
+            ownerOnly: OWNER_ONLY.test(command),
+          });
+          if (v !== 'accept') return `被老板拒绝：${command.slice(0, 100)}`;
+        }
+        const timeoutMs = Math.min(600_000, Math.max(1_000, Number(args.timeoutMs) || this.deps.settings().commandTimeoutMs));
+        return await this.#exec(command, cwd, timeoutMs, input.signal);
+      }
+      case 'browser_open':
+      case 'browser_read':
+      case 'browser_snapshot':
+      case 'browser_click':
+      case 'browser_type':
+      case 'browser_scroll':
+      case 'browser_back':
+      case 'browser_forward':
+      case 'browser_reload':
+      case 'browser_wait_for':
+      case 'browser_screenshot':
+      case 'browser_eval': {
+        const b = this.deps.browser?.();
+        if (!b || !b.available()) return '内置浏览器不可用（窗口没开）；先让老板打开左栏的浏览器，或直接告诉他这一步需要浏览器。';
+        // 打开新网站、执行任意脚本、提交表单：这三类要过授权层
+        const needApproval =
+          name === 'browser_eval' ||
+          (name === 'browser_open' && policy.level !== 'full') ||
+          (name === 'browser_type' && args.submit === true && policy.level === 'ask');
+        if (needApproval) {
+          const what = name === 'browser_open' ? `打开 ${String(args.url)}` : name === 'browser_eval' ? `执行脚本 ${String(args.code).slice(0, 120)}` : `提交表单 ${String(args.text).slice(0, 40)}`;
+          const v = await host.requestApproval({
+            agentId: input.agent.id,
+            turnId: input.turnId,
+            kind: 'command',
+            command: `browser: ${what}`,
+            reason: name === 'browser_eval' ? '在网页里执行任意脚本，可能改页面或带出数据' : '要访问/提交网页内容，先让你确认',
+            ownerOnly: name === 'browser_eval',
+          });
+          if (v !== 'accept') return '被老板拒绝：' + what;
+        }
+        const op = name.replace(/^browser_/, '');
+        try {
+          const out = await b.exec(op, args, name === 'browser_wait_for' ? 25_000 : 30_000);
+          const text = typeof out === 'string' ? out : JSON.stringify(out, null, 1);
+          return text.length > 20_000 ? `${text.slice(0, 20_000)}\n…（已截断）` : text;
+        } catch (e) {
+          return `浏览器操作失败：${(e as Error).message}`;
+        }
+      }
+      case 'knowledge_write': {
+        const kb = this.deps.knowledgeBase;
+        if (!kb) return '当前环境没接知识库';
+        try {
+          const e = kb.write(cwd, { title: String(args.title ?? ''), body: String(args.body ?? ''), tags: args.tags });
+          return `已记进你的知识库：「${e.title}」（id=${e.id}）`;
+        } catch (err) {
+          return `写知识库失败：${(err as Error).message.slice(0, 160)}`;
+        }
+      }
+      case 'knowledge_search': {
+        const kb = this.deps.knowledgeBase;
+        if (!kb) return '当前环境没接知识库';
+        const limit = Math.min(8, Math.max(1, Number(args.limit) || 5));
+        const hits = kb.search(cwd, String(args.query ?? ''), limit);
+        if (!hits.length) return '知识库里没有相关内容（可以先用 knowledge_write 记一条）';
+        return hits.map((h) => `【${h.title}】(相关度 ${h.score})\n${h.body.slice(0, 900)}`).join('\n\n---\n\n');
+      }
+      case 'knowledge_list': {
+        const kb = this.deps.knowledgeBase;
+        if (!kb) return '当前环境没接知识库';
+        const all = kb.list(cwd);
+        if (!all.length) return '知识库还是空的';
+        return all.map((e, i) => `${i + 1}. ${e.title}（更新于 ${e.updatedAt.slice(0, 10)}，命中 ${e.hits} 次）`).join('\n');
+      }
+      case 'create_task': {
+        const name = String(args.name ?? '').trim().slice(0, 60);
+        if (!name) return '任务名不能空';
+        if (!this.deps.createTask) return '当前环境不支持建任务';
+        const purpose = typeof args.purpose === 'string' ? args.purpose.slice(0, 600) : '';
+        const members = Array.isArray(args.members) ? (args.members as unknown[]).map((x) => String(x)).slice(0, 20) : [];
+        const lead = typeof args.lead === 'string' ? args.lead : '';
+        const v = await host.requestApproval({
+          agentId: input.agent.id,
+          turnId: input.turnId,
+          kind: 'command',
+          command: `create_task ${name}`,
+          reason: `建任务「${name}」${purpose ? `：${purpose.slice(0, 80)}` : ''}${members.length ? `；成员 ${members.join('、')}` : '；只有你自己'}`,
+          ownerOnly: false,
+        });
+        if (v !== 'accept') return `被老板拒绝：不建任务「${name}」`;
+        try {
+          const t = this.deps.createTask({ name, purpose, members, lead, creatorId: input.agent.id });
+          return `已建任务「${t.name}」（id=${t.id}），现在有 ${t.members.length} 个成员。接着用 add_to_task 把新助手加进来，再用 send_message 派活。`;
+        } catch (e) {
+          return `建任务失败：${(e as Error).message.slice(0, 200)}`;
+        }
+      }
+      case 'add_to_task': {
+        if (!this.deps.addToTask) return '当前环境不支持加人进任务';
+        const task = String(args.task ?? '').trim();
+        const agent = String(args.agent ?? '').trim();
+        if (!task || !agent) return '任务名和助手名都要给';
+        try {
+          const r = this.deps.addToTask({ task, agent });
+          return `已把 ${agent} 加进任务「${r.name}」，现在 ${r.members.length} 个成员：${r.members.join('、')}`;
+        } catch (e) {
+          return `加人失败：${(e as Error).message.slice(0, 200)}`;
+        }
+      }
+      case 'list_tasks': {
+        if (!this.deps.listTasks) return '当前环境不支持列任务';
+        const list = this.deps.listTasks();
+        if (!list.length) return '现在还没有任务。需要组队就 create_task 建一个。';
+        return list.map((t) => `- ${t.name}｜负责人 ${t.lead}｜成员 ${t.members.join('、') || '（空）'}`).join('\n');
+      }
+      case 'create_agent': {
+        const name = String(args.name ?? '').trim().slice(0, 30);
+        const duty = String(args.duty ?? '').trim().slice(0, 600);
+        if (!name || !duty) return '名字和岗位都要写清楚（name / duty）';
+        if (!this.deps.createAgent) return '当前环境不支持自动建助手，请让老板在界面上手动建。';
+        const access = args.access === 'workspace' || args.access === 'full' ? args.access : 'ask';
+        // 让老板在弹窗里选接口 / 模型（选「新建接口」还能直接填地址和密钥）
+        const prof = this.deps.profiles?.();
+        let chosen = null as { profile: string; model: string; newBaseUrl?: string; newApiKey?: string } | null;
+        const v = await host.requestApproval(
+          {
+            agentId: input.agent.id,
+            turnId: input.turnId,
+            kind: 'command',
+            command: `create_agent ${name}`,
+            reason: `新建助手「${name}」，岗位：${duty.slice(0, 120)}`,
+            ownerOnly: false,
+            setup: prof
+              ? { profiles: prof.list, defaultProfile: prof.active, defaultModel: typeof args.model === 'string' ? args.model : '' }
+              : undefined,
+          },
+          (vals) => { chosen = vals; },
+        );
+        if (v !== 'accept') return `被老板拒绝：不建「${name}」`;
+        const skills = Array.isArray(args.skills)
+          ? (args.skills as Array<Record<string, unknown>>)
+              .filter((x) => x && typeof x === 'object' && typeof x.name === 'string' && typeof x.content === 'string')
+              .slice(0, 6)
+              .map((x) => ({ name: String(x.name).slice(0, 40), content: String(x.content).slice(0, 20_000) }))
+          : [];
+        try {
+          const model = chosen?.model || (typeof args.model === 'string' ? args.model : undefined);
+          const made = this.deps.createAgent({ name, duty, access, model, skills, setup: chosen ?? undefined });
+          return `已建好助手「${made.name}」（id=${made.id}，权限 ${access}${skills.length ? `，带 ${skills.length} 个专属技能` : ''}）。它继承你的模型，规则里写死了"不猜、要依据、先读再改、交付前自验"。下一步：add_to_task 把它加进任务，再 send_message 派第一个活（写清交付物和验收标准）。`;
+        } catch (e) {
+          return `建助手失败：${(e as Error).message.slice(0, 200)}`;
+        }
+      }
+      case 'send_message': {
+        const to = String(args.to);
+        await host.sendMessage(to, String(args.text), Boolean(args.expects_reply));
+        return `已把消息送进 ${to} 的队列`;
+      }
+      case 'ask_owner': {
+        const qs = Array.isArray(args.questions) ? (args.questions as Array<Record<string, unknown>>) : [];
+        if (!qs.length) return '没有问题可问';
+        const questions = qs.map((q, i) => ({
+          id: String(q.id ?? `q${i + 1}`),
+          header: q.header ? String(q.header) : undefined,
+          question: String(q.question ?? ''),
+          options: Array.isArray(q.options) ? (q.options as string[]).map((label) => ({ label })) : null,
+          recommended: q.recommended ? String(q.recommended) : undefined,
+        }));
+        const ans = await host.requestInput({ questions, ownerOnly: true });
+        if (!ans) return '老板跳过了这个问题。请基于已知信息继续，或明确说明哪些是假设。';
+        return `老板的回答：${JSON.stringify(ans, null, 2)}`;
+      }
+      case 'remember': {
+        if (!this.deps.knowledge) return '这个部署没有记忆功能';
+        this.deps.knowledge.appendMemory(input.agent, String(args.text ?? ''));
+        return '已记入 MEMORY.md';
+      }
+      case 'load_skill': {
+        if (!this.deps.knowledge) return '这个部署没有技能功能';
+        return this.deps.knowledge.readSkillRef(input.agent, String(args.name ?? '')).content;
+      }
+      case 'spawn_thread': {
+        const t = await host.spawnThread(String(args.title ?? '子任务'), String(args.first_message ?? ''));
+        return `已开子任务线程 ${t.threadId}，它会排在你当前这轮结束后执行`;
+      }
+      default:
+        return `未知工具：${name}`;
+    }
+  }
+
+  #exec(command: string, cwd: string, timeoutMs: number, signal: AbortSignal): Promise<string> {
+    return new Promise((resolve) => {
+      const child = spawn(command, { cwd, shell: true, env: { ...process.env, CI: '1' }, windowsHide: true });
+      let out = '';
+      let done = false;
+      const finish = (code: number | null, note: string) => {
+        if (done) return;
+        done = true;
+        const trimmed = out.length > 12_000 ? `${out.slice(0, 6_000)}\n…（中间省略 ${out.length - 12_000} 字）…\n${out.slice(-6_000)}` : out;
+        resolve(`退出码 ${code ?? '无'}${note}\n${trimmed || '（无输出）'}`);
+      };
+      child.stdout.on('data', (d) => (out += d.toString()));
+      child.stderr.on('data', (d) => (out += d.toString()));
+      const timer = setTimeout(() => {
+        child.kill();
+        finish(null, `（超时 ${timeoutMs}ms，已终止）`);
+      }, timeoutMs);
+      const onAbort = () => {
+        child.kill();
+        finish(null, '（被中断）');
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', onAbort);
+        finish(code, '');
+      });
+    });
+  }
+}
+
+export type { ApprovalKind };

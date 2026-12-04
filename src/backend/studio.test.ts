@@ -1,0 +1,671 @@
+// 端到端测试：真实 Studio + 真实 SQLite（临时目录）+ 假的 OpenAI 兼容服务。
+// 验证的是行为：工具调用落地、授权层拦下要批的动作、脚本不能代批发布、agent 互发消息、崩溃恢复。
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { Studio } from './studio.js';
+
+type Script = (body: { messages: Array<{ role: string; content: unknown }> }, model: string) => unknown;
+/** 按 agent 名字分路的脚本：system 提示里含「名字」 */
+type ByAgent = Record<string, Script[]>;
+
+function fakeModel(script: Script[] | ByAgent): Promise<{ baseUrl: string; requests: unknown[]; close: () => Promise<void> }> {
+  const requests: unknown[] = [];
+  const server = http.createServer((req, res) => {
+    let data = '';
+    req.on('data', (c) => (data += c));
+    req.on('end', () => {
+      if (req.url?.endsWith('/models')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ data: [{ id: 'fake' }] }));
+      }
+      if (!req.url?.endsWith('/chat/completions')) {
+        res.writeHead(404);
+        return res.end('{}');
+      }
+      const body = JSON.parse(data) as { messages: Array<{ role: string; content: unknown }>; model: string };
+      requests.push(body);
+      let queue: Script[];
+      if (Array.isArray(script)) queue = script;
+      else {
+        const sys = String(body.messages[0]?.content ?? '');
+        const name = Object.keys(script).find((n) => sys.includes(`「${n}」`));
+        queue = script[name ?? '_'] ?? [];
+      }
+      const fn = queue.shift();
+      const out = fn ? fn(body, body.model) : { content: '脚本用尽' };
+      const message = 'tool_calls' in (out as object) ? out : { role: 'assistant', content: String((out as { content: string }).content) };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      resolve({ baseUrl: `http://127.0.0.1:${port}/v1`, requests, close: () => new Promise<void>((r) => server.close(() => r())) });
+    });
+  });
+}
+
+const toolCall = (name: string, args: Record<string, unknown>) => ({
+  role: 'assistant',
+  content: null,
+  tool_calls: [{ id: `c${Math.random().toString(36).slice(2, 6)}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+});
+
+async function waitFor<T>(fn: () => T | undefined | null, what: string, timeoutMs = 8_000): Promise<T> {
+  const start = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() - start > timeoutMs) throw new Error(`等待超时：${what}`);
+    await new Promise((r) => setTimeout(r, 40));
+  }
+}
+
+async function waitForAsync<T>(fn: () => Promise<T | undefined | null>, what: string, timeoutMs = 8_000): Promise<T> {
+  const start = Date.now();
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() - start > timeoutMs) throw new Error(`等待超时：${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+let portSeq = 47331;
+async function makeStudio(t: TestContext, script: Script[] | ByAgent) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const legacyBotRoot = path.join(dataDir, 'no-legacy');
+  const model = await fakeModel(script);
+  const studio = new Studio({ dataDir, legacyBotRoot });
+  t.after(async () => {
+    await studio.close();
+    await model.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await studio.start();
+  await studio.handle('settings.set', [{ directBaseUrl: model.baseUrl, directApiKey: 'test-key', directModel: 'fake-model', automationEnabled: true, automationPort: portSeq++ }]);
+  return { studio, model, dataDir };
+}
+
+test('首次启动不自动建助手；模板可用，按模板创建后才有队友', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const studio = new Studio({ dataDir, legacyBotRoot: path.join(dataDir, 'none') });
+  t.after(async () => {
+    await studio.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await studio.start();
+
+  const none = (await studio.handle('agents.list')) as unknown[];
+  assert.equal(none.length, 0, '启动时不该自动创建任何助手');
+
+  const tpls = (await studio.handle('templates.list')) as Array<{ id: string; name: string; instructions: string; builtin: boolean }>;
+  assert.ok(tpls.length >= 2, '应有内置模板');
+  const chief = tpls.find((x) => x.id === 'chief');
+  assert.ok(chief, '应有"AI 头头"模板');
+  assert.match(chief!.instructions, /实事求是/, '模板应带原来那套规则');
+
+  const created = (await studio.handle('agents.create', [{
+    name: '小马助手',
+    title: chief!.name,
+    description: '按模板建',
+    instructions: chief!.instructions,
+    access: 'ask',
+  }])) as { id: string; name: string };
+  assert.equal(created.name, '小马助手', '名字由老板自己起');
+  const list = (await studio.handle('agents.list')) as Array<{ id: string }>;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].id, created.id);
+});
+
+test('没配大脑时：投递失败并给出明确原因，不编造回答', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const studio = new Studio({ dataDir, legacyBotRoot: path.join(dataDir, 'none') });
+  t.after(async () => {
+    await studio.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await studio.start();
+  const created = (await studio.handle('agents.create', [{ name: '测试助手' }])) as { id: string };
+  const id = created.id;
+  await studio.handle('chat.send', [{ recipientAgentIds: [id], text: '你好' }]);
+  const d = await waitFor(() => {
+    const x = studio.mailbox.listDeliveries(id)[0];
+    // 等终态：running/queued 都还没结算
+    return x && ['failed', 'completed', 'interrupted', 'cancelled'].includes(x.status) ? x : undefined;
+  }, '投递结算');
+  assert.equal(d.status, 'failed');
+  assert.match(d.error ?? '', /未配置/);
+  const msgs = studio.mailbox.listMessages(id);
+  assert.ok(!msgs.some((m) => m.author === 'agent'), '失败时不得伪造 agent 回答');
+  assert.ok(msgs.some((m) => m.author === 'system' && /未配置/.test(m.text)), '错误要记进对话');
+});
+
+test('工具调用真落地：写文件在工作区内自动放行，回答落库，证据可查', async (t) => {
+  const { studio, model } = await makeStudio(t, [
+    () => toolCall('write_file', { path: 'notes/hello.txt', content: 'hi from test' }),
+    () => ({ content: '已写入 notes/hello.txt 并核实。' }),
+  ]);
+  const agent = (await studio.handle('agents.create', [{ name: '程序', access: 'workspace' }])) as { id: string; workspacePath: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '写个文件' }]);
+  const d = await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((x) => x.status === 'completed' || x.status === 'failed'), '回合结束');
+  assert.equal(d.status, 'completed', d.error);
+  assert.equal(fs.readFileSync(path.join(agent.workspacePath, 'notes', 'hello.txt'), 'utf8'), 'hi from test');
+  assert.equal(d.answer, '已写入 notes/hello.txt 并核实。');
+  assert.ok(studio.mailbox.listMessages(agent.id).some((m) => m.author === 'agent' && m.text.includes('核实')));
+  const items = studio.runtime.listChatItems(agent.id) as Array<{ kind: string; toolName?: string; toolOk?: boolean }>;
+  assert.ok(items.some((i) => i.kind === 'tool' && i.toolName === 'write_file' && i.toolOk === true), '工具调用要有记录');
+  assert.equal(model.requests.length, 2);
+});
+
+test('授权层：非只读命令要老板批；挂起时回合不结束；批准后才执行', async (t) => {
+  const { studio, model } = await makeStudio(t, [
+    () => toolCall('run_command', { command: 'node -e "console.log(42)"' }),
+    () => ({ content: '命令跑完了' }),
+  ]);
+  const agent = (await studio.handle('agents.create', [{ name: '程序', access: 'workspace' }])) as { id: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '跑个命令' }]);
+  const pending = await waitFor(() => studio.attention.list(agent.id)[0], '审批挂起');
+  assert.equal(pending.type, 'approval');
+  assert.equal(pending.kind, 'command');
+  assert.equal(studio.mailbox.listDeliveries(agent.id)[0].status, 'running', '等人批时回合应在进行中');
+  // 自动化 API（脚本）对普通命令可以代批
+  await studio.handle('settings.set', [{}]);
+  const token = studio.automation.token;
+  const port = studio.settings.get().automationPort;
+  const r = await fetch(`http://127.0.0.1:${port}/v1/pending/${pending.requestId}/respond`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ decision: 'accept' }),
+  });
+  assert.equal(r.status, 200, await r.text());
+  const d = await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((x) => x.status === 'completed'), '批准后完成');
+  assert.equal(d.answer, '命令跑完了');
+  assert.equal(model.requests.length, 2);
+});
+
+test('红线：发布类命令任何档位都要老板本人批，脚本代批被拒', async (t) => {
+  const { studio } = await makeStudio(t, [
+    () => toolCall('run_command', { command: 'npm publish' }),
+    () => ({ content: '发布了' }),
+  ]);
+  const agent = (await studio.handle('agents.create', [{ name: '程序', access: 'full', allowAutomation: true }])) as { id: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '发个版' }]);
+  const pending = await waitFor(() => studio.attention.list(agent.id)[0], '审批挂起');
+  assert.equal(pending.type, 'approval');
+  assert.equal(pending.ownerOnly, true, '发布必须 ownerOnly');
+  const port = studio.settings.get().automationPort;
+  const r = await fetch(`http://127.0.0.1:${port}/v1/pending/${pending.requestId}/respond`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${studio.automation.token}` },
+    body: JSON.stringify({ decision: 'accept' }),
+  });
+  assert.equal(r.status, 403, '脚本不能代批发布');
+  assert.ok(studio.attention.list(agent.id).length === 1, '被拒后事项仍挂起');
+  // 老板拒绝 → 工具返回被拒绝，回合结束，命令没有执行
+  await studio.handle('pending.respond', [pending.requestId, { decision: 'decline' }]);
+  const d = await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((x) => x.status !== 'running' && x.status !== 'starting'), '回合结束');
+  assert.equal(d.status, 'completed');
+  const items = studio.runtime.listChatItems(agent.id) as Array<{ kind: string; toolOk?: boolean; toolSummary?: string }>;
+  assert.ok(items.some((i) => i.kind === 'tool' && i.toolOk === false && /拒绝/.test(i.toolSummary ?? '')), '工具记录应标明被拒绝');
+});
+
+test('自动化 API：令牌不对一律 401；agent 未允许脚本时 403', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const agent = (await studio.handle('agents.create', [{ name: '封闭', allowAutomation: false }])) as { id: string };
+  const port = studio.settings.get().automationPort;
+  const bad = await fetch(`http://127.0.0.1:${port}/v1/agents`, { headers: { Authorization: 'Bearer wrong' } });
+  assert.equal(bad.status, 401);
+  const ok = await fetch(`http://127.0.0.1:${port}/v1/agents`, { headers: { Authorization: `Bearer ${studio.automation.token}` } });
+  assert.equal(ok.status, 200);
+  const forbidden = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${studio.automation.token}` },
+    body: JSON.stringify({ agent: agent.id, text: 'hi' }),
+  });
+  assert.equal(forbidden.status, 403);
+  assert.equal(studio.mailbox.listDeliveries(agent.id).length, 0, '被拒的消息不进队列');
+});
+
+test('agent 互发消息：A 派活给 B，B 的回答自动回到 A 的队列', async (t) => {
+  const { studio, model } = await makeStudio(t, {
+    头头: [
+      () => toolCall('send_message', { to: '测试', text: '请检查 README', expects_reply: true }),
+      () => ({ content: '已派给测试，等回复' }),
+      () => ({ content: '收到测试的回复：README 没有问题' }),
+    ],
+    测试: [() => ({ content: 'README 检查完毕：没有问题' })],
+  });
+  const a = (await studio.handle('agents.create', [{ name: '头头' }])) as { id: string };
+  const b = (await studio.handle('agents.create', [{ name: '测试' }])) as { id: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [a.id], text: '让测试查一下 README' }]);
+  await waitFor(() => studio.mailbox.listDeliveries(b.id).find((d) => d.status === 'completed'), 'B 完成');
+  const back = await waitFor(() => studio.mailbox.listDeliveries(a.id).find((d) => d.status === 'completed' && /收到测试的回复/.test(d.answer ?? '')), '回复回到 A', 10_000);
+  assert.match(back.answer ?? '', /收到测试的回复/);
+  const aMsgs = studio.mailbox.listMessages(a.id);
+  assert.ok(aMsgs.some((m) => m.author === 'agent' && m.senderAgentId === b.id && /README 检查完毕/.test(m.text)), 'B 的原话要进 A 的对话');
+  // 不许无限乒乓：等一会儿后调用次数固定、没有新投递
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(model.requests.length, 4, '模型只应被调用 4 次');
+  assert.equal(studio.mailbox.listDeliveries(a.id).length, 2, 'A 只有 2 条投递');
+  assert.equal(studio.mailbox.listDeliveries(b.id).length, 1, 'B 只有 1 条投递');
+});
+
+test('崩溃恢复：库里残留的 running 投递重启后标为 interrupted', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const legacyBotRoot = path.join(dataDir, 'none');
+  const s1 = new Studio({ dataDir, legacyBotRoot });
+  await s1.start();
+  const agent = (await s1.handle('agents.create', [{ name: '恢复测试助手' }])) as { id: string };
+  const r = s1.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: [agent.id], text: 'x' });
+  s1.mailbox.setStatus(r.deliveries[0].id, 'running');
+  s1.db.close(); // 模拟崩溃：不经过 shutdown
+  const s2 = new Studio({ dataDir, legacyBotRoot });
+  t.after(async () => {
+    await s2.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await s2.start();
+  const d = s2.mailbox.listDeliveries(agent.id)[0];
+  assert.equal(d.status, 'interrupted');
+  assert.match(d.error ?? '', /重启/);
+});
+
+test('技能与记忆：注入系统提示；remember 落盘；技能索引可读、按需加载', async (t) => {
+  const { studio, model } = await makeStudio(t, [
+    () => toolCall('remember', { text: '老板偏好：先给结论再给依据' }),
+    () => toolCall('load_skill', { name: 'release-check' }),
+    () => ({ content: '记住了，并读了发布检查技能' }),
+  ]);
+  const agent = (await studio.handle('agents.create', [{ name: '程序' }])) as { id: string };
+  await studio.handle('agents.memory.set', [agent.id, '# 记忆\n- 项目用 React\n']);
+  await studio.handle('agents.skills.write', [agent.id, 'release-check', '---\ndescription: 发布前必查清单\n---\n1. 跑测试\n2. 看退出码\n']);
+  const skills = (await studio.handle('agents.skills.list', [agent.id])) as Array<{ name: string; description: string }>;
+  assert.equal(skills[0].name, 'release-check');
+  assert.equal(skills[0].description, '发布前必查清单');
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '记一下并读技能' }]);
+  await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((d) => d.status === 'completed'), '回合结束');
+  const sys = String((model.requests[0] as { messages: Array<{ content: unknown }> }).messages[0].content);
+  assert.match(sys, /项目用 React/, '记忆应注入系统提示');
+  assert.match(sys, /release-check：发布前必查清单/, '技能索引应注入系统提示');
+  const mem = (await studio.handle('agents.memory.get', [agent.id])) as { content: string };
+  assert.match(mem.content, /老板偏好/);
+  const second = String((model.requests[2] as { messages: Array<{ content: unknown }> }).messages.at(-1)?.content);
+  assert.match(second, /发布前必查清单[\s\S]*跑测试/, 'load_skill 应返回技能全文');
+  await studio.handle('agents.skills.delete', [agent.id, 'release-check']);
+  assert.equal(((await studio.handle('agents.skills.list', [agent.id])) as unknown[]).length, 0);
+});
+
+test('子任务线程：spawn_thread 开新线程并排队；对话按线程隔离', async (t) => {
+  const { studio } = await makeStudio(t, [
+    () => toolCall('spawn_thread', { title: '调研竞品', first_message: '列出 3 个竞品并总结' }),
+    () => ({ content: '已开子线程' }),
+    () => ({ content: '竞品调研完成' }),
+  ]);
+  const agent = (await studio.handle('agents.create', [{ name: '头头' }])) as { id: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '去调研竞品' }]);
+  await waitFor(() => studio.mailbox.listDeliveries(agent.id).filter((d) => d.status === 'completed').length === 2, '主线和子线程都跑完');
+  const threads = (await studio.handle('threads.list', [agent.id])) as Array<{ id: string; title: string }>;
+  assert.equal(threads.length, 2);
+  const sub = threads.find((x) => x.title === '调研竞品')!;
+  const mainItems = (await studio.handle('chat.items', [agent.id, threads[0].id])) as Array<{ text?: string }>;
+  const subItems = (await studio.handle('chat.items', [agent.id, sub.id])) as Array<{ text?: string }>;
+  assert.ok(mainItems.some((i) => /已开子线程/.test(i.text ?? '')) && !mainItems.some((i) => /竞品调研完成/.test(i.text ?? '')), '主线只看主线');
+  assert.ok(subItems.some((i) => /竞品调研完成/.test(i.text ?? '')), '子线程有自己的回答');
+});
+
+test('定时例程：cron 校验、立即触发进队列、重启后仍挂着', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const legacyBotRoot = path.join(dataDir, 'none');
+  const s1 = new Studio({ dataDir, legacyBotRoot });
+  t.after(async () => {
+    await s1.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await s1.start();
+  const agent = (await s1.handle('agents.create', [{ name: '例程测试助手' }])) as { id: string };
+  await assert.rejects(s1.handle('routines.save', [{ agentId: agent.id, prompt: 'x', cron: 'not a cron' }]), /cron/);
+  const r = (await s1.handle('routines.save', [{ agentId: agent.id, name: '日报', prompt: '写今日日报', cron: '0 9 * * *' }])) as { id: string; nextRunAt?: string };
+  assert.ok(r.nextRunAt, '应给出下次运行时间');
+  assert.equal(s1.mailbox.listDeliveries(agent.id).length, 0, '保存不等于触发');
+  await s1.handle('routines.runNow', [r.id]);
+  const d = s1.mailbox.listDeliveries(agent.id)[0];
+  assert.ok(d, '立即触发应进队列');
+  const msg = s1.mailbox.getMessage(d.messageId)!;
+  assert.match(msg.text, /自动化任务：日报[\s\S]*写今日日报/);
+  const after = (await s1.handle('routines.list', [agent.id])) as Array<{ lastStatus?: string }>;
+  assert.equal(after[0].lastStatus, 'queued');
+  await s1.close();
+  const s2 = new Studio({ dataDir, legacyBotRoot });
+  await s2.start();
+  const re = (await s2.handle('routines.list', [agent.id])) as Array<{ id: string; nextRunAt?: string }>;
+  assert.equal(re[0].id, r.id);
+  assert.ok(re[0].nextRunAt, '重启后例程应重新挂上');
+  await s2.close();
+});
+
+test('终端：老板在工作区直接执行命令并拿到输出', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const agent = (await studio.handle('agents.create', [{ name: '程序' }])) as { id: string; workspacePath: string };
+  const r = (await studio.handle('terminal.run', [agent.id, 'echo hello-from-terminal && cd'])) as { output: string; code: number | null };
+  assert.equal(r.code, 0);
+  assert.match(r.output, /hello-from-terminal/);
+  assert.ok(r.output.includes(agent.workspacePath), '命令应在该队友的工作区执行');
+});
+
+test('插件：能列出、启停真实生效；游戏工作室是可安装的工作流插件', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const list = (await studio.handle('plugins.list')) as Array<{ id: string; name: string; kind: string; enabled: boolean; skillSummaries: Array<{ name: string }>; workflows?: unknown[] }>;
+  const game = list.find((p) => p.id === 'game-studio');
+  assert.ok(game, '应能发现内置 game-studio 插件');
+  assert.equal(game!.kind, 'workflow', '游戏工作室以工作流插件形式提供');
+  assert.equal(game!.enabled, true, '默认启用');
+  assert.ok((game!.skillSummaries ?? []).length > 0, '插件应带技能索引');
+  assert.ok((game!.workflows ?? []).length > 0, '插件应带工作流模板');
+
+  // 没有 pipeline 插件时回退旧桥接；桥接目录不存在 → 必须如实报错，不能显示"未开始"糊过去
+  const st = (await studio.handle('pipeline.status')) as { outcome: string; error?: string };
+  assert.equal(st.outcome, 'error');
+  assert.match(st.error ?? '', /找不到旧 bot 的编排器/);
+
+  // 停用 → 设置真的变了
+  await studio.handle('plugins.set', ['game-studio', false]);
+  const s = (await studio.handle('settings.get')) as { enabledPlugins: string[] };
+  assert.ok(!s.enabledPlugins.includes('game-studio'), '停用要真正写进设置');
+
+  // 重新启用 → 恢复
+  await studio.handle('plugins.set', ['game-studio', true]);
+  const s2 = (await studio.handle('settings.get')) as { enabledPlugins: string[] };
+  assert.ok(s2.enabledPlugins.includes('game-studio'));
+});
+
+test('流水线插件接管：用真实旧 bot 目录时，阶段表来自插件', async (t) => {
+  const realRoot = path.resolve(process.cwd(), '..');
+  if (!fs.existsSync(path.join(realRoot, 'src', 'orchestrator.js'))) {
+    t.skip('本机没有旧 bot 目录，跳过');
+    return;
+  }
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const studio = new Studio({ dataDir, legacyBotRoot: realRoot });
+  t.after(async () => {
+    await studio.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await studio.start();
+  const v = (await studio.handle('pipeline.status')) as { outcome: string; stages: Array<{ name: string }>; error?: string };
+  assert.equal(v.error, undefined, `插件加载不该报错：${v.error}`);
+  assert.equal(v.stages.length, 12, '12 个阶段');
+  assert.equal(v.stages[0].name, '立项澄清');
+});
+
+// ===== 任务（频道） =====
+test('任务：选助手 + 本地文件夹；负责人回话写回任务；文件夹真加进允许目录', async (t) => {
+  const { studio } = await makeStudio(t, {
+    甲: [() => ({ content: '收到，我来统筹这个任务。' })],
+  });
+  const a = (await studio.handle('agents.create', [{ name: '甲' }])) as { id: string };
+  const b = (await studio.handle('agents.create', [{ name: '乙' }])) as { id: string };
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'chan-folder-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+
+  const ch = (await studio.handle('channels.create', [{
+    name: '猎鹰计划',
+    title: '调研',
+    instructions: '只做调研，不动代码',
+    members: [a.id, b.id],
+    leadAgentId: a.id,
+    folders: [folder],
+  }])) as { id: string; leadAgentId: string; members: string[]; folders: string[] };
+  assert.equal(ch.leadAgentId, a.id, '负责人按指定');
+  assert.equal(ch.members.length, 2);
+  assert.deepEqual(ch.folders.map((x) => path.resolve(x)), [path.resolve(folder)]);
+
+  const agents = (await studio.handle('agents.list')) as Array<{ id: string; additionalFolders: string[] }>;
+  const aa = agents.find((x) => x.id === a.id)!;
+  assert.ok(aa.additionalFolders.map((x) => path.resolve(x)).includes(path.resolve(folder)), '任务文件夹要真加进允许目录');
+
+  await studio.handle('channels.send', [{ channelId: ch.id, text: '现在成员有几个？' }]);
+  const got = await waitForAsync(async () => {
+    const list = (await studio.handle('channels.messages', [ch.id])) as Array<{ author: { kind: string }; text: string }>;
+    return list.find((m) => m.author.kind === 'agent') ?? null;
+  }, '任务里出现助手回复');
+  assert.match(got.text, /收到/);
+
+  await studio.handle('channels.clear', [ch.id]);
+  const empty = (await studio.handle('channels.messages', [ch.id])) as unknown[];
+  assert.equal(empty.length, 0);
+});
+
+test('任务：成员为空、文件夹不存在、负责人不是成员，都要拒绝', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const a = (await studio.handle('agents.create', [{ name: '甲' }])) as { id: string };
+  await assert.rejects(() => studio.handle('channels.create', [{ name: '空任务', members: [] }]), /至少要选一个助手/);
+  await assert.rejects(
+    () => studio.handle('channels.create', [{ name: '坏目录', members: [a.id], folders: ['Z:\\不存在的目录\\xyz'] }]),
+    /文件夹不存在|不是文件夹/,
+  );
+  const ch = (await studio.handle('channels.create', [{ name: '正常', members: [a.id] }])) as { id: string };
+  const b = (await studio.handle('agents.create', [{ name: '乙' }])) as { id: string };
+  await assert.rejects(() => studio.handle('channels.update', [ch.id, { leadAgentId: b.id }]), /负责人必须是任务成员/);
+});
+
+test('工作流：文本→输出 真写文件；LLM 节点真调模型；有环/未接入节点明确报错', async (t) => {
+  const { studio, dataDir } = await makeStudio(t, [
+    // 假模型：对 LLM 节点返回固定文本（工作流调用只有 user 消息，按顺序取脚本）
+    () => ({ content: '这是模型返回的结果。' }),
+  ]);
+
+  const wf = (await studio.handle('workflows.create', [{
+    title: '简单流程',
+    nodes: [
+      { id: 'a', kind: 'text', x: 0, y: 0, fields: { text: '你好工作流' } },
+      { id: 'b', kind: 'output', x: 240, y: 0, fields: { path: 'demo/out.md' } },
+    ],
+    edges: [{ id: 'e1', from: 'a', to: 'b' }],
+  }])) as { id: string };
+  const run = (await studio.handle('workflows.run', [wf.id])) as { status: string; steps: Array<{ status: string; output?: string; error?: string }> };
+  assert.equal(run.status, 'completed', `运行应成功：${JSON.stringify(run.steps)}`);
+  const file = path.join(dataDir, 'shared', 'workflows', 'demo', 'out.md');
+  assert.ok(fs.existsSync(file), '输出节点应真的写文件');
+  assert.match(fs.readFileSync(file, 'utf8'), /你好工作流/);
+
+  // LLM 节点：真调模型（假服务）
+  const wf2 = (await studio.handle('workflows.create', [{
+    title: '带模型',
+    nodes: [
+      { id: 'a', kind: 'text', x: 0, y: 0, fields: { text: '请总结' } },
+      { id: 'b', kind: 'llm', x: 200, y: 0, fields: { prompt: '请用一句话回答' } },
+      { id: 'c', kind: 'output', x: 400, y: 0, fields: { path: 'demo/llm.md' } },
+    ],
+    edges: [{ id: 'e1', from: 'a', to: 'b' }, { id: 'e2', from: 'b', to: 'c' }],
+  }])) as { id: string };
+  const run2 = (await studio.handle('workflows.run', [wf2.id])) as { status: string; steps: Array<{ status: string; output?: string }> };
+  assert.equal(run2.status, 'completed', JSON.stringify(run2.steps));
+  assert.match(fs.readFileSync(path.join(dataDir, 'shared', 'workflows', 'demo', 'llm.md'), 'utf8'), /模型返回的结果/);
+
+  // 环
+  const wf3 = (await studio.handle('workflows.create', [{
+    title: '环',
+    nodes: [{ id: 'a', kind: 'text', x: 0, y: 0, fields: { text: 'a' } }, { id: 'b', kind: 'text', x: 100, y: 0, fields: { text: 'b' } }],
+    edges: [{ id: 'e1', from: 'a', to: 'b' }, { id: 'e2', from: 'b', to: 'a' }],
+  }])) as { id: string };
+  await assert.rejects(() => studio.handle('workflows.run', [wf3.id]), /有环/);
+
+  // 未接入的节点类型要如实失败
+  const wf4 = (await studio.handle('workflows.create', [{
+    title: '智能体',
+    nodes: [{ id: 'a', kind: 'trigger', x: 0, y: 0, fields: {} }, { id: 'b', kind: 'agent', x: 200, y: 0, fields: {} }],
+    edges: [{ id: 'e1', from: 'a', to: 'b' }],
+  }])) as { id: string };
+  const run4 = (await studio.handle('workflows.run', [wf4.id])) as { status: string; error?: string };
+  assert.equal(run4.status, 'failed');
+  assert.match(run4.error ?? '', /暂未接入/);
+});
+
+test('日程：运行一次会落记录并回填备注；日历里同时有已运行和下一次计划', async (t) => {
+  const { studio } = await makeStudio(t, [() => ({ content: '今天 3 场会议，2 点有 1 处冲突。' })]);
+  const a = (await studio.handle('agents.create', [{ name: '日报助手' }])) as { id: string };
+  const r = (await studio.handle('routines.save', [{ agentId: a.id, name: '晨间简报', prompt: '汇报今天的会议', cron: '0 9 * * *', enabled: true }])) as { id: string };
+
+  await studio.handle('routines.runNow', [r.id]);
+  const done = await waitForAsync(async () => {
+    const list = (await studio.handle('routines.runs', [r.id])) as Array<{ status: string; summary?: string }>;
+    return list[0]?.status === 'succeeded' ? list[0] : null;
+  }, '运行结果回填');
+  assert.match(done.summary ?? '', /3 场会议/, '备注应是助手回答的摘要');
+
+  const from = new Date(Date.now() - 86_400_000).toISOString();
+  const to = new Date(Date.now() + 2 * 86_400_000).toISOString();
+  const cal = (await studio.handle('routines.calendar', [from, to])) as { routines: Array<{ id: string }>; runs: Array<{ routineId: string; status: string }> };
+  assert.ok(cal.routines.some((x) => x.id === r.id));
+  assert.ok(cal.runs.some((x) => x.routineId === r.id && x.status === 'succeeded'), '日历里应有已运行');
+  assert.ok(cal.runs.some((x) => x.routineId === r.id && x.status === 'scheduled'), '日历里应有下一次计划');
+});
+
+test('助手“移动到任务”：把助手加进任务成员；任务不能没有成员', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const a = (await studio.handle('agents.create', [{ name: '甲' }])) as { id: string };
+  const b = (await studio.handle('agents.create', [{ name: '乙' }])) as { id: string };
+  const ch = (await studio.handle('channels.create', [{ name: '猎鹰计划', members: [a.id] }])) as { id: string; members: string[] };
+  assert.deepEqual(ch.members, [a.id]);
+
+  const updated = (await studio.handle('channels.update', [ch.id, { members: [...ch.members, b.id] }])) as { members: string[] };
+  assert.ok(updated.members.includes(b.id), '乙 应被加入任务');
+  assert.equal(updated.members.length, 2);
+
+  // 任务只剩一个成员时，前端不会让它移出（后端 members 为空会拒绝）
+  await assert.rejects(() => studio.handle('channels.update', [ch.id, { members: [] }]), /至少要留一个助手/);
+});
+
+test('资料库：扫描助手工作区、搜索、归档/取消归档；跳过 .git 等目录', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const a = (await studio.handle('agents.create', [{ name: '文件助手' }])) as { id: string; workspacePath: string };
+  fs.mkdirSync(path.join(a.workspacePath, 'notes'), { recursive: true });
+  fs.mkdirSync(path.join(a.workspacePath, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(a.workspacePath, 'notes', '报告.md'), '# 报告\n内容');
+  fs.writeFileSync(path.join(a.workspacePath, 'data.json'), '{"a":1}');
+  fs.writeFileSync(path.join(a.workspacePath, '.git', 'config'), 'ignored');
+
+  const all = (await studio.handle('library.list', [{ scope: 'all' }])) as Array<{ name: string; path: string; agentName: string; archived: boolean }>;
+  const names = all.map((x) => x.name).sort();
+  assert.deepEqual(names, ['data.json', '报告.md'], '.git 里的文件不应出现');
+  assert.equal(all[0].agentName, '文件助手');
+
+  const searched = (await studio.handle('library.list', [{ scope: 'all', q: '报告' }])) as Array<{ name: string }>;
+  assert.equal(searched.length, 1);
+  assert.equal(searched[0].name, '报告.md');
+
+  const target = all.find((x) => x.name === 'data.json')!;
+  await studio.handle('library.archive', [[target.path]]);
+  const active = (await studio.handle('library.list', [{ scope: 'active' }])) as Array<{ name: string }>;
+  assert.ok(!active.some((x) => x.name === 'data.json'), '归档后不该在未归档里');
+  const withArchived = (await studio.handle('library.list', [{ scope: 'all' }])) as Array<{ name: string; archived: boolean }>;
+  assert.equal(withArchived.find((x) => x.name === 'data.json')?.archived, true);
+
+  await studio.handle('library.unarchive', [[target.path]]);
+  const back = (await studio.handle('library.list', [{ scope: 'active' }])) as Array<{ name: string }>;
+  assert.ok(back.some((x) => x.name === 'data.json'), '取消归档后应回到未归档');
+});
+
+test('旧版本留下的「AI 头头」：无消息时启动自动隐藏（不删）；说过话的不动', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const legacyBotRoot = path.join(dataDir, 'none');
+  const s1 = new Studio({ dataDir, legacyBotRoot });
+  await s1.start();
+  const old = (await s1.handle('agents.create', [{
+    name: 'AI 头头',
+    title: '项目经理 · 唯一对接口',
+    instructions: '你是「AI 头头」，老板唯一的对接人。你的职责：…',
+    access: 'ask',
+  }])) as { id: string };
+  // 另一个同名的，但说过话
+  const used = (await s1.handle('agents.create', [{
+    name: 'AI 头头',
+    title: '项目经理 · 唯一对接口',
+    instructions: '你是「AI 头头」，老板唯一的对接人。你的职责：…',
+    access: 'ask',
+  }])) as { id: string };
+  s1.mailbox.recordMessage({ agentId: used.id, author: 'user', text: '你好' });
+  await s1.close();
+
+  const s2 = new Studio({ dataDir, legacyBotRoot });
+  t.after(async () => {
+    await s2.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await s2.start();
+  const list = (await s2.handle('agents.list')) as Array<{ id: string; hidden?: boolean }>;
+  assert.equal(list.find((x) => x.id === old.id)?.hidden, true, '没说过话的旧默认助手应被隐藏');
+  assert.ok(list.find((x) => x.id === used.id)?.hidden !== true, '有对话的不能动');
+});
+
+test('删除对话：主对话不许删；新建的对话能删（消息一起删）', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const a = (await studio.handle('agents.create', [{ name: '甲' }])) as { id: string };
+  const main = (await studio.handle('threads.create', [a.id, '主对话'])) as { id: string };
+  const extra = (await studio.handle('threads.create', [a.id, '新对话'])) as { id: string };
+  await assert.rejects(() => studio.handle('threads.delete', [main.id]), /主对话不能删除/);
+  const left = (await studio.handle('threads.delete', [extra.id])) as Array<{ id: string }>;
+  assert.equal(left.length, 1);
+  assert.equal(left[0].id, main.id);
+});
+
+test('工作流插件：game-studio 提供模板，客户可一键新建并运行到写文件', async (t) => {
+  const { studio, dataDir } = await makeStudio(t, []);
+  const tpls = (await studio.handle('workflows.templates')) as Array<{ pluginId: string; index: number; title: string; nodeCount: number }>;
+  const game = tpls.find((x) => x.pluginId === 'game-studio');
+  assert.ok(game, '启用后应能看到 game-studio 提供的工作流模板');
+  assert.equal(game!.nodeCount, 13, '12 个阶段 + 1 个输出节点');
+
+  const wf = (await studio.handle('workflows.instantiate', ['game-studio', game!.index])) as { id: string; nodes: unknown[]; edges: unknown[] };
+  assert.equal(wf.nodes.length, 13);
+  assert.equal(wf.edges.length, 12);
+
+  const run = (await studio.handle('workflows.run', [wf.id])) as { status: string; steps: unknown[]; error?: string };
+  assert.equal(run.status, 'completed', `应能跑完：${run.error ?? ''}`);
+  assert.equal(run.steps.length, 13);
+  const file = path.join(dataDir, 'shared', 'workflows', 'games', 'plan.md');
+  assert.ok(fs.existsSync(file), '最后一个节点应把整条计划写到文件');
+  assert.match(fs.readFileSync(file, 'utf8'), /阶段 1 · 立项澄清/);
+
+  // 停用插件后，模板不再出现
+  await studio.handle('plugins.set', ['game-studio', false]);
+  const after = (await studio.handle('workflows.templates')) as Array<{ pluginId: string }>;
+  assert.ok(!after.some((x) => x.pluginId === 'game-studio'), '停用后不该再列出它的模板');
+});
+
+test('助手菜单：置顶/未读/静音/隐藏能保存；复制带记忆；分组删除后成员回未分组', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const a = (await studio.handle('agents.create', [{ name: '甲' }])) as { id: string; workspacePath: string };
+
+  await studio.handle('agents.update', [a.id, { pinned: true, unread: true, muted: true }]);
+  let list = (await studio.handle('agents.list')) as Array<{ id: string; pinned?: boolean; unread?: boolean; muted?: boolean; hidden?: boolean }>;
+  let cur = list.find((x) => x.id === a.id)!;
+  assert.equal(cur.pinned, true);
+  assert.equal(cur.unread, true);
+  assert.equal(cur.muted, true);
+
+  await studio.handle('agents.update', [a.id, { hidden: true }]);
+  list = (await studio.handle('agents.list')) as typeof list;
+  assert.equal(list.find((x) => x.id === a.id)?.hidden, true);
+
+  fs.writeFileSync(path.join(a.workspacePath, 'MEMORY.md'), '- 老板偏好：先给结论\n');
+  const copy = (await studio.handle('agents.duplicate', [a.id])) as { id: string; name: string; workspacePath: string };
+  assert.match(copy.name, /副本/);
+  assert.equal(fs.readFileSync(path.join(copy.workspacePath, 'MEMORY.md'), 'utf8').includes('先给结论'), true, '记忆要一起复制');
+
+  const g = (await studio.handle('agents.groups.create', ['内容团队'])) as { id: string };
+  await studio.handle('agents.update', [a.id, { groupId: g.id }]);
+  list = (await studio.handle('agents.list')) as typeof list & Array<{ groupId?: string | null }>;
+  assert.equal((list.find((x) => x.id === a.id) as { groupId?: string | null }).groupId, g.id);
+
+  await studio.handle('agents.groups.delete', [g.id]);
+  list = (await studio.handle('agents.list')) as typeof list & Array<{ groupId?: string | null }>;
+  assert.equal((list.find((x) => x.id === a.id) as { groupId?: string | null }).groupId, null, '删分组后成员回未分组');
+});

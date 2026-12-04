@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "game-studio",
+      "name": "游戏工作室",
+      "version": "0.2.0",
+      "description": "一条从模糊需求到可上架游戏的工作流：立项澄清 → 市场调查 → 设计文档 → 可玩切片 → 完整核心循环 → 美术音频 → 全量 QA → 商业化方案 → Web 构建 → 小游戏包 → 发布 → 数据回流。装上后可在「工作流」页从插件新建，客户可以自己改。",
+      "kind": "workflow",
+      "color": "#f97316",
+      "author": "Bot Studio",
+      "stages": [
+        "立项澄清",
+        "市场调查",
+        "设计文档",
+        "可玩切片",
+        "完整核心循环",
+        "美术音频",
+        "全量 QA",
+        "商业化方案",
+        "Web 构建",
+        "小游戏包",
+        "发布",
+        "数据回流"
+      ],
+      "skills": [
+        "game-studio"
+      ],
+      "size": 9696,
+      "sha256": "3148ca476ab97cee2db6b89f4287f28cd3d407bad434e35c57ac3750e57ce29c",
+      "download": "packages/game-studio-0.2.0.bundle.json",
+      "updatedAt": "2026-12-02T09:00:27.145Z"
+    }
+  ]
+}

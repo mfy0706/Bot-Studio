@@ -1,0 +1,280 @@
+// 回合引擎：每个 agent 一次只干一件事。出队 → 开回合 → 跑 provider → 结算（回合与投递同一事务）→ 再出队。
+// 产物：agent 回答落库；带"期待回复"的消息，回答会自动送回发消息的队友（agent 互回）。
+import type { Settings } from '../shared/types.js';
+import { maybeCompact, readSummary } from './compaction.js';
+import type { AgentConfig, ChatItem, Delivery, Message, PendingItem, PendingResponse, ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, StudioEvent, TurnInput } from '../shared/types.js';
+import type { Db } from './db.js';
+import type { AgentStore } from './agents.js';
+import type { MailboxStore } from './mailbox.js';
+import { Attention, type Responder } from './attention.js';
+import type { Bus } from './events.js';
+import { newId, now } from '../shared/utils.js';
+
+export interface RuntimeDeps {
+  db: Db;
+  agents: AgentStore;
+  mailbox: MailboxStore;
+  attention: Attention;
+  bus: Bus;
+  providers: Record<ProviderId, ProviderAdapter>;
+  resolveAgent: (idOrName: string) => AgentConfig | undefined;
+  historyLimit?: number;
+  /** 压缩要用到内置接口的密钥；没配就走规则式要点 */
+  settings?: () => Settings;
+  /** agent 状态变化时通知（由 Studio 生成 AgentView 推给界面） */
+  onAgentsChanged?: () => void;
+  onThreadsChanged?: (agentId: string) => void;
+}
+
+interface Active {
+  turnId: string;
+  deliveryId: string;
+  controller: AbortController;
+  threadId: string;
+}
+
+export class Runtime {
+  readonly providers: Record<ProviderId, ProviderAdapter>;
+  private readonly active = new Map<string, Active>();
+  /** 临时的对话项（工具调用、系统提示）。消息本体在库里，重启不丢；工具项重启后不保留。 */
+  private readonly chatItems = new Map<string, ChatItem[]>();
+  private readonly turnThreads = new Map<string, string>();
+  private readonly historyLimit: number;
+
+  constructor(private readonly deps: RuntimeDeps) {
+    this.historyLimit = deps.historyLimit ?? 20;
+    this.providers = deps.providers;
+  }
+
+  isRunning(agentId: string): boolean {
+    return this.active.has(agentId);
+  }
+
+  liveDeliveryIds(): Set<string> {
+    return new Set([...this.active.values()].map((a) => a.deliveryId));
+  }
+
+  /** 启动：把上次崩溃时没结算的投递标为 interrupted，然后把所有 agent 踢一遍。 */
+  start(): number {
+    const n = this.deps.mailbox.recoverInterrupted(this.liveDeliveryIds());
+    for (const a of this.deps.agents.list()) this.kick(a.id);
+    return n;
+  }
+
+  async shutdown(): Promise<void> {
+    for (const [agentId, a] of this.active) {
+      a.controller.abort();
+      this.deps.providers[this.deps.agents.require(agentId).provider]?.interrupt?.(a.threadId);
+    }
+  }
+
+  kick(agentId: string) {
+    if (this.active.has(agentId)) return;
+    const agent = this.deps.agents.get(agentId);
+    if (!agent) return;
+    if (this.deps.mailbox.isPaused(agentId)) return;
+    const next = this.deps.mailbox.nextQueued(agentId);
+    if (!next) return;
+    void this.#run(agent, next);
+  }
+
+  interrupt(agentId: string) {
+    const a = this.active.get(agentId);
+    if (!a) return false;
+    a.controller.abort();
+    this.deps.providers[this.deps.agents.require(agentId).provider]?.interrupt?.(a.threadId);
+    this.deps.attention.cancelAgent(agentId, '被老板中断');
+    return true;
+  }
+
+  // 老板（界面）或本地脚本回答挂起事项
+  respond(requestId: string, response: PendingResponse, responder: Responder): void {
+    this.deps.attention.respond(requestId, response, responder);
+  }
+
+  listPending(agentId?: string): PendingItem[] {
+    return this.deps.attention.list(agentId);
+  }
+
+  listChatItems(agentId: string, threadId?: string): ChatItem[] {
+    const all = [...(this.chatItems.get(agentId) ?? [])];
+    if (!threadId) return all;
+    return all.filter((it) => !it.turnId || this.turnThreads.get(it.turnId) === threadId);
+  }
+
+  pushChat(agentId: string, item: Omit<ChatItem, 'id' | 'at'> & { id?: string; at?: string }): ChatItem {
+    const full: ChatItem = { id: item.id ?? newId('ci'), at: item.at ?? now(), ...item } as ChatItem;
+    const list = this.chatItems.get(agentId) ?? [];
+    list.push(full);
+    if (list.length > 500) list.splice(0, list.length - 500);
+    this.chatItems.set(agentId, list);
+    this.deps.bus.emit({ type: 'chat-item', agentId, item: full });
+    return full;
+  }
+
+  updateChat(agentId: string, item: ChatItem) {
+    const list = this.chatItems.get(agentId);
+    if (!list) return;
+    const i = list.findIndex((x) => x.id === item.id);
+    if (i >= 0) list[i] = { ...list[i], ...item };
+    this.deps.bus.emit({ type: 'chat-item-updated', agentId, item: i >= 0 ? list[i] : item });
+  }
+
+  async #run(agent: AgentConfig, delivery: Delivery) {
+    const message = this.deps.mailbox.getMessage(delivery.messageId);
+    if (!message) {
+      this.deps.mailbox.setStatus(delivery.id, 'failed', { error: '找不到对应消息' });
+      return;
+    }
+    const threadId = message.threadId || this.deps.agents.ensureThread(agent.id);
+    message.threadId = threadId;
+    this.deps.mailbox.setMessageThread(message.id, threadId);
+
+    const turnId = newId('turn');
+    const controller = new AbortController();
+    this.turnThreads.set(turnId, threadId);
+    this.active.set(agent.id, { turnId, deliveryId: delivery.id, controller, threadId });
+    this.deps.mailbox.setStatus(delivery.id, 'starting', { turnId });
+    this.deps.db.transact(() => {
+      this.deps.db.dispatch('turn', turnId, 'turn-started', { agentId: agent.id, threadId, deliveryId: delivery.id });
+      this.deps.db.run(
+        `INSERT INTO turns (id, thread_id, agent_id, delivery_id, status, started_at) VALUES (?, ?, ?, ?, 'running', ?)`,
+        turnId, threadId, agent.id, delivery.id, now(),
+      );
+    });
+    this.deps.mailbox.setStatus(delivery.id, 'running');
+    this.#emitAgents();
+
+    const onEvent = (e: ProviderEvent) => this.#onProviderEvent(agent, turnId, e);
+
+    const host: ProviderHost = {
+      deliveryId: delivery.id,
+      requestApproval: async (req, onChoice) => {
+        const item = this.pushChat(agent.id, { kind: 'approval', turnId, author: 'system', text: req.reason, pending: { type: 'approval', requestId: '', agentId: agent.id, turnId, kind: req.kind, command: req.command, cwd: req.cwd, path: req.path, reason: req.reason, ownerOnly: req.ownerOnly, setup: req.setup, at: now() } });
+        const d = await this.deps.attention.requestApproval(req, onChoice);
+        this.updateChat(agent.id, { ...item, pending: undefined, text: `${req.reason}\n→ ${d === 'accept' ? '老板：允许' : '老板：拒绝'}` });
+        return d;
+      },
+      requestInput: async (req) => {
+        const item = this.pushChat(agent.id, { kind: 'prompt', turnId, author: 'system', text: req.questions.map((q) => q.question).join(' / '), pending: { type: 'prompt', requestId: '', agentId: agent.id, turnId, questions: req.questions, ownerOnly: req.ownerOnly, at: now() } });
+        const ans = await this.deps.attention.requestInput(agent.id, turnId, req.questions, req.ownerOnly);
+        this.updateChat(agent.id, { ...item, pending: undefined, text: `${req.questions.map((q) => q.question).join(' / ')}\n→ ${ans ? JSON.stringify(ans) : '老板跳过'}` });
+        return ans;
+      },
+      sendMessage: async (to, text, expectsReply) => {
+        const target = this.deps.resolveAgent(to) ?? this.deps.resolveAgent(to.trim());
+        if (!target) throw new Error(`找不到队友「${to}」。可用的队友：${this.deps.agents.list().map((a) => a.name).join('、')}`);
+        if (target.id === agent.id) throw new Error('不能给自己发消息');
+        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [target.id], text, expectsReply, clientMessageId: `${delivery.id}:${Math.random().toString(36).slice(2, 8)}` });
+        this.kick(target.id);
+      },
+      spawnThread: async (title, firstMessage) => {
+        const t = this.deps.agents.createThread(agent.id, title.slice(0, 60) || '子任务', turnId);
+        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [agent.id], text: firstMessage, threadId: t.id, clientMessageId: `spawn:${t.id}` });
+        this.pushChat(agent.id, { kind: 'tool', turnId, toolName: 'spawn_thread', toolSummary: `→ 新线程「${t.title}」`, toolOk: true });
+        this.deps.onThreadsChanged?.(agent.id);
+        return { threadId: t.id };
+      },
+    };
+
+    const provider = this.deps.providers[agent.provider];
+    let status: 'completed' | 'failed' | 'interrupted' = 'completed';
+    let answer = '';
+    let error: string | undefined;
+    let sessionId: string | undefined;
+    try {
+      if (!provider) throw new Error(`没有 ${agent.provider} 的适配器`);
+      const resume = this.deps.agents.activeSession(threadId, agent.provider);
+      // 上下文压缩：超过阈值就把更早的对话压成要点（保留最近 N 条原文）
+      if (this.deps.settings) {
+        try {
+          const done = await maybeCompact({ db: this.deps.db, threadId, agentName: agent.name, settings: this.deps.settings() });
+          if (done) {
+            this.pushChat(agent.id, {
+              kind: 'system',
+              text: `上下文已压缩：更早的 ${done.dropped} 条合并成要点（${done.usedModel ? '模型总结' : '规则要点'}），保留最近 ${done.kept} 条原文。`,
+            });
+          }
+        } catch {
+          // 压缩失败不影响这一轮，继续用原文
+        }
+      }
+      const summary = readSummary(this.deps.db, threadId);
+      const history = this.deps.mailbox.listMessages(agent.id, this.historyLimit * 2, threadId)
+        .filter((m) => (m.author === 'user' || m.author === 'agent' || m.author === 'automation') && m.id !== message.id)
+        .slice(-this.historyLimit)
+        .map((m) => ({ role: m.author === 'agent' ? ('assistant' as const) : ('user' as const), text: m.text }));
+      if (summary) history.unshift({ role: 'user' as const, text: `【更早的对话要点，已压缩 ${summary.dropped} 条】\n${summary.summary}` });
+      const out = await provider.runTurn({ turnId, threadId, agent, text: message.text, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal }, host, onEvent);
+      answer = out.answer;
+      sessionId = out.sessionId;
+      if (out.interrupted) status = 'interrupted';
+    } catch (e) {
+      status = controller.signal.aborted ? 'interrupted' : 'failed';
+      error = (e as Error).message;
+      answer = controller.signal.aborted ? '（这一轮被中断）' : '';
+    } finally {
+      this.active.delete(agent.id);
+      this.deps.attention.cancelAgent(agent.id, status === 'interrupted' ? '回合被中断' : '回合结束');
+    }
+
+    if (sessionId) this.deps.agents.bindSession(threadId, agent.provider, sessionId, agent.model);
+
+    // 结算：回合终态 + 投递终态 + agent 回答，同一事务
+    const answerMessageId = newId('msg');
+    this.deps.db.transact(() => {
+      this.deps.db.run(`UPDATE turns SET status = ?, ended_at = ?, answer = ?, error = ? WHERE id = ?`, status, now(), answer || null, error ?? null, turnId);
+      this.deps.db.dispatch('turn', turnId, 'turn-ended', { agentId: agent.id, status, error });
+      this.deps.mailbox.setStatus(delivery.id, status, { error, answer: answer || undefined });
+      if (status === 'completed' && answer) {
+        this.deps.mailbox.recordMessage({ id: answerMessageId, agentId: agent.id, threadId, author: 'agent', text: answer, replyToMessageId: message.id });
+      }
+      if (error) this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'system', text: `错误：${error}` });
+    });
+    if (status !== 'completed') {
+      this.pushChat(agent.id, { kind: 'error', turnId, author: 'system', text: error ?? '回合被中断' });
+    }
+
+    // agent 互回：只在对方明确"期待回复"时，把回答送回去；回复消息本身不再期待回复（防止无限乒乓）。
+    if (status === 'completed' && answer && message.senderAgentId && message.expectsReply) {
+      const sender = this.deps.agents.get(message.senderAgentId);
+      if (sender) {
+        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [sender.id], text: `回复「${agent.name}」：\n\n${answer}`, replyToMessageId: message.id, clientMessageId: `reply:${answerMessageId}`, threadId: sender.id === agent.id ? threadId : undefined });
+        this.kick(sender.id);
+      }
+    }
+
+    this.#emitAgents();
+    this.kick(agent.id);
+  }
+
+  #onProviderEvent(agent: AgentConfig, turnId: string, e: import('../shared/types.js').ProviderEvent) {
+    switch (e.type) {
+      case 'tool-started':
+        this.pushChat(agent.id, { kind: 'tool', turnId, toolName: e.name, toolSummary: e.summary, toolOk: undefined, id: `ci-${e.toolCallId}` });
+        break;
+      case 'tool-completed':
+        this.updateChat(agent.id, { id: `ci-${e.toolCallId}`, kind: 'tool', turnId, at: now(), toolSummary: e.summary, toolOk: e.ok });
+        break;
+      case 'session':
+        this.deps.agents.bindSession(this.deps.agents.ensureThread(agent.id), agent.provider, e.sessionId, agent.model);
+        break;
+      case 'text-delta': {
+        const id = `ci-text-${turnId}`;
+        const list = this.chatItems.get(agent.id) ?? [];
+        const prev = list.find((x) => x.id === id);
+        if (prev) this.updateChat(agent.id, { ...prev, text: (prev.text ?? '') + e.delta });
+        else this.pushChat(agent.id, { id, kind: 'message', turnId, author: 'agent', text: e.delta });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  #emitAgents() {
+    this.deps.onAgentsChanged?.();
+  }
+}
+
+export type { Message };

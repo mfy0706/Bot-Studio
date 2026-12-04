@@ -1,0 +1,286 @@
+// 存储：SQLite（Node 自带 node:sqlite，不装原生依赖）。
+// 设计：命令日志 events 表是事实来源；agents/messages/deliveries 等是"读投影"，
+// 在同一个事务里先写事件、再改投影，崩溃不会出现"事件写了、投影没写"的半截状态。
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
+
+export const SCHEMA = `
+CREATE TABLE IF NOT EXISTS events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  aggregate TEXT NOT NULL,
+  aggregate_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_agg ON events(aggregate, aggregate_id, seq);
+
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS threads (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  title TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS threads_agent ON threads(agent_id);
+
+CREATE TABLE IF NOT EXISTS thread_summaries (
+  thread_id TEXT PRIMARY KEY,
+  upto_message_id TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  dropped INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS provider_sessions (
+  thread_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  external_session_id TEXT NOT NULL,
+  model TEXT,
+  state TEXT NOT NULL DEFAULT 'active',
+  updated_at TEXT NOT NULL,
+  UNIQUE(provider, external_session_id)
+);
+CREATE INDEX IF NOT EXISTS provider_sessions_thread ON provider_sessions(thread_id, state);
+
+CREATE TABLE IF NOT EXISTS turns (
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  delivery_id TEXT,
+  status TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  answer TEXT,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS turns_agent ON turns(agent_id, started_at);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  thread_id TEXT,
+  agent_id TEXT NOT NULL,
+  author_kind TEXT NOT NULL,
+  sender_agent_id TEXT,
+  text TEXT NOT NULL,
+  at TEXT NOT NULL,
+  reply_to TEXT,
+  client_message_id TEXT,
+  expects_reply INTEGER NOT NULL DEFAULT 0,
+  json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_agent ON messages(agent_id, at);
+
+CREATE TABLE IF NOT EXISTS deliveries (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  position INTEGER,
+  turn_id TEXT,
+  error TEXT,
+  answer TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deliveries_agent ON deliveries(agent_id, position);
+
+CREATE TABLE IF NOT EXISTS idempotency (
+  key TEXT PRIMARY KEY,
+  receipt TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS queue_state (
+  agent_id TEXT PRIMARY KEY,
+  paused INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS transfers (
+  id TEXT PRIMARY KEY,
+  json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  title TEXT,
+  description TEXT,
+  instructions TEXT,
+  lead_agent_id TEXT,
+  folders TEXT NOT NULL DEFAULT '[]',
+  browser TEXT NOT NULL DEFAULT '{"kind":"members"}',
+  keep_memory INTEGER NOT NULL DEFAULT 0,
+  summary TEXT,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS channel_members (
+  channel_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  PRIMARY KEY (channel_id, agent_id)
+);
+
+CREATE TABLE IF NOT EXISTS channel_messages (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  author_kind TEXT NOT NULL,
+  author_id TEXT,
+  author_name TEXT,
+  text TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS channel_messages_channel ON channel_messages(channel_id, seq);
+
+CREATE TABLE IF NOT EXISTS library_archives (
+  path TEXT PRIMARY KEY,
+  at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflows (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  nodes TEXT NOT NULL,
+  edges TEXT NOT NULL,
+  strokes TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_runs (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  steps TEXT NOT NULL,
+  error TEXT,
+  started_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS workflow_runs_wf ON workflow_runs(workflow_id, started_at DESC);
+`;
+
+export interface EventRow {
+  seq: number;
+  at: string;
+  aggregate: string;
+  aggregate_id: string;
+  type: string;
+  payload: string;
+}
+
+export type Param = string | number | bigint | null | Uint8Array;
+
+export class Db {
+  readonly file: string;
+  private readonly sqlite: DatabaseSync;
+  private depth = 0;
+
+  constructor(file: string) {
+    this.file = file;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    this.sqlite = new DatabaseSync(file);
+    this.sqlite.exec('PRAGMA journal_mode = WAL;');
+    this.sqlite.exec(SCHEMA);
+    // 增量迁移：老库没有 title 列（线程标题）时补上
+    const cols = this.sqlite.prepare('PRAGMA table_info(threads)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'title')) this.sqlite.exec('ALTER TABLE threads ADD COLUMN title TEXT');
+  }
+
+  prepare(sql: string): StatementSync {
+    return this.sqlite.prepare(sql);
+  }
+
+  all<T>(sql: string, ...params: Param[]): T[] {
+    return this.sqlite.prepare(sql).all(...params.map((p) => (p === undefined ? null : p))) as T[];
+  }
+
+  get<T>(sql: string, ...params: Param[]): T | undefined {
+    return this.sqlite.prepare(sql).get(...params.map((p) => (p === undefined ? null : p))) as T | undefined;
+  }
+
+  run(sql: string, ...params: Param[]): { changes: number } {
+    const r = this.sqlite.prepare(sql).run(...params.map((p) => (p === undefined ? null : p)));
+    return { changes: Number(r.changes) };
+  }
+
+  // 事务可嵌套：内层直接复用外层事务。
+  transact<T>(fn: () => T): T {
+    if (this.depth > 0) {
+      this.depth += 1;
+      try {
+        return fn();
+      } finally {
+        this.depth -= 1;
+      }
+    }
+    this.sqlite.exec('BEGIN');
+    this.depth = 1;
+    try {
+      const r = fn();
+      this.sqlite.exec('COMMIT');
+      return r;
+    } catch (e) {
+      this.sqlite.exec('ROLLBACK');
+      throw e;
+    } finally {
+      this.depth = 0;
+    }
+  }
+
+  /** 写一条事件（事实），返回序号。调用方应在同一事务里更新投影。 */
+  dispatch(aggregate: string, aggregateId: string, type: string, payload: unknown): number {
+    const r = this.run(
+      'INSERT INTO events (at, aggregate, aggregate_id, type, payload) VALUES (?, ?, ?, ?, ?)',
+      new Date().toISOString(),
+      aggregate,
+      aggregateId,
+      type,
+      JSON.stringify(payload ?? null),
+    );
+    return Number(this.get<{ seq: number }>('SELECT last_insert_rowid() AS seq')!.seq);
+  }
+
+  events(aggregate: string, aggregateId: string, afterSeq = 0): EventRow[] {
+    return this.all<EventRow>(
+      'SELECT * FROM events WHERE aggregate = ? AND aggregate_id = ? AND seq > ? ORDER BY seq',
+      aggregate,
+      aggregateId,
+      afterSeq,
+    );
+  }
+
+  private closed = false;
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.sqlite.close();
+  }
+}
+
+export function openDb(dataDir: string): Db {
+  return new Db(path.join(dataDir, 'studio.db'));
+}

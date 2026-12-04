@@ -1,0 +1,170 @@
+// 插件系统：一个插件 = 一个目录 + plugin.json 清单。
+//   kind: 'skills'   提供 SKILL.md（给所有队友的技能，启用后注入索引、按需 load_skill）
+//         'pipeline' 提供一条流水线（entry 指向一个模块，导出 run/status/continue/drill）
+// 内置插件在 studio/plugins/*，用户插件在 <数据目录>/plugins/*。启停记在设置里。
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { PluginView, SkillSummary, WorkflowTemplate } from '../shared/types.js';
+import { describe } from './knowledge.js';
+
+export type { PluginView };
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  /** 展示用 */
+  color?: string;
+  author?: string;
+  kind: 'skills' | 'pipeline' | 'workflow';
+  /** SKILL.md 相对路径列表（kind=skills） */
+  skills?: string[];
+  /** 流水线入口模块相对路径，导出 { run, status, continue, drill }（kind=pipeline） */
+  pipeline?: { entry: string; title: string };
+  /** 工作流图（kind=workflow）：启用后可在工作流页"从插件新建" */
+  workflows?: WorkflowTemplate[];
+  /** 里程碑/阶段（可选，供市场页展示） */
+  stages?: string[];
+}
+
+export interface PipelineModule {
+  run(goal: string, opts?: { resume?: boolean }): Promise<unknown>;
+  status(): Promise<unknown> | unknown;
+  continue(opts?: { answer?: string; decision?: string }): Promise<unknown>;
+  drill(id: string): unknown;
+}
+
+export class Plugins {
+  constructor(
+    readonly builtinRoot: string,
+    readonly userRoot: string,
+    private readonly enabled: () => string[],
+    private readonly setEnabled: (ids: string[]) => void,
+  ) {
+    fs.mkdirSync(userRoot, { recursive: true });
+  }
+
+  list(): PluginView[] {
+    const on = new Set(this.enabled());
+    // 用户目录优先：装了同 id 的市场/自定义插件时，覆盖内置的同名插件（否则界面会显示成内置那份，用户以为没装上）
+    const byId = new Map<string, PluginView>();
+    for (const p of [...this.#scan(this.userRoot, 'user'), ...this.#scan(this.builtinRoot, 'builtin')]) {
+      if (!byId.has(p.id)) byId.set(p.id, { ...p, enabled: on.has(p.id) });
+    }
+    return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  #scan(root: string, source: 'builtin' | 'user'): PluginView[] {
+    if (!fs.existsSync(root)) return [];
+    const out: PluginView[] = [];
+    for (const d of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!d.isDirectory()) continue;
+      const file = path.join(root, d.name, 'plugin.json');
+      if (!fs.existsSync(file)) continue;
+      try {
+        const m = JSON.parse(fs.readFileSync(file, 'utf8')) as PluginManifest;
+        if (!m.id || !m.name) throw new Error('id/name 必填');
+        const skillSummaries = (m.skills ?? []).map((s) => {
+          const content = fs.readFileSync(path.join(root, d.name, s), 'utf8');
+          return { name: path.basename(path.dirname(s)), description: describe(content) };
+        });
+        out.push({ ...m, id: m.id, enabled: false, source, path: path.join(root, d.name), skillSummaries });
+      } catch (e) {
+        out.push({ id: `${source}:${d.name}`, name: d.name, description: `清单损坏：${(e as Error).message}`, version: '?', kind: 'skills', enabled: false, source, path: path.join(root, d.name), skillSummaries: [] });
+      }
+    }
+    return out;
+  }
+
+  get(id: string): PluginView | undefined {
+    return this.list().find((p) => p.id === id);
+  }
+
+  /** 忘掉已加载的流水线模块（切换启停或改插件后必须重载） */
+  forget(id?: string): void {
+    if (id) this.pipelines.delete(id);
+    else this.pipelines.clear();
+  }
+
+  set(id: string, enabled: boolean): PluginView {
+    const p = this.get(id);
+    if (!p) throw new Error(`没有这个插件：${id}`);
+    const cur = new Set(this.enabled());
+    if (enabled) cur.add(id);
+    else cur.delete(id);
+    this.setEnabled([...cur]);
+    return { ...p, enabled };
+  }
+
+  /** 启用的工作流插件 → 模板清单（供工作流页"从插件新建"） */
+  workflowTemplates(): Array<{ pluginId: string; pluginName: string; index: number; title: string; description?: string; nodeCount: number }> {
+    const out: Array<{ pluginId: string; pluginName: string; index: number; title: string; description?: string; nodeCount: number }> = [];
+    for (const p of this.list()) {
+      if (!p.enabled || !(p.workflows ?? []).length) continue;
+      (p.workflows ?? []).forEach((w, i) => {
+        if (!w?.title || !Array.isArray(w.nodes)) return;
+        out.push({ pluginId: p.id, pluginName: p.name, index: i, title: w.title, description: w.description, nodeCount: w.nodes.length });
+      });
+    }
+    return out;
+  }
+
+  /** 取某个插件里的工作流模板原文 */
+  workflowTemplate(pluginId: string, index: number) {
+    const p = this.get(pluginId);
+    if (!p) throw new Error(`没有这个插件：${pluginId}`);
+    if (!p.enabled) throw new Error(`插件「${p.name}」未启用`);
+    const w = (p.workflows ?? [])[index];
+    if (!w) throw new Error(`插件「${p.name}」里没有第 ${index + 1} 个工作流`);
+    return w;
+  }
+
+  /** 启用的技能插件 → 技能列表（供注入系统提示） */
+  skills(): Array<SkillSummary & { plugin: string; file: string }> {
+    const out: Array<SkillSummary & { plugin: string; file: string }> = [];
+    for (const p of this.list()) {
+      if (!p.enabled || !(p.skills ?? []).length) continue;
+      for (const [i, s] of (p.skills ?? []).entries()) out.push({ ...p.skillSummaries[i], name: p.skillSummaries[i]?.name ?? path.basename(s), plugin: p.id, file: path.join(p.path, s) });
+    }
+    return out;
+  }
+
+  readSkill(plugin: string, name: string): string {
+    const s = this.skills().find((x) => x.plugin === plugin && x.name === name);
+    if (!s) throw new Error(`插件 ${plugin} 里没有技能 ${name}`);
+    return fs.readFileSync(s.file, 'utf8');
+  }
+
+  /**
+   * 启用的流水线插件 → 入口模块（懒加载、带缓存）。
+   * 入口模块导出 `pipeline`（对象）或 `create(ctx)`（工厂，ctx 带 legacyBotRoot 等）。
+   */
+  pipelines = new Map<string, PipelineModule>();
+  async pipeline(id: string, ctx: Record<string, unknown> = {}): Promise<PipelineModule> {
+    const cached = this.pipelines.get(id);
+    if (cached) return cached;
+    const p = this.get(id);
+    if (!p || p.kind !== 'pipeline' || !p.pipeline) throw new Error(`插件 ${id} 不是流水线插件`);
+    if (!p.enabled) throw new Error(`插件 ${p.id} 未启用`);
+    const mod = (await import(pathToFileURL(path.join(p.path, p.pipeline.entry)).href)) as { pipeline?: PipelineModule; create?: (ctx: Record<string, unknown>) => PipelineModule | Promise<PipelineModule> };
+    const m = mod.pipeline ?? (await mod.create?.(ctx));
+    if (!m) throw new Error(`插件 ${id} 的入口没有导出 pipeline 或 create`);
+    this.pipelines.set(id, m);
+    return m;
+  }
+
+  /** 把一个目录安装为用户插件（复制 plugin.json 与引用到的文件；已存在同名则报错） */
+  install(fromDir: string): PluginView {
+    const src = path.resolve(fromDir);
+    const mf = JSON.parse(fs.readFileSync(path.join(src, 'plugin.json'), 'utf8')) as PluginManifest;
+    const dest = path.join(this.userRoot, mf.id);
+    if (fs.existsSync(dest)) throw new Error(`已安装同 id 的插件：${mf.id}`);
+    fs.mkdirSync(dest, { recursive: true });
+    fs.cpSync(src, dest, { recursive: true, filter: (s) => !/node_modules|\.git/.test(s) });
+    const p = this.get(mf.id);
+    if (!p) throw new Error('安装后找不到插件');
+    return p;
+  }
+}

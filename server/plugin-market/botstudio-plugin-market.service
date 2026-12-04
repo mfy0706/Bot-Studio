@@ -1,0 +1,19 @@
+[Unit]
+Description=Bot Studio Plugin Market (static catalog + plugin bundles)
+After=network.target
+
+[Service]
+Type=simple
+User=botstudio
+Group=botstudio
+WorkingDirectory=/home/botstudio/plugin-market
+Environment=PORT=8787
+Environment=ROOT=/home/botstudio/plugin-market/public
+ExecStart=/usr/local/bin/node /home/botstudio/plugin-market/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

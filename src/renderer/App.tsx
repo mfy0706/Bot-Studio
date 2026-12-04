@@ -1,0 +1,637 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { App as AntApp, Button, ConfigProvider, Drawer, Input, Modal, theme } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
+import enUS from 'antd/locale/en_US';
+import type { AgentConfig, AgentTemplate, AgentView, Channel, ChannelMessage, ChatItem, LibraryItem, PendingItem, PipelineView, Routine, Settings, StudioEvent, Thread } from '@shared/types';
+import { api, errorText } from './api';
+import { getLocale, setLocale, useT } from './i18n';
+import { TopBar, type TopView } from './components/TopBar';
+import { BrowserPanel } from './components/BrowserPanel';
+import { installBrowserAgent } from './browserAgent';
+import { ConversationList, type IconKey, type SideSection, type LibraryScope } from './components/ConversationList';
+import { ChannelView } from './components/ChannelView';
+import { ChannelCreateDialog } from './components/ChannelCreateDialog';
+import { LibraryView } from './components/LibraryView';
+import { ChatView } from './components/ChatView';
+import { RightPanel, type PanelTab } from './components/RightPanel';
+import { AgentSettings } from './components/AgentSettings';
+import { SettingsPage, type SettingsTab } from './components/SettingsPage';
+import { WorkflowPage } from './components/WorkflowPage';
+import { SchedulePage } from './components/SchedulePage';
+import { PluginsPanel } from './components/PluginsPanel';
+import { CreateAgentView } from './components/CreateAgentView';
+import { OnboardingWizard } from './components/OnboardingWizard';
+
+const VERSION = '0.1.0';
+
+export function App() {
+  const [mode, setMode] = useState<'dark' | 'light'>('dark');
+
+  useEffect(() => {
+    const apply = (raw: Settings['theme'] | undefined) => {
+      const light = raw === 'light' || (raw === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches);
+      setMode(light ? 'light' : 'dark');
+      document.documentElement.dataset.theme = light ? 'light' : 'dark';
+    };
+    void api.call<Settings>('settings.get')
+      .then((s) => {
+        apply(s.theme);
+        if (s.logoColor) document.documentElement.style.setProperty('--logo-color', s.logoColor);
+        if (s.bubbleColor) document.documentElement.style.setProperty('--bubble', s.bubbleColor);
+      })
+      .catch(() => {});
+    const onTheme = (e: Event) => apply((e as CustomEvent).detail as Settings['theme']);
+    window.addEventListener('bot-theme', onTheme);
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onMq = () => {
+      void api.call<Settings>('settings.get').then((s) => { if (s.theme === 'system') apply('system'); }).catch(() => {});
+    };
+    mq.addEventListener('change', onMq);
+    return () => {
+      window.removeEventListener('bot-theme', onTheme);
+      mq.removeEventListener('change', onMq);
+    };
+  }, []);
+
+  return (
+    <ConfigProvider
+      locale={getLocale() === 'en' ? enUS : zhCN}
+      theme={{
+        algorithm: mode === 'light' ? theme.defaultAlgorithm : theme.darkAlgorithm,
+        // antd 的 token 必须给具体色值：给 var(--x) 它解析不了，浮层会变半透明
+        token: mode === 'light'
+          ? { colorPrimary: '#8b6cf6', borderRadius: 8, fontSize: 14, colorBgContainer: '#ffffff', colorBgElevated: '#ffffff', colorBgLayout: '#f6f6f9', colorBorder: 'rgba(0,0,0,0.10)', colorBorderSecondary: 'rgba(0,0,0,0.06)', colorText: '#1c1c24', colorTextSecondary: '#55555f' }
+          : { colorPrimary: '#8b6cf6', borderRadius: 8, fontSize: 14, colorBgContainer: '#24242d', colorBgElevated: '#2a2a35', colorBgLayout: '#101015', colorBorder: 'rgba(255,255,255,0.16)', colorBorderSecondary: 'rgba(255,255,255,0.10)', colorText: '#eaeaf2', colorTextSecondary: '#9b9bab' },
+        components: mode === 'light'
+          ? { Layout: { siderBg: '#ffffff', headerBg: '#ffffff', bodyBg: '#f6f6f9' }, Modal: { contentBg: '#ffffff', headerBg: '#ffffff' }, Drawer: { colorBgElevated: '#ffffff' } }
+          : { Layout: { siderBg: '#1a1a22', headerBg: '#1a1a22', bodyBg: '#101015' }, Modal: { contentBg: '#24242d', headerBg: '#24242d' }, Drawer: { colorBgElevated: '#24242d' } },
+      }}
+    >
+      <AntApp>
+        <AppShell />
+      </AntApp>
+    </ConfigProvider>
+  );
+}
+
+function AppShell() {
+  const { message } = AntApp.useApp();
+  const tt = useT();
+  const [view, setView] = useState<TopView>('chat');
+  const [agents, setAgents] = useState<AgentView[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [threadsByAgent, setThreadsByAgent] = useState<Record<string, Thread[]>>({});
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [chat, setChat] = useState<ChatItem[]>([]);
+  const [pending, setPending] = useState<PendingItem[]>([]);
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const [settings, setSettings] = useState<(Settings & { automationRunning?: boolean; automationTokenFile?: string }) | null>(null);
+  const [pipeline, setPipeline] = useState<PipelineView | null>(null);
+  const [templates, setTemplates] = useState<AgentTemplate[]>([]);
+  const [section, setSection] = useState<SideSection>('agents');
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [channelId, setChannelId] = useState<string | null>(null);
+  const [channelMessages, setChannelMessages] = useState<ChannelMessage[]>([]);
+  const [channelCreateOpen, setChannelCreateOpen] = useState(false);
+  const [channelBusy, setChannelBusy] = useState(false);
+  const [libraryScope, setLibraryScope] = useState<LibraryScope>({ kind: 'all' });
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const [libraryItems, setLibraryItems] = useState<LibraryItem[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [pendingChannelMember, setPendingChannelMember] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AgentView | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [panelTab, setPanelTab] = useState<PanelTab | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+
+  // 助手要用浏览器时：装好执行器，并自动把界面切到浏览器
+  useEffect(() => {
+    const off = installBrowserAgent();
+    const onOpen = () => setView('browser');
+    window.addEventListener('studio:open-browser', onOpen);
+    return () => {
+      off();
+      window.removeEventListener('studio:open-browser', onOpen);
+    };
+  }, []);
+  const [editing, setEditing] = useState<AgentConfig | 'new' | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  void setSettingsOpen;
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+
+  const current = useMemo(() => agents.find((a) => a.id === selectedId) ?? null, [agents, selectedId]);
+  const currentChannel = useMemo(() => channels.find((c) => c.id === channelId) ?? null, [channels, channelId]);
+  const currentThreads = selectedId ? threadsByAgent[selectedId] ?? [] : [];
+
+  useEffect(() => {
+    if (settings?.locale && settings.locale !== getLocale()) setLocale(settings.locale);
+  }, [settings?.locale]);
+
+  const refreshAgents = useCallback(async (preferId?: string) => {
+    try {
+      const list = await api.call<AgentView[]>('agents.list');
+      setAgents(list);
+      setSelectedId((prev) => (preferId && list.some((a) => a.id === preferId) ? preferId : prev && list.some((a) => a.id === prev && !a.hidden) ? prev : (list.find((a) => !a.hidden)?.id ?? null)));
+      setLoadErr(null);
+      const entries = await Promise.all(list.map(async (a) => [a.id, await api.call<Thread[]>('threads.list', a.id)] as const));
+      setThreadsByAgent(Object.fromEntries(entries));
+    } catch (e) {
+      setLoadErr(errorText(e));
+    }
+  }, []);
+
+  const refreshTemplates = useCallback(async () => {
+    try {
+      setTemplates(await api.call<AgentTemplate[]>('templates.list'));
+    } catch {
+      setTemplates([]);
+    }
+  }, []);
+
+  const refreshChannels = useCallback(async () => {
+    try {
+      const list = await api.call<Channel[]>('channels.list');
+      setChannels(list);
+      setChannelId((prev) => (prev && list.some((c) => c.id === prev) ? prev : (list[0]?.id ?? null)));
+    } catch (e) {
+      setLoadErr(errorText(e));
+    }
+  }, []);
+
+  const refreshLibrary = useCallback(async (scope: LibraryScope, q: string) => {
+    setLibraryLoading(true);
+    try {
+      const list = await api.call<LibraryItem[]>('library.list', {
+        agentId: scope.kind === 'agent' ? scope.agentId : undefined,
+        q,
+        // 所有文件=含已归档；未归档/最近=只看未归档
+        scope: scope.kind === 'all' ? 'all' : 'active',
+        sort: scope.kind === 'recent' ? 'recent' : 'name',
+        limit: 1000,
+      });
+      setLibraryItems(list);
+    } catch (e) {
+      message.error(errorText(e));
+      setLibraryItems([]);
+    } finally {
+      setLibraryLoading(false);
+    }
+  }, [message]);
+
+  const refreshChannelMessages = useCallback(async (id: string | null) => {    if (!id) return setChannelMessages([]);
+    try {
+      setChannelMessages(await api.call<ChannelMessage[]>('channels.messages', id, 200));
+    } catch (e) {
+      message.error(errorText(e));
+    }
+  }, [message]);
+
+  const refreshThreads = useCallback(async (agentId: string) => {
+    try {
+      const list = await api.call<Thread[]>('threads.list', agentId);
+      setThreadsByAgent((m) => ({ ...m, [agentId]: list }));
+      setThreadId((prev) => (prev && list.some((x) => x.id === prev) ? prev : (list[0]?.id ?? null)));
+    } catch (e) {
+      message.error(errorText(e));
+    }
+  }, [message]);
+
+  const refreshSelected = useCallback(async (agentId: string | null, tid: string | null) => {
+    if (!agentId) return;
+    try {
+      const [items, pend, rou] = await Promise.all([
+        api.call<ChatItem[]>('chat.items', agentId, tid ?? undefined),
+        api.call<PendingItem[]>('pending.list', agentId),
+        api.call<Routine[]>('routines.list', agentId),
+      ]);
+      setChat(items);
+      setPending(pend);
+      setRoutines(rou);
+    } catch (e) {
+      message.error(errorText(e));
+    }
+  }, [message]);
+
+  const refreshSettings = useCallback(async () => {
+    try {
+      const s = await api.call<Settings & { automationRunning?: boolean }>('settings.get');
+      setSettings(s);
+      window.dispatchEvent(new CustomEvent('bot-theme', { detail: s.theme }));
+      if (s.logoColor) document.documentElement.style.setProperty('--logo-color', s.logoColor);
+      if (s.bubbleColor) document.documentElement.style.setProperty('--bubble', s.bubbleColor);
+    } catch (e) {
+      setLoadErr(errorText(e));
+    }
+  }, []);
+
+  const refreshPipeline = useCallback(async () => {
+    try {
+      setPipeline(await api.call<PipelineView>('pipeline.status'));
+    } catch (e) {
+      setPipeline({ outcome: 'error', error: errorText(e), stages: [], pending: null, waivers: [], ohmygame: '' });
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAgents();
+    void refreshSettings();
+    void refreshPipeline();
+    void refreshTemplates();
+    void refreshChannels();
+    // 自检用：#view=plugins 直接打开某页，#panel=queue 之类直接打开右栏
+    const h = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const v = h.get('view');
+    if (v === 'drivers') { setView('settings'); setSettingsTab('providers'); return; }
+    if (v === 'plugins' || v === 'workflow' || v === 'schedule' || v === 'settings' || v === 'browser') setView(v);
+    if (h.get('section') === 'channels') setSection('channels');
+    if (h.get('section') === 'library') setSection('library');
+    if (h.get('agent')) {
+      setSection('agents');
+      setSelectedId(h.get('agent'));
+      setThreadId(null);
+    }
+    if (h.get('new') === 'channel') setChannelCreateOpen(true);
+    if (h.get('channel')) {
+      setSection('channels');
+      setChannelId(h.get('channel'));
+    }
+    const p = h.get('panel');
+    if (p) setPanelTab(p as PanelTab);
+  }, [refreshAgents, refreshSettings, refreshPipeline, refreshTemplates, refreshChannels]);
+
+  useEffect(() => {
+    void refreshChannelMessages(channelId);
+  }, [channelId, refreshChannelMessages]);
+
+  useEffect(() => {
+    if (section === 'library') void refreshLibrary(libraryScope, libraryQuery);
+  }, [section, libraryScope, libraryQuery, refreshLibrary]);
+
+  useEffect(() => {
+    void refreshSelected(selectedId, threadId);
+  }, [selectedId, threadId, refreshSelected]);
+
+  useEffect(() => {
+    return api.onEvent((evt: StudioEvent) => {
+      switch (evt.type) {
+        case 'agents-changed':
+          setAgents(evt.agents);
+          setSelectedId((prev) => (prev && evt.agents.some((a) => a.id === prev && !a.hidden) ? prev : (evt.agents.find((a) => !a.hidden)?.id ?? null)));
+          break;
+        case 'chat-item':
+          if (evt.agentId === selectedId) setChat((c) => (c.some((x) => x.id === evt.item.id) ? c : [...c, evt.item]));
+          break;
+        case 'chat-item-updated':
+          if (evt.agentId === selectedId) setChat((c) => c.map((x) => (x.id === evt.item.id ? evt.item : x)));
+          break;
+        case 'pending-changed':
+          setPending((p) => [...p.filter((x) => x.agentId !== evt.agentId), ...evt.pending]);
+          break;
+        case 'routines-changed':
+          if (evt.agentId === selectedId) setRoutines(evt.routines);
+          break;
+        case 'threads-changed':
+          void refreshThreads(evt.agentId);
+          break;
+        case 'pipeline-changed':
+          void refreshPipeline();
+          break;
+        case 'channels-changed':
+          setChannels(evt.channels);
+          setChannelId((prev) => (prev && evt.channels.some((c) => c.id === prev) ? prev : (evt.channels[0]?.id ?? null)));
+          break;
+        case 'channel-message':
+          if (evt.channelId === channelId) {
+            setChannelMessages((list) => (list.some((m) => m.id === evt.message.id) ? list : [...list, evt.message]));
+          }
+          break;
+        default:
+          break;
+      }
+    });
+  }, [selectedId, channelId, refreshPipeline, refreshThreads]);
+
+  const err = (e: unknown) => message.error(errorText(e));
+
+  const onAgentAction = async (key: string, a: AgentView) => {
+    try {
+      if (key === 'pin') await api.call('agents.update', a.id, { pinned: !a.pinned });
+      else if (key === 'unread') await api.call('agents.update', a.id, { unread: !a.unread });
+      else if (key === 'mute') await api.call('agents.update', a.id, { muted: !a.muted });
+      else if (key === 'hide') await api.call('agents.update', a.id, { hidden: !a.hidden });
+      else if (key === 'edit') setEditing(agents.find((x) => x.id === a.id) ?? null);
+      else if (key === 'duplicate') {
+        const copy = await api.call<AgentConfig>('agents.duplicate', a.id);
+        await refreshAgents(copy.id);
+        message.success(tt('agent.menu.duplicated'));
+        return;
+      } else if (key === 'openWindow') {
+        await api.openAgentWindow(a.id);
+        return;
+      } else if (key === 'newThread') {
+        const th = await api.call<Thread>('threads.create', a.id, tt('app.newThread'));
+        await refreshThreads(a.id);
+        setSection('agents');
+        setSelectedId(a.id);
+        setThreadId(th.id);
+        return;
+      } else if (key === 'delete') {
+        setDeleteTarget(a);
+        return;
+      } else if (key === 'move:new') {
+        setPendingChannelMember(a.id);
+        setChannelCreateOpen(true);
+        return;
+      } else if (key.startsWith('move:')) {
+        const cid = key.slice(5);
+        if (!cid) {
+          // "未加入任务"：从所有任务里移除；某任务只剩它一个成员时跳过（任务不能空）
+          let skipped = 0;
+          for (const c of channels.filter((x) => x.members.includes(a.id))) {
+            if (c.members.length <= 1) {
+              skipped += 1;
+              continue;
+            }
+            await api.call('channels.update', c.id, { members: c.members.filter((x) => x !== a.id) });
+          }
+          await refreshChannels();
+          if (skipped > 0) message.warning(tt('agent.menu.taskNeedsOne'));
+        } else {
+          const c = channels.find((x) => x.id === cid);
+          if (!c) throw new Error('任务不存在');
+          if (!c.members.includes(a.id)) {
+            await api.call('channels.update', c.id, { members: [...c.members, a.id] });
+            await refreshChannels();
+            message.success(tt('agent.menu.movedTo', { name: c.name }));
+          }
+        }
+        return;
+      }
+      await refreshAgents();
+    } catch (e) {
+      err(e);
+    }
+  };
+
+  const deleteThread = async (agentId: string, threadId: string) => {
+    try {
+      const list = await api.call<Thread[]>('threads.delete', threadId);
+      setThreadsByAgent((m) => ({ ...m, [agentId]: list }));
+      setThreadId((prev) => (prev === threadId ? (list[0]?.id ?? null) : prev));
+      message.success(tt('thread.deleted'));
+    } catch (e) {
+      message.error(errorText(e));
+    }
+  };
+
+  const select = (agentId: string, tid: string) => {
+    setSelectedId(agentId);
+    if (tid) setThreadId(tid);
+    else setThreadId(threadsByAgent[agentId]?.[0]?.id ?? null);
+  };
+  const newThread = async () => {
+    if (!selectedId) return;
+    try {
+      await api.call('threads.create', selectedId, tt('app.newThread'));
+      await refreshThreads(selectedId);
+      setThreadId((threadsByAgent[selectedId]?.at(-1)?.id) ?? null);
+    } catch (e) {
+      err(e);
+    }
+  };
+  const send = async (text: string) => {
+    if (!selectedId || !text.trim()) return;
+    try {
+      await api.call('chat.send', { recipientAgentIds: [selectedId], threadId: threadId ?? undefined, text, expectsReply: true });
+    } catch (e) {
+      err(e);
+    }
+  };
+  const respond = async (requestId: string, resp: Record<string, unknown>) => {
+    try {
+      await api.call('pending.respond', requestId, resp);
+    } catch (e) {
+      err(e);
+    }
+  };
+  const iconToTab: Partial<Record<IconKey, PanelTab | 'workflow' | 'schedule' | 'plugins' | 'global'>> = { agents: 'agent', channels: 'agent', library: 'agent', workflow: 'workflow', schedule: 'schedule', plugins: 'plugins', routines: 'routines', queue: 'queue', terminal: 'terminal', global: 'global' };
+  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
+  const onIcon = (k: IconKey | null) => {
+    if (!k) return setPanelTab(null);
+    // 「驱动与模型」= 服务商：整页显示，不用右侧窄面板
+    if (k === 'drivers') { setView('settings'); setSettingsTab('providers'); setPanelTab(null); return; }
+    if (k === 'browser') { setView('browser'); setPanelTab(null); return; }
+    const target = iconToTab[k];
+    if (!target) return setPanelTab(null);
+    if (target === 'workflow') return setView('workflow');
+    if (target === 'schedule') return setView('schedule');
+    if (target === 'plugins') return setView('plugins');
+    if (target === 'global') return setView('settings');
+    setView('chat');
+    setPanelTab(target);
+  };
+
+  const onSection = (s: SideSection) => {
+    setSection(s);
+    setView('chat');
+    setPanelTab(null);
+    if (s === 'channels' && !channelId) void refreshChannels();
+  };
+
+  const showChat = view === 'chat';
+  const showPanel = showChat && panelTab !== null;
+  // 工作流 / 插件是整页视图：左侧只留图标条，不显示任务栏
+  const compactLeft = view === 'workflow' || view === 'plugins' || view === 'schedule' || view === 'settings';
+
+  return (
+    <div className="app">
+      <TopBar locale={getLocale()} onLocale={(l) => { setLocale(l); void api.call('settings.set', { locale: l }).catch(err); }} version={VERSION} />
+          <div className={`body ${showPanel ? 'with-panel' : ''} ${compactLeft ? 'compact-left' : ''}`}>
+            <ConversationList
+              compact={compactLeft}
+              section={section}
+              onSection={onSection}
+              agents={agents}
+              channels={channels}
+              pending={pending}
+              threadsByAgent={threadsByAgent}
+              selectedAgentId={selectedId}
+              selectedThreadId={threadId}
+              selectedChannelId={channelId}
+              onSelect={select}
+              onSelectChannel={(id) => { setSection('channels'); setView('chat'); setChannelId(id); }}
+              onAddAgent={() => setEditing('new')}
+              onAgentAction={(k, a) => void onAgentAction(k, a)}
+              onDeleteThread={(agentId, threadId) => void deleteThread(agentId, threadId)}
+              onCreateChannel={() => setChannelCreateOpen(true)}
+              libraryScope={libraryScope}
+              onLibraryScope={setLibraryScope}
+              libraryQuery={libraryQuery}
+              onLibraryQuery={setLibraryQuery}
+              activeIcon={activeIcon}
+              onIcon={onIcon}
+            />
+            {view === 'browser' ? (
+              <section className="main browser-main"><BrowserPanel expanded /></section>
+            ) : view === 'workflow' ? (
+              <WorkflowPage onBack={() => setView('chat')} />
+            ) : view === 'schedule' ? (
+              <SchedulePage
+                agents={agents}
+                onBack={() => setView('chat')}
+                onNeedAgent={() => { setView('chat'); setSection('agents'); setEditing('new'); }}
+              />
+            ) : view === 'settings' ? (
+              <SettingsPage
+                settings={settings}
+                initialTab={settingsTab}
+                agents={agents}
+                onSaved={() => void refreshSettings()}
+                onBack={() => setView('chat')}
+                onOpenSchedule={() => setView('schedule')}
+              />
+            ) : view === 'plugins' ? (
+              <PluginsPanel />
+            ) : section === 'library' ? (
+              <LibraryView
+                items={libraryItems}
+                loading={libraryLoading}
+                scope={libraryScope}
+                agents={agents.map((a) => ({ id: a.id, name: a.name }))}
+                onReload={() => void refreshLibrary(libraryScope, libraryQuery)}
+              />
+            ) : section === 'channels' ? (
+              currentChannel ? (
+                <ChannelView
+                  channel={currentChannel}
+                  agents={agents}
+                  routines={routines}
+                  messages={channelMessages}
+                  busy={channelBusy}
+                  onSend={(text, mentionAgentId) => {
+                    setChannelBusy(true);
+                    void api.call('channels.send', { channelId: currentChannel.id, text, mentionAgentId })
+                      .catch((e) => message.error(errorText(e)))
+                      .finally(() => setChannelBusy(false));
+                  }}
+                  onChanged={(c) => setChannels((list) => list.map((x) => (x.id === c.id ? c : x)))}
+                  onMessagesReset={() => setChannelMessages([])}
+                />
+              ) : (
+                <section className="main"><div className="chat-head"><span className="name">{tt('channel.new')}</span></div>
+                  <div className="chat-scroll"><div className="channel-empty"><p>{tt('channel.none')}</p><Button type="primary" onClick={() => setChannelCreateOpen(true)}>{tt('channel.createFirst')}</Button></div></div>
+                  <div className="composer" />
+                </section>
+              )
+            ) : editing === 'new' || agents.length === 0 ? (
+              settings?.onboarded || agents.length > 0 || settings?.directApiKey ? (
+                <CreateAgentView
+                  templates={templates}
+                  defaults={{ provider: settings?.defaultProvider ?? 'direct', model: settings?.defaultModel ?? '' }}
+                  empty={agents.length === 0}
+                  onCreated={(a) => {
+                    setEditing(null);
+                    void refreshAgents(a.id);
+                  }}
+                  onCancel={agents.length > 0 ? () => setEditing(null) : undefined}
+                />
+              ) : (
+                <OnboardingWizard
+                  onDone={(a) => {
+                    void api.call('settings.set', { onboarded: true });
+                    setEditing(null);
+                    void refreshAgents(a.id);
+                    void refreshSettings();
+                  }}
+                  onSkip={() => {
+                    void api.call('settings.set', { onboarded: true }).then(() => refreshSettings());
+                  }}
+                />
+              )
+            ) : (
+              <ChatView
+                key={`${selectedId ?? 'none'}:${threadId ?? ''}`}
+                agent={current}
+                items={chat}
+                pending={pending.filter((p) => p.agentId === selectedId)}
+                panelOpen={showPanel}
+                onTogglePanel={() => setPanelTab((p) => (p ? null : 'queue'))}
+                onComposerPlus={() => setPanelTab('agent')}
+                onNewThread={() => void newThread()}
+                onSend={send}
+                onRespond={respond}
+                onInterrupt={() => void api.call('chat.interrupt', selectedId).catch(err)}
+              />
+            )}
+            {showPanel && (
+              <RightPanel
+                tab={panelTab!}
+                onTab={setPanelTab}
+                onClose={() => setPanelTab(null)}
+                agent={current}
+                routines={routines}
+                onPause={(v) => void api.call('queue.pause', selectedId, v).catch(err)}
+                onAgentSaved={() => { void refreshAgents(); void refreshThreads(selectedId!); }}
+              />
+            )}
+          </div>
+
+        <Modal
+          title={tt('agent.settingsTitle')}
+          open={editing !== null && editing !== 'new'}
+          onCancel={() => setEditing(null)}
+          footer={null}
+          width={720}
+          destroyOnHidden
+        >
+          {editing !== null && (
+            <AgentSettings
+              agent={editing === 'new' ? null : editing}
+              defaults={{ provider: settings?.defaultProvider ?? 'direct', model: settings?.defaultModel ?? '' }}
+              onSaved={() => { setEditing(null); void refreshAgents(); void refreshThreads(selectedId ?? ''); }}
+            />
+          )}
+        </Modal>
+
+        <Modal
+          title={tt('agent.menu.delete')}
+          open={deleteTarget !== null}
+          okText={tt('agent.menu.delete')}
+          cancelText={tt('channel.cancel')}
+          okButtonProps={{ danger: true, loading: deleting }}
+          onCancel={() => (deleting ? undefined : setDeleteTarget(null))}
+          onOk={async () => {
+            if (!deleteTarget) return;
+            setDeleting(true);
+            try {
+              await api.call('agents.delete', deleteTarget.id);
+              setDeleteTarget(null);
+              await refreshAgents();
+              message.success(tt('agent.menu.deleted'));
+            } catch (e) {
+              message.error(errorText(e));
+            } finally {
+              setDeleting(false);
+            }
+          }}
+          destroyOnHidden
+        >
+          {tt('agent.menu.deleteConfirm', { name: deleteTarget?.name ?? '' })}
+        </Modal>
+
+        <ChannelCreateDialog
+          open={channelCreateOpen}
+          agents={agents}
+          initialMembers={pendingChannelMember ? [pendingChannelMember] : []}
+          onClose={() => { setChannelCreateOpen(false); setPendingChannelMember(null); }}
+          onCreated={(c) => {
+            setChannels((list) => [c, ...list.filter((x) => x.id !== c.id)]);
+            setSection('channels');
+            setView('chat');
+            setChannelId(c.id);
+          }}
+        />
+        {loadErr && <div className="sys-row error" style={{ position: 'fixed', bottom: 12, left: 12, right: 12, zIndex: 50 }}>{loadErr}</div>}
+    </div>
+  );
+}

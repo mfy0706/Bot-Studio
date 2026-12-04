@@ -1,0 +1,85 @@
+// 模型目录与登录状态：每个驱动"装没装、登录没、能用哪些模型"。探测不到就如实说探测不到，不猜。
+import type { ProviderStatus } from '../shared/types.js';
+import type { Settings } from '../shared/types.js';
+import type { CatalogEntry } from './catalogTypes.js';
+import { PROVIDER_ORDER } from '../shared/providers.js';
+
+export interface CatalogDeps {
+  settings: () => Settings;
+  providers: Record<string, CatalogEntry>;
+}
+
+export class Catalog {
+  /** 展示顺序：老板最可能用的排前面 */
+  static ORDER = PROVIDER_ORDER;
+
+  /** 20 秒内的结果复用：创建助手页和设置页各拉一次时，不用把 21 个 CLI 都问两遍 */
+  private cache: { at: number; rows: ProviderStatus[] } | null = null;
+
+  constructor(private readonly deps: CatalogDeps) {}
+
+  async status(force = false): Promise<ProviderStatus[]> {
+    if (!force && this.cache && Date.now() - this.cache.at < 20_000) return this.cache.rows;
+    const s = this.deps.settings();
+    // 分小批并行：一次起 21 个 CLI 会把启动拖慢甚至互相挤失败（qoderclicn 就踩过），每批 6 个
+    const batchSize = 6;
+    const batches: string[][] = [];
+    for (let i = 0; i < Catalog.ORDER.length; i += batchSize) batches.push(Catalog.ORDER.slice(i, i + batchSize));
+    const rows: Array<ProviderStatus | null> = [];
+    for (const batch of batches) {
+      rows.push(...(await Promise.all(
+        batch.map(async (id) => {
+        const p = this.deps.providers[id];
+        if (!p) return null;
+        const row: ProviderStatus = { id: p.id, installed: false, login: 'unknown', models: [] };
+        try {
+          const probe = await p.probe();
+          row.installed = probe.available;
+          row.reason = probe.reason;
+          if ((probe.available || id === 'trae') && typeof p.status === 'function') {
+            // 模型列表要启动 CLI，可能十几秒：给 16 秒上限（WorkBuddy 登录探测要发一次小请求），超时就如实标出来，别让界面一直"探测中"
+            const st = await Promise.race([
+              p.status(),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 16_000)),
+            ]);
+            if (st) {
+              row.login = st.login;
+              row.loginDetail = st.detail;
+              row.version = st.version;
+              row.models = st.models ?? [];
+              row.modelsReason = st.modelsReason;
+            } else {
+              row.login = 'unknown';
+              row.loginDetail = '模型/登录状态探测超时';
+              row.modelsReason = '探测超时（CLI 响应太慢）';
+            }
+          }
+        } catch (e) {
+          row.reason = `探测出错：${(e as Error).message.slice(0, 160)}`;
+        }
+        if (id === 'direct') {
+          const configured = Boolean(s.directBaseUrl && s.directApiKey && s.directModel);
+          row.installed = configured;
+          row.reason = configured ? undefined : '未配置接口地址 / 密钥 / 模型';
+          row.login = configured ? 'ok' : 'required';
+          row.loginDetail = configured ? '已配置密钥' : undefined;
+          if (configured) {
+            try {
+              const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, { headers: { Authorization: `Bearer ${s.directApiKey}` }, signal: AbortSignal.timeout(8_000) });
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              const j = (await r.json()) as { data?: Array<{ id: string }> };
+              row.models = (j.data ?? []).map((m) => ({ id: m.id, isDefault: m.id === s.directModel }));
+            } catch (e) {
+              row.modelsReason = `模型列表拿不到：${(e as Error).message}`;
+            }
+          }
+        }
+        return row;
+        }),
+      )));
+    }
+    const out = rows.filter((r): r is ProviderStatus => r !== null);
+    this.cache = { at: Date.now(), rows: out };
+    return out;
+  }
+}
