@@ -8,6 +8,34 @@
 
 ---
 
+## v0.1.6 · 2026-12-04 · 深色主题：下拉浮层实色化 + 层次感；版本号不再写死
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `src/renderer/styles.css` | ① 深色下 `.ant-select-dropdown` / `.ant-dropdown-menu` / `.ant-popover-inner` 强制实色 + 投影 + 边框，禁用 `backdrop-filter`；② 下拉项悬停/选中态用明确底色；③ 新增 `--shadow-card` / `--shadow-pop` 两级投影；④ 深色下设置项用卡片色 + 投影，顶栏/侧栏加内阴影，拉开前后层次；⑤ 原生 `select/option` 兜底配色，防止哪里用了原生控件又透明 |
+| `vite.config.ts` | 构建时注入 `__APP_VERSION__`（取自 package.json） |
+| `src/renderer/version.ts` | 新增，导出 `APP_VERSION` |
+| `src/renderer/App.tsx` | 顶栏版本号不再写死 `0.1.0`，改用构建注入的真实版本 |
+| `src/renderer/components/SettingsPage.tsx` | 「关于」里的版本号同样改为真实版本 |
+
+### 背景
+
+老板反馈：深色版很多下拉框是透明的，层次感不足；浅色版正常。
+
+### 验证
+
+- `npm run typecheck`：通过
+- **未做真机视觉验收**：改动是纯 CSS + 版本注入，没有启动应用截图比对
+
+### 未验证 / 风险
+
+- 如果 0.1.6 装好后下拉**仍然透明**，说明问题不在 antd 浮层样式，需要老板提供新截图，我再按实际 DOM 查
+- 投影在低对比度显示器上可能偏弱，需要实际看一眼再调
+
+---
+
 ## v0.1.5 · 2026-12-04 · 升级不再丢数据 + token 优化（两批）+ 主助手「大脑」规则
 
 ### 一、数据目录迁出安装目录（防再次丢数据）

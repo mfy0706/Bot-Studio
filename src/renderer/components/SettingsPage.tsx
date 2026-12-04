@@ -10,6 +10,7 @@ import {
 import type { AcpAgent, AgentView, CustomAssistant, LocalModelServer, ProviderId, ProviderStatus, Settings } from '@shared/types';
 import { PROVIDER_LABELS } from '@shared/labels';
 import { PROVIDERS, providerMeta } from '@shared/providers';
+import { APP_VERSION } from '../version';
 import { api, errorText } from '../api';
 import { getLocale, setLocale, useT } from '../i18n';
 
@@ -970,7 +971,7 @@ function AboutTab() {
   return (
     <div className="settings-pane">
       <h2>{t('settings.tabAbout')}</h2>
-      <div className="settings-row"><div><div className="settings-row-title">{t('settings.version')}</div></div><span className="muted">v0.1.0</span></div>
+      <div className="settings-row"><div><div className="settings-row-title">{t('settings.version')}</div></div><span className="muted">v{APP_VERSION}</span></div>
       <div className="settings-row"><div><div className="settings-row-title">{t('settings.stack')}</div></div><span className="muted">Electron + React + Ant Design · SQLite</span></div>
       <p className="field-hint">{t('settings.aboutNote')}</p>
     </div>

@@ -8,6 +8,9 @@
   --bg-input: #2a2a35;
   --bg-deep: #0a0a0e;
   --line: rgba(255, 255, 255, 0.16);
+  /* 层次感：卡片、浮层用不同强度的投影，深色下才看得出前后关系 */
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-pop: 0 14px 34px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.5);
   --text: #eaeaf2;
   --muted: #9b9bab;
   --accent: #8b6cf6;
@@ -708,7 +711,44 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 :root[data-theme='light'] .ant-dropdown-menu,
 :root[data-theme='light'] .ant-popover-inner,
 :root[data-theme='light'] .ant-tooltip-inner { background: #ffffff !important; }
-.ant-select-dropdown { border: 1px solid var(--line) !important; }
+.ant-select-dropdown {
+  border: 1px solid var(--line) !important;
+  box-shadow: var(--shadow-pop) !important;
+}
+/* 深色下的浮层：实色 + 投影 + 选中态，避免“透明玻璃”贴在同一层 */
+:root[data-theme='dark'] .ant-select-dropdown,
+:root[data-theme='dark'] .ant-dropdown-menu,
+:root[data-theme='dark'] .ant-popover-inner {
+  background: var(--bg-raise) !important;
+  box-shadow: var(--shadow-pop) !important;
+  border: 1px solid var(--line) !important;
+  backdrop-filter: none !important;
+}
+:root[data-theme='dark'] .ant-select-item-option-active:not(.ant-select-item-option-selected) {
+  background: rgba(255, 255, 255, 0.07) !important;
+}
+:root[data-theme='dark'] .ant-select-item-option-selected {
+  background: var(--accent-soft) !important;
+  color: var(--text) !important;
+}
+:root[data-theme='dark'] .ant-modal-content {
+  background: var(--bg-bar) !important;
+  box-shadow: var(--shadow-pop) !important;
+  border: 1px solid var(--line) !important;
+}
+/* 原生 select/option 的兜底：万一哪里用了原生控件，深色下也不能透 */
+select, select option { background-color: var(--bg-raise); color: var(--text); }
+select { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+/* 设置项：深色下用卡片色 + 投影，和背景拉开层次 */
+:root[data-theme='dark'] .settings-row { background: var(--bg-card); box-shadow: var(--shadow-card); }
+:root[data-theme='dark'] .mm-card,
+:root[data-theme='dark'] .tpl-card,
+:root[data-theme='dark'] .library-card,
+:root[data-theme='dark'] .plugin-card { box-shadow: var(--shadow-card); }
+/* 分区之间也要有层次：顶栏和侧栏压一点边，别和内容糊成一片 */
+:root[data-theme='dark'] .topbar { box-shadow: 0 1px 0 rgba(0, 0, 0, 0.55); }
+:root[data-theme='dark'] .sider,
+:root[data-theme='dark'] .settings-nav { box-shadow: 1px 0 0 rgba(0, 0, 0, 0.45); }
 
 /* 建助手弹窗里的接口/模型选择 */
 .setup-form { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 8px; }

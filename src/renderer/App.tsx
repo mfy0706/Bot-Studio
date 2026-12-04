@@ -21,8 +21,9 @@ import { SchedulePage } from './components/SchedulePage';
 import { PluginsPanel } from './components/PluginsPanel';
 import { CreateAgentView } from './components/CreateAgentView';
 import { OnboardingWizard } from './components/OnboardingWizard';
+import { APP_VERSION } from './version';
 
-const VERSION = '0.1.0';
+const VERSION = APP_VERSION;
 
 export function App() {
   const [mode, setMode] = useState<'dark' | 'light'>('dark');
