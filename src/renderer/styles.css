@@ -345,6 +345,9 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .channel-msg .who .crown { color: #f0c14b; font-size: 11px; }
 .channel-msg .text { font-size: 13.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
 .channel-msg .meta { font-size: 11px; color: var(--muted); margin-top: 4px; }
+/* 助手之间的沟通：左侧细紫线，和"老板说话/负责人回话"区分开 */
+.channel-msg.team-msg .body { border-left: 2px solid rgba(139,108,246,.45); padding-left: 10px; }
+.tm-arrow { color: var(--muted); margin: 0 5px; }
 .channel-composer { border-top: 1px solid var(--line); padding: 12px 20px; }
 .channel-composer-row { display: flex; gap: 10px; align-items: flex-end; }
 

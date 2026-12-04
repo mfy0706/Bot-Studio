@@ -1,9 +1,10 @@
-// 任务页：只读的沟通记录 + 任务设置。
+// 任务页：只读的沟通记录（任务里的对话 + 任务成员之间互发的消息）+ 任务设置。
 // 老板在助手页里跟助手说话；任务页只展示这个任务自己的沟通记录，任务之间互不串台。
-import { useMemo, useState } from 'react';
-import { Avatar as AntAvatar, Button, Tag, Tooltip } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Avatar as AntAvatar, Button, Segmented, Tag, Tooltip } from 'antd';
 import { CrownOutlined, ReloadOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';
-import type { AgentView, Channel, ChannelMessage, Routine } from '@shared/types';
+import type { AgentView, Channel, ChannelMessage, Routine, TeamMessageView } from '@shared/types';
+import { api } from '../api';
 import { useT } from '../i18n';
 import { avatarColor } from '../avatarColor';
 import { ChannelSettings } from './ChannelSettings';
@@ -20,15 +21,50 @@ interface Props {
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+type Row =
+  | { key: string; at: string; kind: 'channel'; m: ChannelMessage }
+  | { key: string; at: string; kind: 'team'; m: TeamMessageView };
+
 export function ChannelView({ channel, agents, routines, messages, onChanged, onMessagesReset, onReload }: Props) {
   const t = useT();
   const [settingsOpen, setSettingsOpen] = useState(() => new URLSearchParams(location.hash.replace(/^#/, '')).get('settings') === '1');
+  const [team, setTeam] = useState<TeamMessageView[]>([]);
+  const [scope, setScope] = useState<'all' | 'team'>('all');
 
   const members = useMemo(
     () => channel.members.map((id) => agents.find((a) => a.id === id)).filter(Boolean) as AgentView[],
     [channel.members, agents],
   );
   const lead = members.find((a) => a.id === channel.leadAgentId) ?? members[0];
+  const memberKey = channel.members.join(',');
+
+  /** 只取这个任务成员之间的沟通（后端按 agent_id / sender_agent_id 过滤） */
+  const loadTeam = useCallback(async () => {
+    try {
+      setTeam(await api.call<TeamMessageView[]>('team.messages', 300, channel.members));
+    } catch {
+      setTeam([]);
+    }
+  }, [channel.members]);
+
+  useEffect(() => {
+    setTeam([]);
+    void loadTeam();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channel.id, memberKey]);
+
+  // 任务里来了新消息时顺手刷新（成员之间的沟通不一定会触发 channel-message）
+  useEffect(() => {
+    void loadTeam();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages.length]);
+
+  const rows = useMemo<Row[]>(() => {
+    const channelRows: Row[] = messages.map((m) => ({ key: m.id, at: m.at, kind: 'channel', m }));
+    const teamRows: Row[] = team.map((m) => ({ key: m.id, at: m.at, kind: 'team', m }));
+    const all = scope === 'team' ? teamRows : [...channelRows, ...teamRows];
+    return all.sort((a, b) => a.at.localeCompare(b.at));
+  }, [messages, team, scope]);
 
   return (
     <section className="main channel-view">
@@ -37,6 +73,15 @@ export function ChannelView({ channel, agents, routines, messages, onChanged, on
         <span className="name">{channel.name}</span>
         {channel.title && <span className="sub">{channel.title}</span>}
         <Tag className="state-tag">{t('channel.recordReadonly')}</Tag>
+        <Segmented
+          size="small"
+          value={scope}
+          onChange={(v) => setScope(v as 'all' | 'team')}
+          options={[
+            { value: 'all', label: t('channel.recordAll') },
+            { value: 'team', label: t('channel.recordTeamOnly') },
+          ]}
+        />
         <div className="right">
           <Tooltip title={members.map((m) => m.name).join('、')}>
             <span className="channel-members">
@@ -47,27 +92,47 @@ export function ChannelView({ channel, agents, routines, messages, onChanged, on
             </span>
           </Tooltip>
           <Tooltip title={t('channel.reload')}>
-            <Button size="small" icon={<ReloadOutlined />} onClick={onReload} />
+            <Button size="small" icon={<ReloadOutlined />} onClick={() => { onReload(); void loadTeam(); }} />
           </Tooltip>
           <Button size="small" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>{t('channel.settings')}</Button>
         </div>
       </div>
 
       <div className="chat-scroll channel-scroll">
-        {messages.length === 0 && (
+        {rows.length === 0 && (
           <div className="channel-empty">
             <TeamOutlined />
             <p>{t('channel.recordEmpty')}</p>
             <p className="muted">{t('channel.leadIs', { name: lead?.name ?? '—' })}</p>
           </div>
         )}
-        {messages.map((m) => {
+        {rows.map((row) => {
+          if (row.kind === 'team') {
+            const m = row.m;
+            const isLead = m.fromId === channel.leadAgentId || m.toId === channel.leadAgentId;
+            return (
+              <div key={row.key} className="channel-msg agent team-msg">
+                <AntAvatar size={28} style={{ background: avatarColor(m.fromId), fontSize: 12 }}>{m.fromName.slice(0, 1)}</AntAvatar>
+                <div className="body">
+                  <div className="who">
+                    {m.fromName}
+                    <span className="tm-arrow">→</span>
+                    {m.toName}
+                    {isLead && <CrownOutlined className="crown" />}
+                  </div>
+                  <div className="text">{m.text}</div>
+                  <div className="meta">{timeOf(m.at)} · {t('channel.recordTeamTag')}</div>
+                </div>
+              </div>
+            );
+          }
+          const m = row.m;
           if (m.author.kind === 'system') {
-            return <div key={m.id} className="channel-system">{m.text}</div>;
+            return <div key={row.key} className="channel-system">{m.text}</div>;
           }
           if (m.author.kind === 'owner') {
             return (
-              <div key={m.id} className="channel-msg owner">
+              <div key={row.key} className="channel-msg owner">
                 <div className="bubble">{m.text}</div>
                 <div className="meta">{timeOf(m.at)}</div>
               </div>
@@ -75,7 +140,7 @@ export function ChannelView({ channel, agents, routines, messages, onChanged, on
           }
           const agent = agents.find((a) => a.id === m.author.id);
           return (
-            <div key={m.id} className="channel-msg agent">
+            <div key={row.key} className="channel-msg agent">
               <AntAvatar size={28} style={{ background: avatarColor(m.author.id), fontSize: 12 }}>{m.author.name.slice(0, 1)}</AntAvatar>
               <div className="body">
                 <div className="who">

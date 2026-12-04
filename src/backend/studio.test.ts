@@ -254,6 +254,11 @@ test('agent 互发消息：A 派活给 B，B 的回答自动回到 A 的队列',
   const team = (await studio.handle('team.messages', [500])) as Array<{ fromName: string; toName: string; text: string }>;
   assert.ok(team.some((m) => m.fromName === '头头' && m.toName === '测试' && /请检查 README/.test(m.text)), '应看到 头头 → 测试');
   assert.ok(team.some((m) => m.fromName === '测试' && m.toName === '头头' && /检查完毕/.test(m.text)), '应看到 测试 → 头头');
+  // 任务页按成员过滤：只在名单里的助手之间才算这个任务的沟通记录
+  const onlyA = (await studio.handle('team.messages', [500, [a.id]])) as Array<{ fromName: string; toName: string }>;
+  assert.ok(onlyA.length >= 2, '名单里有 A 时，A 的收/发都应留下');
+  const none = (await studio.handle('team.messages', [500, ['agent-不存在']])) as unknown[];
+  assert.equal(none.length, 0, '名单里没有这些助手时不该带出别人的消息');
   // 不许无限乒乓：等一会儿后调用次数固定、没有新投递
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(model.requests.length, 4, '模型只应被调用 4 次');

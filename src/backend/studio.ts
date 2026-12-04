@@ -1244,9 +1244,11 @@ export class Studio {
       }
       case 'team.messages': {
         // 所有助手之间的沟通：只列 sender 是助手的消息（老板/系统/自动化的不算）
+        // 第二个参数可选：只取这些助手之间的（任务页按成员过滤用）
         const limit = typeof args[0] === 'number' ? args[0] : 500;
+        const only = Array.isArray(args[1]) ? (args[1] as unknown[]).filter((x): x is string => typeof x === 'string' && x.length > 0) : undefined;
         const names = new Map(this.agents.list().map((a) => [a.id, a.name]));
-        return this.mailbox.listTeamMessages(limit).map((m) => ({
+        return this.mailbox.listTeamMessages(limit, only).map((m) => ({
           id: m.id,
           at: m.at,
           fromId: m.senderAgentId ?? '',
