@@ -345,9 +345,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .channel-msg .who .crown { color: #f0c14b; font-size: 11px; }
 .channel-msg .text { font-size: 13.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
 .channel-msg .meta { font-size: 11px; color: var(--muted); margin-top: 4px; }
-/* 助手之间的沟通：左侧细紫线，和"老板说话/负责人回话"区分开 */
-.channel-msg.team-msg .body { border-left: 2px solid rgba(139,108,246,.45); padding-left: 10px; }
-.tm-arrow { color: var(--muted); margin: 0 5px; }
+.team-row-at { margin-left: auto; font-size: 11px; color: var(--muted); }
 .channel-composer { border-top: 1px solid var(--line); padding: 12px 20px; }
 .channel-composer-row { display: flex; gap: 10px; align-items: flex-end; }
 
@@ -738,8 +736,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .data-dir-actions { display: flex; gap: 8px; flex: 0 0 auto; align-self: center; }
 
 /* ===== 沟通记录：助手之间互发的消息 ===== */
-.team-log { padding: 14px 18px 40px; overflow: auto; min-height: 0; }
-.team-row { border: 1px solid var(--line); border-radius: 10px; background: var(--bg-card); padding: 8px 12px; margin-bottom: 10px; }
+.team-row { border: 1px solid var(--line); border-radius: 10px; background: var(--bg-card); padding: 8px 12px; }
 .team-row-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .team-row-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; color: var(--text); max-height: 240px; overflow: auto; }
 

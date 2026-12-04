@@ -18,7 +18,7 @@ import { AgentSettings } from './components/AgentSettings';
 import { SettingsPage, type SettingsTab } from './components/SettingsPage';
 import { WorkflowPage } from './components/WorkflowPage';
 import { SchedulePage } from './components/SchedulePage';
-import { TeamLogPage } from './components/TeamLogPage';
+
 import { PluginsPanel } from './components/PluginsPanel';
 import { CreateAgentView } from './components/CreateAgentView';
 import { OnboardingWizard } from './components/OnboardingWizard';
@@ -431,8 +431,8 @@ function AppShell() {
       err(e);
     }
   };
-  const iconToTab: Partial<Record<IconKey, PanelTab | 'workflow' | 'schedule' | 'plugins' | 'team' | 'global'>> = { agents: 'agent', channels: 'agent', library: 'agent', workflow: 'workflow', schedule: 'schedule', plugins: 'plugins', team: 'team', routines: 'routines', queue: 'queue', terminal: 'terminal', global: 'global' };
-  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : view === 'team' ? 'team' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
+  const iconToTab: Partial<Record<IconKey, PanelTab | 'workflow' | 'schedule' | 'plugins' | 'global'>> = { agents: 'agent', channels: 'agent', library: 'agent', workflow: 'workflow', schedule: 'schedule', plugins: 'plugins', routines: 'routines', queue: 'queue', terminal: 'terminal', global: 'global' };
+  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
   const onIcon = (k: IconKey | null) => {
     if (!k) return setPanelTab(null);
     // 「驱动与模型」= 服务商：整页显示，不用右侧窄面板
@@ -443,7 +443,6 @@ function AppShell() {
     if (target === 'workflow') return setView('workflow');
     if (target === 'schedule') return setView('schedule');
     if (target === 'plugins') return setView('plugins');
-    if (target === 'team') return setView('team');
     if (target === 'global') return setView('settings');
     setView('chat');
     setPanelTab(target);
@@ -498,8 +497,6 @@ function AppShell() {
             )}
             {view === 'browser' ? null : view === 'workflow' ? (
               <WorkflowPage onBack={() => setView('chat')} />
-            ) : view === 'team' ? (
-              <TeamLogPage agents={agents} onBack={() => setView('chat')} />
             ) : view === 'schedule' ? (
               <SchedulePage
                 agents={agents}

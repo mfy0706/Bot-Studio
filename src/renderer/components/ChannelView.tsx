@@ -20,6 +20,8 @@ interface Props {
 }
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+/** 和「沟通记录」页一致的完整时间 */
+const fmtAt = (iso: string) => new Date(iso).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 type Row =
   | { key: string; at: string; kind: 'channel'; m: ChannelMessage }
@@ -109,20 +111,16 @@ export function ChannelView({ channel, agents, routines, messages, onChanged, on
         {rows.map((row) => {
           if (row.kind === 'team') {
             const m = row.m;
-            const isLead = m.fromId === channel.leadAgentId || m.toId === channel.leadAgentId;
+            // 和「沟通记录」页一样的卡片：发 → 收 + 时间 + 原文
             return (
-              <div key={row.key} className="channel-msg agent team-msg">
-                <AntAvatar size={28} style={{ background: avatarColor(m.fromId), fontSize: 12 }}>{m.fromName.slice(0, 1)}</AntAvatar>
-                <div className="body">
-                  <div className="who">
-                    {m.fromName}
-                    <span className="tm-arrow">→</span>
-                    {m.toName}
-                    {isLead && <CrownOutlined className="crown" />}
-                  </div>
-                  <div className="text">{m.text}</div>
-                  <div className="meta">{timeOf(m.at)} · {t('channel.recordTeamTag')}</div>
+              <div key={row.key} className="team-row">
+                <div className="team-row-head">
+                  <Tag color="purple">{m.fromName}</Tag>
+                  <span className="muted">→</span>
+                  <Tag>{m.toName}</Tag>
+                  <span className="team-row-at">{fmtAt(m.at)}</span>
                 </div>
+                <pre className="team-row-text">{m.text}</pre>
               </div>
             );
           }

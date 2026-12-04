@@ -5,7 +5,7 @@ import type { ProfileInfo } from '@shared/types';
 import { api, errorText } from '../api';
 import { useT } from '../i18n';
 
-export type TopView = 'chat' | 'workflow' | 'schedule' | 'plugins' | 'team' | 'drivers' | 'settings' | 'browser';
+export type TopView = 'chat' | 'workflow' | 'schedule' | 'plugins' | 'drivers' | 'settings' | 'browser';
 
 interface Props {
   locale: 'zh-CN' | 'en';
