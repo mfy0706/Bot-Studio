@@ -12,6 +12,9 @@ export function PendingCard({ item, onRespond }: { item: PendingItem; onRespond:
   const [model, setModel] = useState(item.type === 'approval' ? (item.setup?.defaultModel ?? '') : '');
   const [newUrl, setNewUrl] = useState('');
   const [newKey, setNewKey] = useState('');
+  // 选项里没有我要的：勾「其他，自己写」，填的原话原样回给助手
+  const [customOn, setCustomOn] = useState<Record<string, boolean>>({});
+  const [customText, setCustomText] = useState<Record<string, string>>({});
   const setup = item.type === 'approval' ? item.setup : undefined;
   const acceptPayload = () => {
     if (!setup) return { decision: 'accept' };
@@ -81,6 +84,17 @@ export function PendingCard({ item, onRespond }: { item: PendingItem; onRespond:
     );
   }
 
+  const submitAnswers = () => {
+    const payload: Record<string, string[]> = {};
+    for (const q of item.questions) {
+      const typed = (customText[q.id] ?? '').trim();
+      if (customOn[q.id] && !q.multi) payload[q.id] = typed ? [typed] : [];
+      else payload[q.id] = [...(answers[q.id] ?? []), ...(customOn[q.id] && typed ? [typed] : [])];
+    }
+    onRespond(item.requestId, { answers: payload });
+  };
+  const customBlank = item.questions.some((q) => customOn[q.id] && !(customText[q.id] ?? '').trim());
+
   return (
     <div className="pending-card">
       <Alert
@@ -94,11 +108,35 @@ export function PendingCard({ item, onRespond }: { item: PendingItem; onRespond:
                 <div className="q-text">{q.header && <Tag>{q.header}</Tag>}{q.question}</div>
                 {q.options?.length ? (
                   q.multi ? (
-                    <Checkbox.Group options={q.options.map((o) => ({ label: o.label, value: o.label }))} value={answers[q.id] ?? []} onChange={(v) => setAnswers((a) => ({ ...a, [q.id]: v as string[] }))} />
+                    <>
+                      <Checkbox.Group options={q.options.map((o) => ({ label: o.label, value: o.label }))} value={answers[q.id] ?? []} onChange={(v) => setAnswers((a) => ({ ...a, [q.id]: v as string[] }))} />
+                      <Checkbox checked={!!customOn[q.id]} onChange={(e) => setCustomOn((c) => ({ ...c, [q.id]: e.target.checked }))}>{t('pending.customOption')}</Checkbox>
+                      {customOn[q.id] && (
+                        <Input placeholder={t('pending.customPh')} value={customText[q.id] ?? ''} onChange={(e) => setCustomText((c) => ({ ...c, [q.id]: e.target.value }))} />
+                      )}
+                    </>
                   ) : (
-                    <Radio.Group value={answers[q.id]?.[0] ?? q.recommended} onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: [String(e.target.value)] }))}>
-                      {q.options.map((o) => <Radio key={o.label} value={o.label}>{o.label}{o.description && <span className="muted"> — {o.description}</span>}</Radio>)}
-                    </Radio.Group>
+                    <>
+                      <Radio.Group
+                        value={customOn[q.id] ? '__custom__' : (answers[q.id]?.[0] ?? q.recommended)}
+                        onChange={(e) => {
+                          const v = String(e.target.value);
+                          if (v === '__custom__') {
+                            setCustomOn((c) => ({ ...c, [q.id]: true }));
+                            setAnswers((a) => ({ ...a, [q.id]: [] }));
+                          } else {
+                            setCustomOn((c) => ({ ...c, [q.id]: false }));
+                            setAnswers((a) => ({ ...a, [q.id]: [v] }));
+                          }
+                        }}
+                      >
+                        {q.options.map((o) => <Radio key={o.label} value={o.label}>{o.label}{o.description && <span className="muted"> — {o.description}</span>}</Radio>)}
+                        <Radio value="__custom__">{t('pending.customOption')}</Radio>
+                      </Radio.Group>
+                      {customOn[q.id] && (
+                        <Input autoFocus placeholder={t('pending.customPh')} value={customText[q.id] ?? ''} onChange={(e) => setCustomText((c) => ({ ...c, [q.id]: e.target.value }))} />
+                      )}
+                    </>
                   )
                 ) : (
                   <Input placeholder={q.recommended ? `${t('pending.recommended')}：${q.recommended}` : t('pending.answerPh')} defaultValue={q.recommended} onChange={(e) => setAnswers((a) => ({ ...a, [q.id]: [e.target.value] }))} />
@@ -110,7 +148,7 @@ export function PendingCard({ item, onRespond }: { item: PendingItem; onRespond:
       />
       <Space className="pending-actions">
         <Button onClick={() => onRespond(item.requestId, { skip: true })}>{t('pending.skip')}</Button>
-        <Button type="primary" onClick={() => onRespond(item.requestId, { answers })}>{t('pending.submit')}</Button>
+        <Button type="primary" disabled={customBlank} onClick={submitAnswers}>{t('pending.submit')}</Button>
       </Space>
     </div>
   );
