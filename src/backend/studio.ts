@@ -29,7 +29,7 @@ import { Knowledge } from './knowledge.js';
 import { AgentTemplates } from './templates.js';
 import { Channels } from './channels.js';
 import { Library } from './library.js';
-import { Workflows, pipelineGraph } from './workflows.js';
+import { Workflows, pipelineGraph, pipelineSpecOf } from './workflows.js';
 import { Plugins, type PipelineModule } from './plugins.js';
 import { PluginMarket } from './pluginMarket.js';
 import { loadOrchestrator, type OrchestratorLike, type PipelineReport } from './pipelineBridge.js';
@@ -204,11 +204,28 @@ export class Studio {
         listTasks: () => this.listTasksForAgents(),
         // 工作流：助手把「固定步骤、要反复做」的活做成能跑的画布
         workflows: {
-          list: () => this.workflows.list().map((w) => ({ id: w.id, title: w.title, steps: w.nodes.length })),
+          list: () => this.workflows.list().map((w) => ({ id: w.id, title: w.title, steps: w.nodes.length, editable: pipelineSpecOf(w) !== null })),
+          get: (id) => {
+            const w = this.workflows.get(id);
+            return { id: w.id, title: w.title, spec: pipelineSpecOf(w) };
+          },
           create: (input) => {
             const { nodes, edges } = pipelineGraph(input);
             const w = this.workflows.create({ title: input.name, nodes, edges });
             return { id: w.id, title: w.title };
+          },
+          update: (id, patch) => {
+            const cur = pipelineSpecOf(this.workflows.get(id));
+            if (!cur) throw new Error('这个工作流不是按「目标→步骤→输出」建的（画布里有别的节点），请在界面上手工改');
+            const spec = {
+              name: patch.name ?? cur.name,
+              goal: patch.goal !== undefined ? patch.goal : cur.goal,
+              steps: patch.steps ?? cur.steps,
+              output: patch.output !== undefined ? patch.output : cur.output,
+            };
+            const { nodes, edges } = pipelineGraph(spec);
+            const saved = this.workflows.save(id, { title: spec.name, nodes, edges });
+            return { id: saved.id, title: saved.title };
           },
           run: async (id) => {
             const r = await this.workflows.run(id);

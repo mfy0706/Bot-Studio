@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { Studio } from './studio.js';
-import { pipelineGraph } from './workflows.js';
+import { pipelineGraph, pipelineSpecOf } from './workflows.js';
 
 type Script = (body: { messages: Array<{ role: string; content: unknown }> }, model: string) => unknown;
 /** 按 agent 名字分路的脚本：system 提示里含「名字」 */
@@ -730,4 +730,13 @@ test('工作流：助手给的「目标+步骤」能摊成只有可运行节点�
   const out = g.nodes.find((n) => n.id === 'out');
   assert.equal(out?.fields.path, '每日简报.md');
   assert.throws(() => pipelineGraph({ name: '空', steps: [{ title: 'x', prompt: '   ' }] }), /至少要有一个/);
+
+  // 画布要能被还原成规格，助手才能「先看现状再改」
+  const wf = { id: 'w1', title: '每日简报', nodes: g.nodes, edges: g.edges, strokes: [], createdAt: '', updatedAt: '' };
+  const spec = pipelineSpecOf(wf);
+  assert.equal(spec?.goal, '汇总今天的行业新闻');
+  assert.deepEqual(spec?.steps.map((s) => s.prompt), ['收集 5 条新闻', '整理成 3 段']);
+  assert.equal(spec?.output, '每日简报.md');
+  // 画布里有别的节点（手工画的）就不硬改
+  assert.equal(pipelineSpecOf({ ...wf, nodes: [...g.nodes, { id: 'n1', kind: 'note', x: 0, y: 0, fields: { text: 'hi' } }] }), null);
 });

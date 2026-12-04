@@ -51,8 +51,10 @@ export interface DirectDeps {
   listTasks?: () => Array<{ name: string; lead: string; members: string[] }>;
   /** 工作流：重复性固定的活（日报、巡检、批量整理）交给它，助手自己建、自己跑 */
   workflows?: {
-    list: () => Array<{ id: string; title: string; steps: number }>;
+    list: () => Array<{ id: string; title: string; steps: number; editable: boolean }>;
+    get: (id: string) => { id: string; title: string; spec: { name: string; goal?: string; steps: Array<{ title?: string; prompt: string }>; output?: string } | null };
     create: (input: { name: string; goal?: string; steps: Array<{ title?: string; prompt: string }>; output?: string }) => { id: string; title: string };
+    update: (id: string, patch: { name?: string; goal?: string; steps?: Array<{ title?: string; prompt: string }>; output?: string }) => { id: string; title: string };
     run: (id: string) => Promise<{ status: string; error?: string; steps: Array<{ title?: string; status: string; output?: string; error?: string }> }>;
   };
   knowledge?: { promptBlock(agent: TurnInput['agent']): string; appendMemory(agent: TurnInput['agent'], line: string): void; readSkill(agent: TurnInput['agent'], name: string): { content: string }; readSkillRef(agent: TurnInput['agent'], ref: string): { content: string } };
@@ -232,7 +234,8 @@ export class DirectProvider implements ProviderAdapter {
       '20. 派活必须写清三件事：交付物是什么、什么时候要、怎么算合格。被指派的人只做分内事，做完回给发起人，不擅自扩大范围。',
       '21. 队友交活先验收：看证据（文件、命令输出、测试结果），不合格就打回并说清差在哪；合格才向老板汇报。',
       '22. 能本地做的事就用本地工具（读文件、跑命令、查本地知识库），不要把大段内容搬进对话；引用文件路径，只贴关键几行。',
-      '23. 同一套步骤要反复做（日报、巡检、批量整理、固定格式产出）时，把它做成工作流，别每次手动重来：先 list_workflows 看有没有现成的；没有就 create_workflow（goal 写清目标，steps 每步写清「输入是什么、产出什么、口径/验收」，output 写文件名，会落到 shared/workflows/ 下），建完用 run_workflow 立刻跑一遍验证；要定期执行，再用 schedule_routine 定时提醒自己 run_workflow。',
+      '23. 同一套步骤要反复做（日报、巡检、批量整理、固定格式产出）时，把它做成工作流，别每次手动重来：先 list_workflows 看有没有现成的；没有就 create_workflow（goal 写清目标，steps 每步写清「输入是什么、产出什么、口径/验收」，output 写文件名，会落到 shared/workflows/ 下），建完用 run_workflow 立刻跑一遍验证，把结果给老板看；要定期执行，再用 schedule_routine 定时提醒自己 run_workflow。\n   老板说「不对 / 改一下 / 第2步要…」时：先 get_workflow 看现状（拿到 goal/steps/output），再 update_workflow 在原工作流上改（不要新建一个重复的），改完 run_workflow 跑一遍，把新结果给老板看。',
+      '24. 团队模式下不要自己一个人闷头建工作流：用 create_agent 建一个「流程员」（duty 写清：负责把老板的重复性需求做成工作流、按老板反馈修改、每次改完跑一遍验证并交出结果和文件路径），add_to_task 把它拉进任务，把老板的原始需求原文 + 验收标准发给它；它交活后你验收，再回老板。老板后续要改，也转给这个流程员，别让主对话自己改。',
     ];
     const mates = (this.deps.teammates?.() ?? []).filter((m) => m.name && m.name.trim() && m.name.trim() !== a.name);
     if (mates.length) {
@@ -630,6 +633,44 @@ export class DirectProvider implements ProviderAdapter {
           },
         },
       },
+      {
+        type: 'function',
+        function: {
+          name: 'get_workflow',
+          description: '看一个现有工作流的具体内容（目标、每一步的指令、输出文件）；老板要改之前先用它看现状',
+          parameters: {
+            type: 'object',
+            properties: { workflow: { type: 'string', description: '工作流名字或 id' } },
+            required: ['workflow'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'update_workflow',
+          description: '在原工作流上改（改目标/改步骤/改输出文件），不要为同一条需求反复新建。只支持助手按「目标→步骤→输出」建的工作流；改完用 run_workflow 验证',
+          parameters: {
+            type: 'object',
+            properties: {
+              workflow: { type: 'string', description: '要改的工作流名字或 id' },
+              name: { type: 'string', description: '新名字（不改就不填）' },
+              goal: { type: 'string', description: '新的目标说明（不改就不填）' },
+              steps: {
+                type: 'array',
+                description: '完整的新步骤列表（要改某一步就整份重发，别只发改动的那步）',
+                items: {
+                  type: 'object',
+                  properties: { title: { type: 'string' }, prompt: { type: 'string' } },
+                  required: ['prompt'],
+                },
+              },
+              output: { type: 'string', description: '新的输出文件名（不改就不填）' },
+            },
+            required: ['workflow'],
+          },
+        },
+      },
     ];
   }
 
@@ -819,6 +860,10 @@ export class DirectProvider implements ProviderAdapter {
         return `建工作流「${String(args.name)}」`;
       case 'run_workflow':
         return `跑工作流「${String(args.workflow)}」`;
+      case 'get_workflow':
+        return `看工作流「${String(args.workflow)}」`;
+      case 'update_workflow':
+        return `改工作流「${String(args.workflow)}」`;
       case 'browser_open':
         return `打开网页 ${String(args.url).slice(0, 100)}`;
       case 'browser_read':
@@ -1006,7 +1051,7 @@ export class DirectProvider implements ProviderAdapter {
         if (!this.deps.workflows) return '当前环境不支持工作流';
         const wfs = this.deps.workflows.list();
         if (!wfs.length) return '现在还没有工作流。固定步骤、要反复做的活可以用 create_workflow 建一个。';
-        return wfs.map((w) => `- ${w.title}｜${w.steps} 个节点｜id=${w.id}`).join('\n');
+        return wfs.map((w) => `- ${w.title}｜${w.steps} 个节点｜${w.editable ? '可改' : '只能画布改'}｜id=${w.id}`).join('\n');
       }
       case 'create_workflow': {
         if (!this.deps.workflows) return '当前环境不支持建工作流';
@@ -1065,7 +1110,60 @@ export class DirectProvider implements ProviderAdapter {
         }
         const r = await this.deps.workflows.run(hit.id);
         const lines = r.steps.map((s, i) => `${i + 1}. ${s.title ?? ''} ${s.status === 'ok' ? '✓' : '✗'} ${(s.output ?? s.error ?? '').replace(/\s+/g, ' ').slice(0, 180)}`);
-        return `工作流「${hit.title}」${r.status === 'completed' ? '跑完了' : '失败了'}${r.error ? `：${r.error}` : ''}\n${lines.join('\n')}`;
+        const last = [...r.steps].reverse().find((s) => s.status === 'ok' && s.output);
+        const tail = last ? `\n\n最终结果（截断到 2000 字）：\n${String(last.output).slice(0, 2000)}` : '';
+        return `工作流「${hit.title}」${r.status === 'completed' ? '跑完了' : '失败了'}${r.error ? `：${r.error}` : ''}\n${lines.join('\n')}${tail}`;
+      }
+      case 'get_workflow': {
+        if (!this.deps.workflows) return '当前环境不支持工作流';
+        const key = String(args.workflow ?? '').trim();
+        if (!key) return '要给工作流名字或 id';
+        const wfs = this.deps.workflows.list();
+        const hit = wfs.find((w) => w.id === key) ?? wfs.find((w) => w.title === key) ?? wfs.find((w) => w.title.includes(key));
+        if (!hit) return `没有找到工作流「${key}」。现有：${wfs.map((w) => w.title).join('、') || '（空）'}`;
+        const w = this.deps.workflows.get(hit.id);
+        if (!w.spec) return `工作流「${w.title}」（id=${w.id}）不是在助手这边按「目标→步骤→输出」建的（画布里有别的节点），只能在左侧「工作流」里手工改。`;
+        const steps = w.spec.steps.map((s, i) => `第${i + 1}步${s.title ? `（${s.title}）` : ''}：${s.prompt}`).join('\n');
+        return `工作流「${w.title}」（id=${w.id}）\n目标：${w.spec.goal || '（未设置）'}\n${steps}\n输出：${w.spec.output || '（未设置）'}`;
+      }
+      case 'update_workflow': {
+        if (!this.deps.workflows) return '当前环境不支持改工作流';
+        const key = String(args.workflow ?? '').trim();
+        if (!key) return '要给工作流名字或 id';
+        const wfs = this.deps.workflows.list();
+        const hit = wfs.find((w) => w.id === key) ?? wfs.find((w) => w.title === key) ?? wfs.find((w) => w.title.includes(key));
+        if (!hit) return `没有找到工作流「${key}」。现有：${wfs.map((w) => w.title).join('、') || '（空）'}`;
+        const rawSteps = Array.isArray(args.steps) ? (args.steps as Array<Record<string, unknown>>) : null;
+        const steps = rawSteps
+          ? rawSteps
+              .filter((s) => s && typeof s.prompt === 'string' && String(s.prompt).trim())
+              .slice(0, 12)
+              .map((s) => ({ title: typeof s.title === 'string' ? String(s.title).slice(0, 60) : undefined, prompt: String(s.prompt).slice(0, 20_000) }))
+          : undefined;
+        if (steps && !steps.length) return 'steps 里没有有内容的步骤；不改步骤就别传 steps';
+        const patch: { name?: string; goal?: string; steps?: Array<{ title?: string; prompt: string }>; output?: string } = {};
+        if (typeof args.name === 'string' && args.name.trim()) patch.name = args.name.trim().slice(0, 80);
+        if (typeof args.goal === 'string') patch.goal = args.goal.slice(0, 20_000);
+        if (typeof args.output === 'string' && args.output.trim()) patch.output = args.output.trim().slice(0, 200);
+        if (steps) patch.steps = steps;
+        if (!Object.keys(patch).length) return '没有要改的内容（name / goal / steps / output 至少给一个）';
+        if (policy.level !== 'full') {
+          const v = await host.requestApproval({
+            agentId: input.agent.id,
+            turnId: input.turnId,
+            kind: 'command',
+            command: `update_workflow ${hit.title}`,
+            reason: `修改工作流「${hit.title}」：${[patch.goal !== undefined ? '目标' : '', patch.steps ? `${patch.steps.length} 个步骤` : '', patch.output ? `输出 ${patch.output}` : '', patch.name ? `改名 ${patch.name}` : ''].filter(Boolean).join('、')}`,
+            ownerOnly: false,
+          });
+          if (v !== 'accept') return `被老板拒绝：不改工作流「${hit.title}」`;
+        }
+        try {
+          const saved = this.deps.workflows.update(hit.id, patch);
+          return `已改好工作流「${saved.title}」（id=${saved.id}）。接着用 run_workflow 跑一遍，把结果和输出文件位置给老板看。`;
+        } catch (e) {
+          return `改工作流失败：${(e as Error).message.slice(0, 240)}`;
+        }
       }
       case 'create_task': {
         const name = String(args.name ?? '').trim().slice(0, 60);

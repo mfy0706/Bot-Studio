@@ -91,6 +91,27 @@ export function pipelineGraph(spec: PipelineSpec): { nodes: WorkflowNode[]; edge
   return { nodes, edges };
 }
 
+/**
+ * 反过来：如果这张画布是 pipelineGraph 摊出来的（目标 → s1..sN → out），把它还原成规格，
+ * 助手才能「看一下现状再改」。界面上手工画的复杂画布会返回 null，不硬改别人的图。
+ */
+export function pipelineSpecOf(wf: Workflow): PipelineSpec | null {
+  const nodes = wf.nodes;
+  if (!nodes.length) return null;
+  if (!nodes.every((n) => n.kind === 'prompt' || n.kind === 'llm' || n.kind === 'output')) return null;
+  const out = nodes.find((n) => n.kind === 'output');
+  const llms = nodes.filter((n) => n.kind === 'llm').sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+  if (!out || !llms.length) return null;
+  if (!llms.every((n, i) => n.id === `s${i + 1}`)) return null;
+  const goalNode = nodes.find((n) => n.kind === 'prompt');
+  return {
+    name: wf.title,
+    goal: goalNode?.fields.text,
+    steps: llms.map((n) => ({ title: n.title, prompt: n.fields.prompt ?? '' })),
+    output: out.fields.path,
+  };
+}
+
 export class Workflows {
   constructor(private readonly deps: WorkflowDeps) {}
 
