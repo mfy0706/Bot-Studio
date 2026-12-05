@@ -1,0 +1,11 @@
+{
+  "id": "game-3d-three",
+  "name": "3D 游戏（Three.js）",
+  "description": "做有质感的 3D 游戏：PBR + 环境光 + 阴影 + 后处理 + glTF 资产。带单 HTML 与 Vite 两套起步模板，以及「先选资产、不许方块堆场景」的硬规矩。",
+  "version": "0.1.0",
+  "color": "#3ec7f4",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-3d-three/SKILL.md"],
+  "stages": ["定风格与配色", "找并登记资产", "搭场景与光照", "做玩法与手感", "UI/HUD", "性能与验收"]
+}

@@ -171,8 +171,16 @@ export class Studio {
       path.join(this.paths.dataDir, 'templates'),
       path.join(this.paths.dataDir, 'templates', '.trash'),
     );
-    // 启用插件提供的技能，对全体队友可见（引用名 插件id:技能名）
-    this.knowledge.pluginSkills = () => this.plugins.skills();
+    // 插件技能按助手给：工作区里加入的副本优先，其次全局启用且这个助手允许的插件
+    this.knowledge.pluginSkills = (agent) => {
+      const joined = this.plugins.agentSkills(agent.workspacePath);
+      const joinedIds = new Set(joined.map((s) => s.plugin));
+      const allowed = agent.plugins;
+      const global = this.plugins
+        .skills()
+        .filter((s) => !joinedIds.has(s.plugin) && (allowed === undefined || allowed.includes(s.plugin)));
+      return [...joined, ...global];
+    };
 
     this.attention = new Attention(
       (agentId, pending) => this.bus.emit({ type: 'pending-changed', agentId, pending }),
@@ -897,6 +905,7 @@ export class Studio {
           patch.access = a.access;
         }
         if (a.additionalFolders !== undefined) patch.additionalFolders = asStringArray(a.additionalFolders);
+        if (a.plugins !== undefined) patch.plugins = asStringArray(a.plugins);
         if (a.allowAutomation !== undefined) patch.allowAutomation = a.allowAutomation === true;
         if (a.pinned !== undefined) patch.pinned = a.pinned === true;
         if (a.muted !== undefined) patch.muted = a.muted === true;
@@ -908,7 +917,7 @@ export class Studio {
         if (patch.access !== undefined) this.#settleApprovalsByAccess(updated);
         // 只改置顶/静音/隐藏/未读/分组/权限档位时，不能清 provider 会话（否则上下文被无谓重置）
         // 权限档位跟模型会话无关，切一下"全权"就把聊天上下文清掉，等于人为制造断片
-        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId', 'access'].includes(k));
+        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId', 'access', 'plugins'].includes(k));
         if (!metaOnly) this.agents.clearSessions(this.agents.ensureThread(id));
         this.#emitAgents();
         return updated;
@@ -1287,6 +1296,30 @@ export class Studio {
         const id = asString(args[0], 200);
         const name = asString(args[1], 200);
         return { name: `${id}:${name}`, content: this.plugins.readSkill(id, name) };
+      }
+      case 'plugins.agent.list': {
+        const agent = this.agents.require(asString(args[0], 200));
+        return {
+          available: this.plugins.availableForAgent(agent.workspacePath),
+          joined: this.plugins.listForAgent(agent.workspacePath),
+        };
+      }
+      case 'plugins.agent.join': {
+        const agent = this.agents.require(asString(args[0], 200));
+        const pluginId = asString(args[1], 200);
+        const view = this.plugins.joinAgent(agent.workspacePath, pluginId);
+        const cur = agent.plugins ?? [];
+        if (!cur.includes(pluginId)) this.agents.update(agent.id, { plugins: [...cur, pluginId] });
+        this.#emitAgents();
+        return view;
+      }
+      case 'plugins.agent.remove': {
+        const agent = this.agents.require(asString(args[0], 200));
+        const pluginId = asString(args[1], 200);
+        this.plugins.leaveAgent(agent.workspacePath, pluginId);
+        this.agents.update(agent.id, { plugins: (agent.plugins ?? []).filter((x) => x !== pluginId) });
+        this.#emitAgents();
+        return { ok: true };
       }
       case 'plugins.reload': {
         this.plugins.forget();

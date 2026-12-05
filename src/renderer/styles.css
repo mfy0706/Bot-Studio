@@ -267,6 +267,14 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .plugin-skill-desc { color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugins-hint { margin-top: 18px; font-size: 12px; color: #7c7c8a; }
 .plugins-loading { padding: 40px; display: grid; place-items: center; }
+
+/* 对话页「加入插件」：每个助手一份清单 */
+.agent-plugin-list { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
+.agent-plugin-row { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid rgba(255,255,255,.07); border-radius: 10px; background: var(--bg-bar); }
+.agent-plugin-row.on { border-color: rgba(139,108,246,.55); }
+.agent-plugin-main { flex: 1; min-width: 0; }
+.agent-plugin-name { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+.agent-plugin-desc { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
 .skill-pre { max-height: 60vh; overflow: auto; white-space: pre-wrap; font-size: 12.5px; line-height: 1.6; margin: 0; background: rgba(0,0,0,.25); padding: 12px; border-radius: 8px; }
 
 /* 插件页：工具条 / 详情 */

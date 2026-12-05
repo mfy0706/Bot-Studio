@@ -16,8 +16,8 @@ export interface ExternalSkill extends SkillSummary {
 }
 
 export class Knowledge {
-  /** 由 Studio 注入：返回当前启用插件提供的技能 */
-  pluginSkills: () => ExternalSkill[] = () => [];
+  /** 由 Studio 注入：返回某个助手可用的插件技能（工作区已加入的 + 全局启用的） */
+  pluginSkills: (agent: AgentConfig) => ExternalSkill[] = () => [];
   memoryPath(agent: AgentConfig): string {
     return path.join(agent.workspacePath, 'MEMORY.md');
   }
@@ -75,7 +75,7 @@ export class Knowledge {
   readSkillRef(agent: AgentConfig, ref: string): SkillFile {
     const m = ref.match(/^([a-z0-9][a-z0-9_-]{0,63}):(.+)$/i);
     if (m) {
-      const found = this.pluginSkills().find((s) => s.plugin === m[1] && s.name === m[2]);
+      const found = this.pluginSkills(agent).find((s) => s.plugin === m[1] && s.name === m[2]);
       if (!found) throw new Error(`没有插件技能：${ref}`);
       const content = fs.readFileSync(found.file, 'utf8');
       return { name: ref, description: describe(content), content, path: found.file };
@@ -109,7 +109,7 @@ export class Knowledge {
       parts.push(`# 你的长期记忆（MEMORY.md，可用 remember 追加）\n${cut}`);
     }
     const skills = this.listSkills(agent);
-    const external = this.pluginSkills();
+    const external = this.pluginSkills(agent);
     if (skills.length || external.length) {
       const lines = [
         ...skills.map((s) => `- ${s.name}：${(s.description || '').slice(0, 50) || '（无描述）'}`),

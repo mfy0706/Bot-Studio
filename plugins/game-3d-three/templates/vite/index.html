@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>3D 游戏 · Three.js + Vite</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div class="vignette"></div>
+
+  <div id="hud">
+    <div class="hud-top">
+      <div>
+        <div class="brand">Three.js · Vite</div>
+        <div class="title">NEON <em>PEDESTAL</em></div>
+      </div>
+      <div class="stats" id="stats">FPS --</div>
+    </div>
+    <div class="hud-bottom">
+      <div class="hint">拖拽旋转 · 滚轮缩放 · <b>起步工程：换资产、做玩法、接 UI 再交付</b></div>
+    </div>
+  </div>
+
+  <div id="loader">
+    <div class="loader-box">
+      <div class="loader-label">Loading scene</div>
+      <div class="bar"><i id="bar"></i></div>
+      <div class="loader-err" id="lerr"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

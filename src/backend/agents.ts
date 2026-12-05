@@ -24,6 +24,8 @@ export interface CreateAgentInput {
   additionalFolders?: string[];
   allowAutomation?: boolean;
   workspacePath?: string;
+  /** 这个助手加入的插件 id（工作区 plugins/ 里各有一份副本） */
+  plugins?: string[];
 }
 
 export type UpdateAgentInput = Partial<Omit<CreateAgentInput, 'workspacePath'>> & {
@@ -80,6 +82,7 @@ export class AgentStore {
       workspacePath,
       additionalFolders: input.additionalFolders ?? [],
       allowAutomation: input.allowAutomation ?? false,
+      plugins: input.plugins ?? [],
       createdAt: at,
       updatedAt: at,
     };
@@ -130,12 +133,15 @@ export class AgentStore {
       access: src.access,
       additionalFolders: [...src.additionalFolders],
       allowAutomation: src.allowAutomation,
+      plugins: [...(src.plugins ?? [])],
     });
     try {
       const mem = path.join(src.workspacePath, 'MEMORY.md');
       if (fs.existsSync(mem)) fs.copyFileSync(mem, path.join(copy.workspacePath, 'MEMORY.md'));
       const skills = path.join(src.workspacePath, 'skills');
       if (fs.existsSync(skills)) fs.cpSync(skills, path.join(copy.workspacePath, 'skills'), { recursive: true });
+      const plugins = path.join(src.workspacePath, 'plugins');
+      if (fs.existsSync(plugins)) fs.cpSync(plugins, path.join(copy.workspacePath, 'plugins'), { recursive: true, filter: (s) => !/[\\/]\.removed([\\/]|$)/.test(s) });
     } catch (e) {
       // 复制文件失败不该让整个复制失败：配置已经建好了，如实报给上层
       throw new Error(`助手已创建（${copy.id}），但复制记忆/技能失败：${(e as Error).message}`);

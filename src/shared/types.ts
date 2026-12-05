@@ -58,6 +58,8 @@ export interface AgentConfig {
   unread?: boolean;
   /** 所属分组；null/空 = 未分组 */
   groupId?: string | null;
+  /** 这个助手已加入的插件 id（工作区 plugins/ 下各有一份副本）；undefined = 旧助手，沿用全局启用 */
+  plugins?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -620,6 +622,7 @@ export type ApiMethod =
   | 'providers.probe' | 'providers.catalog' | 'providers.action' | 'providers.testDirect' | 'localModels.detect' | 'profile.get' | 'customAssistants.run' | 'acpRegistry.list' | 'kb.list' | 'kb.write' | 'kb.remove' | 'profiles.save' | 'profiles.activate' | 'profiles.remove' | 'profiles.models' | 'settings.get' | 'settings.set'
   | 'pipeline.status' | 'pipeline.start' | 'pipeline.continue' | 'pipeline.drill' | 'pipeline.tools'
   | 'plugins.list' | 'plugins.set' | 'plugins.skill' | 'plugins.reload'
+  | 'plugins.agent.list' | 'plugins.agent.join' | 'plugins.agent.remove'
   | 'plugins.market.list' | 'plugins.market.install'
   | 'templates.list' | 'templates.save' | 'templates.remove'
   | 'channels.list' | 'channels.create' | 'channels.update' | 'channels.delete'
@@ -698,9 +701,16 @@ export interface WorkflowTemplateRef {
 
 export interface PluginView extends PluginManifestView {
   enabled: boolean;
-  source: 'builtin' | 'user';
+  /** builtin 内置 / user 本地安装 / workspace 已加入某个助手的工作区 */
+  source: 'builtin' | 'user' | 'workspace';
   path: string;
   skillSummaries: SkillSummary[];
+}
+
+/** 某个助手的插件状态：可加入的全集（joined 标记是否已加入）与已加入的清单 */
+export interface AgentPluginsView {
+  available: Array<PluginView & { joined: boolean }>;
+  joined: PluginView[];
 }
 
 // ===== 插件市场（服务器端索引；点安装才下载） =====

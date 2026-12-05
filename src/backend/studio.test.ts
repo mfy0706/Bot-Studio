@@ -398,6 +398,30 @@ test('插件：能列出、启停真实生效；游戏工作室是可安装的�
   assert.ok(s2.enabledPlugins.includes('game-studio'));
 });
 
+test('插件按助手加入：复制进该助手工作区，技能只给加入过的助手', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const a = (await studio.handle('agents.create', [{ name: '甲' }])) as { id: string; workspacePath: string };
+  const b = (await studio.handle('agents.create', [{ name: '乙' }])) as { id: string; workspacePath: string };
+
+  const before = (await studio.handle('plugins.agent.list', [a.id])) as { joined: unknown[] };
+  assert.equal(before.joined.length, 0, '新助手默认没加入任何插件');
+
+  await studio.handle('plugins.agent.join', [a.id, 'game-studio']);
+  assert.ok(fs.existsSync(path.join(a.workspacePath, 'plugins', 'game-studio', 'plugin.json')), '插件应复制进助手工作区');
+  const after = (await studio.handle('plugins.agent.list', [a.id])) as { available: Array<{ id: string; joined: boolean }> };
+  assert.equal(after.available.find((p) => p.id === 'game-studio')!.joined, true);
+
+  type Cfg = Parameters<typeof studio.knowledge.pluginSkills>[0];
+  const cfg = (await studio.handle('agents.list')) as Array<Cfg & { id: string }>;
+  const skillsOf = (id: string) => studio.knowledge.pluginSkills(cfg.find((x) => x.id === id)!).map((s) => `${s.plugin}:${s.name}`);
+  assert.ok(skillsOf(a.id).includes('game-studio:game-studio'), '加入的助手应看到插件技能');
+  assert.ok(!skillsOf(b.id).some((r) => r.startsWith('game-studio:')), '没加入的助手不该看到插件技能');
+
+  await studio.handle('plugins.agent.remove', [a.id, 'game-studio']);
+  assert.equal(((await studio.handle('plugins.agent.list', [a.id])) as { joined: unknown[] }).joined.length, 0);
+  assert.ok(!fs.existsSync(path.join(a.workspacePath, 'plugins', 'game-studio')), '移除后工作区不该留着目录');
+});
+
 test('流水线插件接管：用真实旧 bot 目录时，阶段表来自插件', async (t) => {
   const realRoot = path.resolve(process.cwd(), '..');
   if (!fs.existsSync(path.join(realRoot, 'src', 'orchestrator.js'))) {

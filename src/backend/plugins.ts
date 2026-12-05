@@ -56,7 +56,7 @@ export class Plugins {
     return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  #scan(root: string, source: 'builtin' | 'user'): PluginView[] {
+  #scan(root: string, source: 'builtin' | 'user' | 'workspace'): PluginView[] {
     if (!fs.existsSync(root)) return [];
     const out: PluginView[] = [];
     for (const d of fs.readdirSync(root, { withFileTypes: true })) {
@@ -121,20 +121,74 @@ export class Plugins {
     return w;
   }
 
-  /** 启用的技能插件 → 技能列表（供注入系统提示） */
-  skills(): Array<SkillSummary & { plugin: string; file: string }> {
+  // ===== 助手级：把插件加入某个助手的工作区（<工作区>/plugins/<插件id>） =====
+  /** 助手工作区的插件目录 */
+  agentPluginsDir(workspacePath: string): string {
+    return path.join(workspacePath, 'plugins');
+  }
+
+  /** 某个助手已加入的插件（工作区里的副本，恒为启用状态） */
+  listForAgent(workspacePath: string): PluginView[] {
+    return this.#scan(this.agentPluginsDir(workspacePath), 'workspace').map((p) => ({ ...p, enabled: true }));
+  }
+
+  /** 可加入的插件清单：本地已安装的全部，并标出该助手是否已加入 */
+  availableForAgent(workspacePath: string): Array<PluginView & { joined: boolean }> {
+    const joined = new Set(this.listForAgent(workspacePath).map((p) => p.id));
+    return this.list().map((p) => ({ ...p, joined: joined.has(p.id) }));
+  }
+
+  /** 把插件复制进助手工作区；已经加入过就原样返回 */
+  joinAgent(workspacePath: string, id: string): PluginView {
+    const dir = this.agentPluginsDir(workspacePath);
+    const dest = path.join(dir, id);
+    if (!fs.existsSync(path.join(dest, 'plugin.json'))) {
+      const src = this.get(id);
+      if (!src) throw new Error(`没有这个插件：${id}`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.cpSync(src.path, dest, { recursive: true, filter: (s) => !/node_modules|[\\/]\.git([\\/]|$)/.test(s) });
+    }
+    const p = this.listForAgent(workspacePath).find((x) => x.id === id);
+    if (!p) throw new Error(`加入后找不到插件：${id}`);
+    return p;
+  }
+
+  /** 从助手工作区移除（挪进 plugins/.removed，不真删，老板后悔还能找回） */
+  leaveAgent(workspacePath: string, id: string): void {
+    const p = this.listForAgent(workspacePath).find((x) => x.id === id);
+    if (!p) throw new Error(`这个助手没有加入插件：${id}`);
+    const trash = path.join(this.agentPluginsDir(workspacePath), '.removed');
+    fs.mkdirSync(trash, { recursive: true });
+    fs.renameSync(p.path, path.join(trash, `${id}-${Date.now()}`));
+  }
+
+  /** 某个助手可用的插件技能：工作区副本优先，其次全局启用的插件 */
+  agentSkills(workspacePath: string): Array<SkillSummary & { plugin: string; file: string }> {
+    return this.#collectSkills(this.listForAgent(workspacePath), false);
+  }
+
+  #collectSkills(list: PluginView[], onlyEnabled = true): Array<SkillSummary & { plugin: string; file: string }> {
     const out: Array<SkillSummary & { plugin: string; file: string }> = [];
-    for (const p of this.list()) {
-      if (!p.enabled || !(p.skills ?? []).length) continue;
+    for (const p of list) {
+      if (onlyEnabled && !p.enabled) continue;
       for (const [i, s] of (p.skills ?? []).entries()) out.push({ ...p.skillSummaries[i], name: p.skillSummaries[i]?.name ?? path.basename(s), plugin: p.id, file: path.join(p.path, s) });
     }
     return out;
   }
 
-  readSkill(plugin: string, name: string): string {
-    const s = this.skills().find((x) => x.plugin === plugin && x.name === name);
-    if (!s) throw new Error(`插件 ${plugin} 里没有技能 ${name}`);
-    return fs.readFileSync(s.file, 'utf8');
+  /** 启用的技能插件 → 技能列表（供注入系统提示） */
+  skills(): Array<SkillSummary & { plugin: string; file: string }> {
+    return this.#collectSkills(this.list());
+  }
+
+  /** 读技能：先找助手工作区里的副本，再找本地安装的插件 */
+  readSkill(plugin: string, name: string, workspacePath?: string): string {
+    const pools = workspacePath ? [this.agentSkills(workspacePath), this.skills()] : [this.skills()];
+    for (const pool of pools) {
+      const s = pool.find((x) => x.plugin === plugin && x.name === name);
+      if (s) return fs.readFileSync(s.file, 'utf8');
+    }
+    throw new Error(`插件 ${plugin} 里没有技能 ${name}`);
   }
 
   /**

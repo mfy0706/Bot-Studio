@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown, Empty, Input, Tooltip } from 'antd';
 import {
   SendOutlined, StopOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined,
-  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined,
+  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined,
 } from '@ant-design/icons';
 import type { AccessLevel, AgentView, ChatItem, PendingItem } from '@shared/types';
 import { accessLabel, providerLabel, useT } from '../i18n';
 import { api, errorText } from '../api';
 import { PendingCard } from './PendingCard';
+import { AgentPluginsModal } from './AgentPluginsModal';
 import { MermaidCard } from './MermaidCard';
 import { Avatar } from './ConversationList';
 
@@ -55,6 +56,7 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
   const [stick, setStick] = useState(true);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [pluginsOpen, setPluginsOpen] = useState(false);
   const scroll = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -135,6 +137,9 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
         <span className="sub">· {agent.title || accessLabel(agent.access)}</span>
         <Tooltip title={t('app.newThread')}><button className="icon-btn" style={{ width: 26, height: 26 }} onClick={onNewThread}><PlusOutlined /></button></Tooltip>
         <div className="right">
+          <Tooltip title={t('plugins.joinTitle')}>
+            <button className="icon-btn" onClick={() => setPluginsOpen(true)}><AppstoreAddOutlined /></button>
+          </Tooltip>
           <Dropdown menu={accessMenu} trigger={['click']} placement="bottomRight">
             <button className="access-btn" title={t('agent.access')}>
               <SafetyOutlined />{accessLabel(agent.access)}<DownOutlined style={{ fontSize: 10 }} />
@@ -240,6 +245,7 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
         </div>
         {dragging && <div className="drop-hint">{t('chat.dropHint')}</div>}
       </div>
+      <AgentPluginsModal agentId={agent.id} agentName={agent.name} open={pluginsOpen} onClose={() => setPluginsOpen(false)} />
     </section>
   );
 }

@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>3D 起步场景 · Three.js</title>
+<style>
+  :root {
+    --ink: #eaf2ff;
+    --muted: #8fa3bf;
+    --accent: #4fd1ff;
+    --panel: rgba(10, 16, 28, .55);
+    --line: rgba(255, 255, 255, .1);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #060a12; color: var(--ink); font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; overflow: hidden; }
+  #c { display: block; width: 100vw; height: 100vh; }
+  .vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0, 0, 0, .55) 100%); }
+  #hud { position: fixed; inset: 0; pointer-events: none; padding: 22px 26px; display: flex; flex-direction: column; justify-content: space-between; }
+  .hud-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .brand { letter-spacing: .28em; font-size: 12px; color: var(--muted); text-transform: uppercase; }
+  .title { margin-top: 6px; font-size: 26px; font-weight: 700; letter-spacing: .04em; text-shadow: 0 2px 20px rgba(0, 0, 0, .6); }
+  .title em { font-style: normal; color: var(--accent); }
+  .stats { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; backdrop-filter: blur(8px); }
+  .hud-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+  .hint { font-size: 12.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; backdrop-filter: blur(8px); }
+  .hint b { color: var(--ink); font-weight: 600; }
+  #loader { position: fixed; inset: 0; display: grid; place-items: center; gap: 14px; background: #060a12; transition: opacity .5s ease; z-index: 10; }
+  #loader.done { opacity: 0; pointer-events: none; }
+  .loader-box { width: min(320px, 70vw); text-align: center; }
+  .loader-label { font-size: 12px; letter-spacing: .24em; color: var(--muted); text-transform: uppercase; margin-bottom: 12px; }
+  .bar { height: 3px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 10%; background: linear-gradient(90deg, #2a6bff, var(--accent)); transition: width .3s ease; }
+  .loader-err { margin-top: 12px; font-size: 12px; color: #ff8f8f; display: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="vignette"></div>
+<div id="hud">
+  <div class="hud-top">
+    <div>
+      <div class="brand">Three.js · Starter</div>
+      <div class="title">NEON <em>PEDESTAL</em></div>
+    </div>
+    <div class="stats" id="stats">FPS --</div>
+  </div>
+  <div class="hud-bottom">
+    <div class="hint">拖拽旋转 · 滚轮缩放 · <b>这是起步场景，不是交付物</b>：换资产、做玩法、接 UI</div>
+  </div>
+</div>
+<div id="loader">
+  <div class="loader-box">
+    <div class="loader-label">Loading scene</div>
+    <div class="bar"><i id="bar"></i></div>
+    <div class="loader-err" id="lerr"></div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ===== 基础 =====
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+const BG = new THREE.Color(0x070b14);
+scene.background = BG;
+scene.fog = new THREE.FogExp2(BG, 0.045);
+
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 120);
+camera.position.set(4.2, 2.4, 6.2);
+
+const controls = new OrbitControls(camera, canvas);
+controls.target.set(0, 1.15, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 2.6;
+controls.maxDistance = 14;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.update();
+
+// ===== 环境光（IBL）：免下载 HDRI，质感立刻不一样 =====
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+pmrem.dispose();
+
+// ===== 光照：主光投影 + 冷色补光 =====
+const sun = new THREE.DirectionalLight(0xffd9b0, 2.6);
+sun.position.set(5, 8, 3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 30;
+sun.shadow.camera.left = -7;
+sun.shadow.camera.right = 7;
+sun.shadow.camera.top = 7;
+sun.shadow.camera.bottom = -7;
+sun.shadow.bias = -0.0004;
+scene.add(sun);
+
+const rim = new THREE.DirectionalLight(0x4fd1ff, 1.6);
+rim.position.set(-6, 3, -5);
+scene.add(rim);
+
+const fill = new THREE.HemisphereLight(0x223355, 0x05070c, 0.5);
+scene.add(fill);
+
+// ===== 地面：程序化 PBR 贴图（换成真实贴图时保持同等 repeat） =====
+function makeGroundTextures() {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.fillStyle = '#1a2230';
+  g.fillRect(0, 0, size, size);
+  // 细颗粒 + 板块缝，别让它看起来像纯色地板
+  for (let i = 0; i < 9000; i++) {
+    const v = 20 + Math.random() * 30;
+    g.fillStyle = `rgba(${v + 14},${v + 22},${v + 36},${0.25 + Math.random() * 0.35})`;
+    g.fillRect(Math.random() * size, Math.random() * size, 2, 2);
+  }
+  g.strokeStyle = 'rgba(6,10,18,.85)';
+  g.lineWidth = 6;
+  for (let x = 0; x <= size; x += 128) {
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, size); g.stroke();
+    g.beginPath(); g.moveTo(0, x); g.lineTo(size, x); g.stroke();
+  }
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(6, 6);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+
+  const rough = map.clone();
+  rough.colorSpace = THREE.NoColorSpace;
+  rough.needsUpdate = true;
+  return { map, rough };
+}
+
+const groundTex = makeGroundTextures();
+const ground = new THREE.Mesh(
+  new THREE.CircleGeometry(26, 96),
+  new THREE.MeshStandardMaterial({
+    map: groundTex.map,
+    roughnessMap: groundTex.rough,
+    roughness: 0.85,
+    metalness: 0.05,
+    color: 0x9aa6b8,
+  }),
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ===== 展台：Lathe 出来的有曲线的台子（不是圆柱体） =====
+const pedestalProfile = [
+  new THREE.Vector2(0.0, 0.0),
+  new THREE.Vector2(1.15, 0.0),
+  new THREE.Vector2(1.2, 0.1),
+  new THREE.Vector2(0.92, 0.22),
+  new THREE.Vector2(0.86, 0.5),
+  new THREE.Vector2(0.95, 0.62),
+  new THREE.Vector2(0.9, 0.7),
+  new THREE.Vector2(0.0, 0.7),
+];
+const pedestal = new THREE.Mesh(
+  new THREE.LatheGeometry(pedestalProfile, 96),
+  new THREE.MeshStandardMaterial({ color: 0x2b3444, metalness: 0.85, roughness: 0.32 }),
+);
+pedestal.castShadow = true;
+pedestal.receiveShadow = true;
+scene.add(pedestal);
+
+const ring = new THREE.Mesh(
+  new THREE.TorusGeometry(1.16, 0.018, 16, 160),
+  new THREE.MeshStandardMaterial({ color: 0x0a1622, emissive: 0x4fd1ff, emissiveIntensity: 3.2, metalness: 0.2, roughness: 0.4 }),
+);
+ring.rotation.x = Math.PI / 2;
+ring.position.y = 0.71;
+scene.add(ring);
+
+// ===== 主角：优先加载 PBR 模型；离线/失败时退回程序化主角并说明原因 =====
+const heroPivot = new THREE.Group();
+heroPivot.position.y = 0.72;
+scene.add(heroPivot);
+
+let hero = null;
+const loaderEl = document.getElementById('loader');
+const barEl = document.getElementById('bar');
+const errEl = document.getElementById('lerr');
+const showScene = () => loaderEl.classList.add('done');
+
+function proceduralHero() {
+  const geo = new THREE.IcosahedronGeometry(0.62, 8);
+  // 轻微顶点扰动，避免"标准球"的廉价感
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const v = new THREE.Vector3().fromBufferAttribute(pos, i);
+    const n = 0.05 * Math.sin(v.x * 7.1) * Math.cos(v.y * 6.3) * Math.sin(v.z * 5.7);
+    v.multiplyScalar(1 + n);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(
+    geo,
+    new THREE.MeshPhysicalMaterial({
+      color: 0x2f6bff,
+      metalness: 0.9,
+      roughness: 0.18,
+      clearcoat: 1,
+      clearcoatRoughness: 0.08,
+    }),
+  );
+  mesh.castShadow = true;
+  return mesh;
+}
+
+const manager = new THREE.LoadingManager();
+manager.onProgress = (_url, loaded, total) => {
+  barEl.style.width = `${Math.min(95, Math.round((loaded / Math.max(total, 1)) * 100))}%`;
+  barEl.style.opacity = total > 1 ? '1' : '0.6';
+};
+manager.onLoad = () => {
+  barEl.style.width = '100%';
+  setTimeout(showScene, 120);
+};
+manager.onError = () => {
+  errEl.style.display = 'block';
+  errEl.textContent = '在线模型加载失败（可能是网络问题），已用程序化主角顶上。';
+  showScene();
+};
+
+const gltfLoader = new GLTFLoader(manager);
+const MODEL_URL = 'https://threejs.org/examples/models/gltf/DamagedHelmet/glTF/DamagedHelmet.gltf';
+const MODEL_MAX_AGE = 12000;
+
+let modelLoaded = false;
+const timer = setTimeout(() => {
+  if (!modelLoaded) {
+    hero = proceduralHero();
+    heroPivot.add(hero);
+    errEl.style.display = 'block';
+    errEl.textContent = '在线模型超时，已用程序化主角顶上（交付前必须换成真实资产）。';
+    showScene();
+  }
+}, MODEL_MAX_AGE);
+
+gltfLoader.load(
+  MODEL_URL,
+  (gltf) => {
+    if (hero) return; // 超时已经顶上，别再叠一个
+    modelLoaded = true;
+    clearTimeout(timer);
+    gltf.scene.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        if (o.material) o.material.envMapIntensity = 1.2;
+      }
+    });
+    const box = new THREE.Box3().setFromObject(gltf.scene);
+    const size = box.getSize(new THREE.Vector3());
+    const s = 1.15 / Math.max(size.x, size.y, size.z);
+    gltf.scene.scale.setScalar(s);
+    gltf.scene.position.y = 0.62;
+    hero = gltf.scene;
+    heroPivot.add(hero);
+  },
+  undefined,
+  () => {
+    if (hero) return;
+    clearTimeout(timer);
+    hero = proceduralHero();
+    heroPivot.add(hero);
+    errEl.style.display = 'block';
+    errEl.textContent = '在线模型加载失败，已用程序化主角顶上（交付前必须换成真实资产）。';
+    showScene();
+  },
+);
+
+// ===== 漂浮微粒：让画面有空气感 =====
+function makeSprite() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(190,235,255,1)');
+  grad.addColorStop(0.4, 'rgba(90,180,255,.55)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const COUNT = 420;
+const positions = new Float32Array(COUNT * 3);
+for (let i = 0; i < COUNT; i++) {
+  const r = 2.2 + Math.random() * 5.5;
+  const a = Math.random() * Math.PI * 2;
+  positions[i * 3] = Math.cos(a) * r;
+  positions[i * 3 + 1] = 0.2 + Math.random() * 3.4;
+  positions[i * 3 + 2] = Math.sin(a) * r;
+}
+const dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+const dust = new THREE.Points(
+  dustGeo,
+  new THREE.PointsMaterial({
+    size: 0.05,
+    map: makeSprite(),
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    color: 0x9fd8ff,
+    opacity: 0.75,
+  }),
+);
+scene.add(dust);
+
+// ===== 后处理：Bloom + 暗角 + 输出（tone mapping / sRGB） =====
+const composer = new EffectComposer(renderer);
+composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+composer.setSize(window.innerWidth, window.innerHeight);
+composer.addPass(new RenderPass(scene, camera));
+
+const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.55, 0.7, 0.82);
+composer.addPass(bloom);
+
+const vignette = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, strength: { value: 0.55 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float strength; varying vec2 vUv;
+    void main(){
+      vec4 c = texture2D(tDiffuse, vUv);
+      vec2 d = vUv - 0.5;
+      float v = smoothstep(0.36, 0.86, length(d) * 1.6);
+      c.rgb *= 1.0 - v * strength;
+      gl_FragColor = c;
+    }`,
+});
+composer.addPass(vignette);
+composer.addPass(new OutputPass());
+
+// ===== 循环 =====
+const clock = new THREE.Clock();
+let frames = 0;
+let fpsAt = performance.now();
+const statsEl = document.getElementById('stats');
+let paused = false;
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (paused) return;
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  if (hero) heroPivot.rotation.y += dt * 0.22;
+  heroPivot.position.y = 0.72 + Math.sin(t * 1.4) * 0.045;
+  ring.material.emissiveIntensity = 2.6 + Math.sin(t * 2.2) * 1.1;
+  dust.rotation.y += dt * 0.02;
+  controls.update();
+  composer.render();
+
+  frames++;
+  const now = performance.now();
+  if (now - fpsAt > 500) {
+    statsEl.textContent = `FPS ${Math.round((frames * 1000) / (now - fpsAt))}`;
+    frames = 0;
+    fpsAt = now;
+  }
+}
+animate();
+
+addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+});
+document.addEventListener('visibilitychange', () => {
+  paused = document.hidden;
+  if (!document.hidden) clock.getDelta();
+});
+</script>
+</body>
+</html>

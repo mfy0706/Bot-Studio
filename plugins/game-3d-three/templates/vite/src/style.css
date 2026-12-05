@@ -1,0 +1,29 @@
+:root {
+  --ink: #eaf2ff;
+  --muted: #8fa3bf;
+  --accent: #4fd1ff;
+  --panel: rgba(10, 16, 28, .55);
+  --line: rgba(255, 255, 255, .1);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #060a12; color: var(--ink); font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; overflow: hidden; }
+#c { display: block; width: 100vw; height: 100vh; }
+.vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0, 0, 0, .55) 100%); }
+
+#hud { position: fixed; inset: 0; pointer-events: none; padding: 22px 26px; display: flex; flex-direction: column; justify-content: space-between; }
+.hud-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.brand { letter-spacing: .28em; font-size: 12px; color: var(--muted); text-transform: uppercase; }
+.title { margin-top: 6px; font-size: 26px; font-weight: 700; letter-spacing: .04em; text-shadow: 0 2px 20px rgba(0, 0, 0, .6); }
+.title em { font-style: normal; color: var(--accent); }
+.stats { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; backdrop-filter: blur(8px); }
+.hud-bottom { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.hint { font-size: 12.5px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; backdrop-filter: blur(8px); }
+.hint b { color: var(--ink); font-weight: 600; }
+
+#loader { position: fixed; inset: 0; display: grid; place-items: center; background: #060a12; transition: opacity .5s ease; z-index: 10; }
+#loader.done { opacity: 0; pointer-events: none; }
+.loader-box { width: min(320px, 70vw); text-align: center; }
+.loader-label { font-size: 12px; letter-spacing: .24em; color: var(--muted); text-transform: uppercase; margin-bottom: 12px; }
+.bar { height: 3px; border-radius: 999px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 10%; background: linear-gradient(90deg, #2a6bff, var(--accent)); transition: width .3s ease; }
+.loader-err { margin-top: 12px; font-size: 12px; color: #ff8f8f; display: none; }
