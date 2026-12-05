@@ -9,6 +9,10 @@ on:
         description: '要上传到哪个 Release tag（例如 v0.2.6）'
         required: true
         default: 'v0.2.6'
+      runner:
+        description: '运行器标签（排查时可用 ubuntu-latest；正式打 mac 用 macos-14）'
+        required: false
+        default: 'macos-14'
   push:
     tags:
       - 'v*'
@@ -18,7 +22,7 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-14
+    runs-on: ${{ inputs.runner || 'macos-14' }}
     steps:
       - uses: actions/checkout@v4
 
