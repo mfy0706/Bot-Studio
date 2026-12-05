@@ -24,6 +24,18 @@ win:
     - target: nsis
       arch: [x64]
   artifactName: ${productName}-${version}-${arch}.${ext}
+# macOS：dmg 安装包 + zip（zip 给自动更新用）。
+# 没有 Apple 开发者证书，identity 置空走未签名；首次打开要右键「打开」或执行
+#   xattr -cr "/Applications/Bot Studio.app"
+mac:
+  category: public.app-category.productivity
+  identity: null
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+  artifactName: ${productName}-${version}-${arch}.${ext}
 nsis:
   include: build/installer.nsh
   oneClick: false

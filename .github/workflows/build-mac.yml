@@ -1,0 +1,58 @@
+name: build-mac
+
+# 在 GitHub 的 macOS 机器上打 mac 包（Windows 上无法产出 dmg），
+# 打完把 dmg / zip / latest-mac.yml 传到指定的 Release。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要上传到哪个 Release tag（例如 v0.2.6）'
+        required: true
+        default: 'v0.2.6'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Build app (main + renderer)
+        run: npm run build
+
+      - name: Package mac (x64 + arm64, unsigned)
+        env:
+          BOT_UPDATE_URL: https://github.com/mfy0706/Bot-Studio/releases/latest/download
+          # 没有证书：跳过自动发现，产出未签名包
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac --x64 --arm64 --publish never
+
+      - name: Show artifacts
+        run: ls -lh release
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          if [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG"; else tag="${GITHUB_REF_NAME}"; fi
+          echo "uploading mac artifacts to $tag"
+          gh release view "$tag" >/dev/null
+          for f in release/*.dmg release/*.zip release/latest-mac.yml; do
+            if [ -f "$f" ]; then gh release upload "$tag" "$f" --clobber; fi
+          done
+          gh release view "$tag" --json assets --jq '.assets[].name'

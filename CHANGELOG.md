@@ -10,6 +10,13 @@
 
 ## v0.2.6 · 2026-12-05 · 助手一次问多个问题时，改成「一个一个问」
 
+### 补充：macOS 安装包（同一版本号）
+
+- `electron-builder.yml` 新增 `mac`：dmg + zip，`arch: [x64, arm64]`（Intel 和 Apple Silicon 各一份），`identity: null` 走未签名（没有 Apple 开发者证书）
+- 新增 `.github/workflows/build-mac.yml`：在 GitHub 的 macOS 机器上 `npm ci && npm run build && electron-builder --mac --x64 --arm64`，再把 `*.dmg / *.zip / latest-mac.yml` 传到指定 Release（Windows 上打不出 dmg，只能在 macOS 上打）
+- **未签名**：首次打开要么右键 →「打开」，要么在终端执行 `xattr -cr "/Applications/Bot Studio.app"`；没有做 Apple 公证
+- **没有在真 Mac 上运行过**：打包在 GitHub 的 macOS 机器上完成，运行效果需要老板在 Mac 上验证
+
 ### 老板的问题
 
 0.2.5 只是给每个问题加了自定义输入，但 3 个问题还是一起铺在卡片上；要的是像 Trae / WorkBuddy 那样一次只出一个问题，每个都有选项 + 自己写。
