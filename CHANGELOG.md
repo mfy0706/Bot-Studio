@@ -8,6 +8,46 @@
 
 ---
 
+## v0.2.13 · 2026-12-06 · 退出清理、工作空间继承、主助手先想后派、队列即时刷新、GitHub 检索
+
+### 现象（老板反馈）
+
+> 1）关掉后数据文件删不掉，说有占用；2）创建助手选了工作空间却跑到数据目录，助手再建辅助助手也不在该空间；3）主助手不加思考就把话转给干活的助手，该打断的不打断；4）队列点取消/置顶后要手动刷新才显示；5）开发任务应先去 GitHub 找工具/开源源码；6）建 skill/记忆前先去 GitHub 找契合资料，安全审查后再参考/应用。
+
+### 改动
+
+- **退出清理**：
+  - 5 处未登记的 `spawn` 全部接入 `track()`：自定义助手、codex/opencode/claude 系探测、trae 探测；退出时能被 `killAllTrees` 杀掉
+  - Windows 上 `taskkill` 改为 `spawnSync` 同步等待落地，避免主进程先退出导致孙进程漏杀
+  - `db.close()` 前先 `PRAGMA wal_checkpoint(TRUNCATE)`，减少 `-wal/-shm` 残留
+  - 自动化 HTTP 服务关闭时 `closeAllConnections()` + 2 秒超时，防止 keep-alive 连接把退出挂住
+- **工作空间**：
+  - `agents.create` 之前丢弃了前端传来的 `workspacePath`，导致回落到数据目录；现在接收并 `path.resolve` 后交给 `AgentStore.create`
+  - 主助手建子助手时新增 `parentId`，子助手落在 `<父工作区>/team/<名字>`，重名自动加短码，不再跑回数据目录
+- **主助手先想后派**：
+  - 新增 `interrupt_agent` 工具（可带新指令立刻打断某个队友当前回合）
+  - `send_message` 新增 `priority=high`，插到对方队首；普通消息仍排队尾
+  - `mailbox.enqueue` 支持队首插入（取当前最小 position − 1）
+  - 系统提示新增 25–28 条：先归纳成「目标/约束/验收」再派、区分补充与纠正、仅紧急/推翻当前做法才打断、其余排队
+- **队列即时刷新**：`deliveries-changed` 事件补上 `message` 正文，与 `queue.list` 对齐，取消/置顶/插队后前端立即更新
+- **GitHub 检索与安全审查**：
+  - 新增 `src/backend/webTools.ts`：`github_search`（GitHub 仓库搜索，按 star 排序，支持 `GITHUB_TOKEN`）、`web_fetch`（只读抓取公网页面/raw 文件，拒绝本机/内网地址与非 http(s) 协议）
+  - 接入 assistant 工具与系统提示 29–31 条：开发前先找开源方案；建助手/skill/记忆前先找契合资料；外部内容只当参考、必须做后门审查，进 `plugins/` 需老板确认
+- **上下文摘要**：合并后超长不再直接截尾（会丢最新要点），改为「保留开头早期结论 + 结尾最新进展，省略中段」
+
+### 验证
+
+- `npm run typecheck` 通过
+- `npm test` **63 项全过**（新增 4 项：工作空间尊重与子助手继承、紧急插队顺序、GitHub 检索解析、网页抓取与内网拦截）
+- `npm run build` 成功
+
+### 未验证 / 已知限制
+
+- 未在真实 GitHub 匿名额度耗尽场景下验证限流提示；未验证私有仓库/代码搜索（需 token，未实现）
+- 未在 mac 真机上复测退出清理
+
+---
+
 ## v0.2.12 · 2026-12-05 · 用量统计：每个助手花了多少 token、每条接口还剩多少
 
 ### 现象（老板需求）

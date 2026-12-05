@@ -1,7 +1,7 @@
 // 子进程登记簿：应用退出时按「进程树」杀干净。
 // 为什么需要：Windows 上 child.kill() 只杀直接子进程，`cmd → node → ...` 的孙进程会残留；
 // mac/linux 上同理，只发 SIGTERM 给直接子进程，它拉起的孙进程会继续跑（表现就是"退出后还没结束"）。
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 
 const alive = new Set<ChildProcess>();
 
@@ -46,7 +46,8 @@ export function killTree(p: ChildProcess | null | undefined): void {
   if (!p || p.exitCode !== null || !p.pid) return;
   if (process.platform === 'win32') {
     try {
-      spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      // 必须同步等 taskkill 落地：异步 spawn 时主进程可能已经 exit，孙进程就漏杀了
+      spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 5_000 });
     } catch {
       // 下面的 kill 兜底
     }

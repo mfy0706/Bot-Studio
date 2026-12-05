@@ -295,6 +295,12 @@ export class Db {
   close() {
     if (this.closed) return;
     this.closed = true;
+    try {
+      // WAL 模式：先 checkpoint 再关，避免留下 -wal/-shm 让数据目录被占用
+      this.sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch {
+      // 有别的连接时 checkpoint 可能失败，不影响关闭
+    }
     this.sqlite.close();
   }
 }

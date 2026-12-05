@@ -204,13 +204,14 @@ export class Runtime {
         this.updateChat(agent.id, { ...item, pending: undefined, text: `${req.questions.map((q) => q.question).join(' / ')}\n→ ${ans ? JSON.stringify(ans) : '老板跳过'}` });
         return ans;
       },
-      sendMessage: async (to, text, expectsReply) => {
+      sendMessage: async (to, text, expectsReply, opts) => {
         const target = this.deps.resolveAgent(to) ?? this.deps.resolveAgent(to.trim());
         if (!target) throw new Error(`找不到队友「${to}」。可用的队友：${this.deps.agents.list().map((a) => a.name).join('、')}`);
         if (target.id === agent.id) throw new Error('不能给自己发消息');
-        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [target.id], text, expectsReply, clientMessageId: `${delivery.id}:${Math.random().toString(36).slice(2, 8)}` });
+        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [target.id], text, expectsReply, priority: opts?.priority, clientMessageId: `${delivery.id}:${Math.random().toString(36).slice(2, 8)}` });
         this.kick(target.id);
       },
+      interruptAgent: (id) => this.interrupt(this.deps.resolveAgent(id)?.id ?? id),
       spawnThread: async (title, firstMessage) => {
         const t = this.deps.agents.createThread(agent.id, title.slice(0, 60) || '子任务', turnId);
         this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [agent.id], text: firstMessage, threadId: t.id, clientMessageId: `spawn:${t.id}` });

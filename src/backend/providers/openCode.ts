@@ -10,7 +10,7 @@ const CMD = process.env.BOT_OPENCODE_CMD || 'opencode';
 
 async function runOnce(args: string[], timeoutMs = 8_000): Promise<{ ok: boolean; out: string; err: string }> {
   return new Promise((resolve) => {
-    const c = spawn(CMD, args, { shell: true, windowsHide: true });
+    const c = track(spawn(CMD, args, { shell: true, windowsHide: true }));
     let out = '';
     let err = '';
     const t = setTimeout(() => { c.kill(); resolve({ ok: false, out, err }); }, timeoutMs);

@@ -605,6 +605,8 @@ export class Studio {
     duty: string;
     access?: 'workspace' | 'ask' | 'full';
     model?: string;
+    /** 建人的父助手：子助手落在父助手工作区下的 team/<名字>，不跑回数据目录 */
+    parentId?: string;
     skills?: Array<{ name: string; content: string }>;
     setup?: { profile: string; model: string; newBaseUrl?: string; newApiKey?: string };
   }) {
@@ -625,6 +627,15 @@ export class Studio {
       model = model ?? p?.model;
     }
     const s = this.settings.get();
+    // 子助手要跟父助手在同一个工作空间里干活：默认落到 <父工作区>/team/<名字>
+    let workspacePath: string | undefined;
+    const parent = input.parentId ? this.agents.get(input.parentId) : undefined;
+    if (parent) {
+      const safe = input.name.replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 40) || 'agent';
+      workspacePath = path.join(parent.workspacePath, 'team', safe);
+      // 同名助手不共用一个目录，避免互相覆盖
+      if (fs.existsSync(workspacePath)) workspacePath = `${workspacePath}-${newId('a').slice(-5)}`;
+    }
     const a = this.agents.create({
       name: input.name,
       description: input.duty,
@@ -633,6 +644,7 @@ export class Studio {
       model: model ?? (s.defaultModel || undefined),
       profileId,
       access: input.access ?? 'ask',
+      workspacePath,
     });
     for (const sk of input.skills ?? []) {
       const safe = sk.name.replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 40) || 'skill';
@@ -710,7 +722,9 @@ export class Studio {
   }
 
   #onMailboxChanged(agentId: string) {
-    this.bus.emit({ type: 'deliveries-changed', agentId, deliveries: this.mailbox.listDeliveries(agentId) });
+    // 事件里的正文要和 queue.list 对齐：否则前端收到事件后正文会被刷空，看着像"没刷新"
+    const deliveries = this.mailbox.listDeliveries(agentId).map((d) => ({ ...d, message: this.mailbox.getMessage(d.messageId)?.text ?? '' }));
+    this.bus.emit({ type: 'deliveries-changed', agentId, deliveries });
     this.bus.emit({ type: 'agents-changed', agents: this.views() });
     // 任务里的派发完成了 → 把结果写回任务
     this.channels.absorb();
@@ -843,6 +857,7 @@ export class Studio {
       case 'agents.create': {
         const a = (args[0] ?? {}) as Record<string, unknown>;
         const s = this.settings.get();
+        const ws = asOptionalString(a.workspacePath, 1_000);
         const input: CreateAgentInput = {
           name: asString(a.name ?? '新队友', 80),
           title: asOptionalString(a.title, 120),
@@ -855,6 +870,8 @@ export class Studio {
           access: isAccessLevel(a.access) ? (a.access as AgentConfig['access']) : 'ask',
           additionalFolders: Array.isArray(a.additionalFolders) ? asStringArray(a.additionalFolders) : [],
           allowAutomation: a.allowAutomation === true,
+          // 老板在"创建助手"里选的工作空间：必须尊重，不能落回数据目录
+          workspacePath: ws ? path.resolve(ws) : undefined,
         };
         const created = this.agents.create(input);
         this.#emitAgents();

@@ -22,7 +22,7 @@ export interface CliSpec {
 
 export function runToText(cmd: string, args: string[], timeoutMs: number, cwd?: string, shell = false): Promise<{ ok: boolean; out: string; err: string; code: number | null }> {
   return new Promise((resolve) => {
-    const c = spawn(cmd, args, { shell, windowsHide: true, cwd, env: cliEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = track(spawn(cmd, args, { shell, windowsHide: true, cwd, env: cliEnv(), stdio: ['ignore', 'pipe', 'pipe'] }));
     let out = '';
     let err = '';
     let done = false;
@@ -80,12 +80,12 @@ export class ClaudeStyleCliProvider implements ProviderAdapter {
   /** 查版本：一看到版本号就返回，不再等进程退出（qoderclicn 退出要 11 秒） */
   #versionProbe(c: { cmd: string; pre: string[]; shell?: boolean }): Promise<{ ok: boolean; out: string; err: string; code: number | null }> {
     return new Promise((resolve) => {
-      const child = spawn(c.cmd, [...c.pre, '--version'], {
+      const child = track(spawn(c.cmd, [...c.pre, '--version'], {
         shell: c.shell ?? false,
         windowsHide: true,
         env: cliEnv(),
         stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      }));
       let out = '';
       let err = '';
       let done = false;

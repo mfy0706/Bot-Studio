@@ -11,7 +11,7 @@ import { findTrae, findTraeCliExe, TRAE_CLI_INSTALL_HINT } from './detect.js';
 
 function run(exe: string, args: string[], cwd: string, timeoutMs: number): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const c = spawn(exe, args, { cwd, shell: /\.cmd$/i.test(exe), windowsHide: true, env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = track(spawn(exe, args, { cwd, shell: /\.cmd$/i.test(exe), windowsHide: true, env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }));
     let out = '';
     let err = '';
     const t = setTimeout(() => c.kill(), timeoutMs);

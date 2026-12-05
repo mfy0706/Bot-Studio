@@ -127,7 +127,12 @@ export async function maybeCompact(input: CompactInput): Promise<CompactResult |
   const byModel = await modelSummary(older, input.settings, input.agentName);
   const fresh = byModel?.text ?? ruleSummary(older);
   const merged = prev?.summary ? `${prev.summary}\n${fresh}` : fresh;
-  const summary = merged.slice(0, SUMMARY_MAX);
+  // 超长时别直接砍尾巴：那会把"最新要点"整段丢掉。保留开头（早期结论）+ 结尾（最新进展），省略中段。
+  let summary = merged;
+  if (merged.length > SUMMARY_MAX) {
+    const half = Math.floor(SUMMARY_MAX / 2) - 12;
+    summary = `${merged.slice(0, half)}\n…（中段省略）…\n${merged.slice(merged.length - half)}`;
+  }
 
   input.db.run(
     `INSERT INTO thread_summaries (thread_id, upto_message_id, summary, dropped, updated_at)

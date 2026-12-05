@@ -66,7 +66,7 @@ class Rpc {
 
 async function runOnce(args: string[], timeoutMs = 8_000): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
-    const c = spawn(CMD, args, { shell: true, windowsHide: true });
+    const c = track(spawn(CMD, args, { shell: true, windowsHide: true }));
     let out = '';
     const t = setTimeout(() => { c.kill(); resolve({ ok: false, out }); }, timeoutMs);
     c.stdout?.on('data', (d) => (out += d.toString()));

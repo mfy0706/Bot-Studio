@@ -74,7 +74,17 @@ export class AutomationServer {
     const s = this.server;
     this.server = null;
     if (!s) return;
-    await new Promise<void>((resolve) => s.close(() => resolve()));
+    // keep-alive 连接会让 close() 一直等下去，退出时把现有连接强制断开，并加超时兜底
+    await new Promise<void>((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      timer = setTimeout(done, 2_000);
+      s.close(done);
+      (s as http.Server & { closeAllConnections?: () => void }).closeAllConnections?.();
+    });
     if (fs.existsSync(this.endpointFile)) fs.unlinkSync(this.endpointFile);
     this.deps.log?.('[自动化 API] 已关闭');
   }

@@ -22,6 +22,8 @@ export interface EnqueueInput {
   expectsReply?: boolean;
   replyToMessageId?: string;
   attachments?: AttachmentMeta[];
+  /** high = 插到队首（紧急指令），默认排队尾 */
+  priority?: 'high';
 }
 
 export interface Receipt {
@@ -97,7 +99,10 @@ export class MailboxStore {
           expectsReply: input.expectsReply,
           attachments: input.attachments,
         };
-        const pos = (this.db.get<{ p: number }>('SELECT COALESCE(MAX(position), 0) AS p FROM deliveries WHERE agent_id = ?', agentId)?.p ?? 0) + 1;
+        const pos = input.priority === 'high'
+          // 插到队首：取当前排队中最小 position 再减一，保证排在最前
+          ? (this.db.get<{ p: number }>("SELECT COALESCE(MIN(position), 1) AS p FROM deliveries WHERE agent_id = ? AND status = 'queued'", agentId)?.p ?? 1) - 1
+          : (this.db.get<{ p: number }>('SELECT COALESCE(MAX(position), 0) AS p FROM deliveries WHERE agent_id = ?', agentId)?.p ?? 0) + 1;
         const deliveryId = newId('dlv');
         this.db.run(
           `INSERT INTO messages (id, thread_id, agent_id, author_kind, sender_agent_id, text, at, reply_to, client_message_id, expects_reply, json)

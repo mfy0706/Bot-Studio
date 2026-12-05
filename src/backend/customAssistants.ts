@@ -2,6 +2,7 @@
 // 安全性说明：命令以老板本人身份运行，等同他自己在终端里敲；界面会写明这一点，不做隐式提权。
 import { spawn } from 'node:child_process';
 import { cliEnv } from './providers/pathEnv.js';
+import { track } from './procs.js';
 
 /** Windows 上有的程序输出 GBK、有的输出 UTF-8：先按 UTF-8 试，出现替换字符再按 GB18030 解 */
 function decodeSmart(buf: Buffer): string {
@@ -34,16 +35,16 @@ export function runCustomAssistant(template: string, prompt: string, timeoutMs =
   return new Promise((resolve) => {
     // Windows 控制台默认 GBK：显式走 cmd 并先切 UTF-8，否则中文输出会乱码
     const child = process.platform === 'win32'
-      ? spawn('cmd.exe', ['/d', '/s', '/c', command], {
+      ? track(spawn('cmd.exe', ['/d', '/s', '/c', command], {
           windowsHide: true,
           env: cliEnv(),
           stdio: ['ignore', 'pipe', 'pipe'],
-        })
-      : spawn('sh', ['-c', command], {
+        }))
+      : track(spawn('sh', ['-c', command], {
           windowsHide: true,
           env: cliEnv(),
           stdio: ['ignore', 'pipe', 'pipe'],
-        });
+        }));
     const outChunks: Buffer[] = [];
     const errChunks: Buffer[] = [];
     let done = false;

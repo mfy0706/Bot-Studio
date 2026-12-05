@@ -252,8 +252,10 @@ export interface ProviderHost {
   /** 适配器把需要人决定的事交给宿主；宿主按权限策略自动放行或挂起等老板 */
   requestApproval(req: Omit<ApprovalRequest, 'requestId' | 'at'>, onChoice?: (v: AgentSetupValues) => void): Promise<'accept' | 'decline'>;
   requestInput(req: { questions: Question[]; ownerOnly: boolean }): Promise<Record<string, string[]> | null>;
-  /** agent 给别的 agent 发消息（进对方队列） */
-  sendMessage(toAgentId: string, text: string, expectsReply: boolean): Promise<void>;
+  /** agent 给别的 agent 发消息（进对方队列）；priority=high 时插到队首 */
+  sendMessage(toAgentId: string, text: string, expectsReply: boolean, opts?: { priority?: 'high' }): Promise<void>;
+  /** 立刻打断某个正在跑回合的助手（紧急改方向用）；没在跑返回 false */
+  interruptAgent(agentId: string): boolean;
   /** 开一个子任务线程（同一个 agent，独立上下文，排在其队列之后） */
   spawnThread(title: string, firstMessage: string): Promise<{ threadId: string }>;
   /** 本轮所属的投递 ID（供 ask_owner 之类的幂等记录） */

@@ -64,3 +64,34 @@ test('建助手时把专属技能落到它自己的工作区', async (t) => {
   assert.match(fs.readFileSync(file, 'utf8'), /验收标准/);
   assert.match(agent!.instructions ?? '', /不猜/, '规则要写进 instructions');
 });
+
+test('创建助手尊重所选工作空间；子助手落在父助手工作区下', async (t) => {
+  const s = await make(t);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-ws-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const parentWs = path.join(root, 'my-project');
+
+  const parent = (await s.handle('agents.create', [{ name: '老板的助手', workspacePath: parentWs }])) as { id: string; workspacePath: string };
+  assert.equal(path.resolve(parent.workspacePath), path.resolve(parentWs), '必须在老板选的目录里干活，不能落到数据目录');
+  assert.ok(fs.existsSync(parentWs), '工作空间要真的建出来');
+
+  const made = s.createAgentForParent({ name: '程序', duty: '写代码', parentId: parent.id });
+  const child = s.agents.get(made.id)!;
+  assert.ok(
+    path.resolve(child.workspacePath).startsWith(path.resolve(parentWs) + path.sep),
+    '子助手必须继承父助手的工作空间（落在其子目录），不能跑回数据目录',
+  );
+});
+
+test('紧急消息可插到队首，普通消息仍按先来后到', async (t) => {
+  const s = await make(t);
+  const a = (await s.handle('agents.create', [{ name: '干活的' }])) as { id: string };
+  s.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: [a.id], text: '第一条' });
+  s.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: [a.id], text: '第二条' });
+  s.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: [a.id], text: '紧急改方向', priority: 'high' });
+
+  const queued = s.mailbox.listDeliveries(a.id, ['queued']);
+  assert.equal(s.mailbox.getMessage(queued[0].messageId)?.text, '紧急改方向', '高优先级要排在最前');
+  assert.equal(s.mailbox.getMessage(queued[1].messageId)?.text, '第一条');
+  assert.equal(s.mailbox.getMessage(queued[2].messageId)?.text, '第二条');
+});
