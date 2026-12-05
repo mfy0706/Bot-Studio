@@ -422,6 +422,16 @@ test('插件按助手加入：复制进该助手工作区，技能只给加入�
   assert.ok(!fs.existsSync(path.join(a.workspacePath, 'plugins', 'game-studio')), '移除后工作区不该留着目录');
 });
 
+test('内置游戏插件齐全：3D、2D、资产都能被发现且带技能', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const list = (await studio.handle('plugins.list')) as Array<{ id: string; skillSummaries: Array<{ name: string }> }>;
+  for (const id of ['game-3d-three', 'game-2d-canvas', 'game-assets']) {
+    const p = list.find((x) => x.id === id);
+    assert.ok(p, `应有内置插件 ${id}`);
+    assert.ok((p!.skillSummaries ?? []).length > 0, `${id} 应带技能索引`);
+  }
+});
+
 test('流水线插件接管：用真实旧 bot 目录时，阶段表来自插件', async (t) => {
   const realRoot = path.resolve(process.cwd(), '..');
   if (!fs.existsSync(path.join(realRoot, 'src', 'orchestrator.js'))) {

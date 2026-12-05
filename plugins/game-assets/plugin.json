@@ -1,0 +1,11 @@
+{
+  "id": "game-assets",
+  "name": "游戏资产（来源与规整）",
+  "description": "统一管理游戏素材：CC0 来源清单、命名与目录规范、许可登记、体积/格式检查、glTF 与贴图优化命令，附本地自检脚本，防止「来路不明的素材」进交付。",
+  "version": "0.1.0",
+  "color": "#7ad86b",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-assets/SKILL.md"],
+  "stages": ["列资产清单", "找 CC0 来源", "下载并登记", "命名与目录", "优化体积", "自检并汇报"]
+}

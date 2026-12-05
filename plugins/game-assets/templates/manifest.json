@@ -1,0 +1,4 @@
+{
+  "hero": { "file": "models/hero.glb", "license": "CC0", "author": "Quaternius" },
+  "coin": { "file": "textures/coin.webp", "license": "CC0", "author": "Kenney" }
+}

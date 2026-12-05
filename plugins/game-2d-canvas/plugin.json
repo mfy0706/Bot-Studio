@@ -1,0 +1,11 @@
+{
+  "id": "game-2d-canvas",
+  "name": "2D 游戏（Canvas）",
+  "description": "做看得过去的 2D 游戏：精灵图与动画帧、视差与相机、手感（输入缓冲/屏震/粒子/缓动）、固定步长与对象池。带单 HTML 起步模板，以及「不许拿矩形圆形当美术」的硬规矩。",
+  "version": "0.1.0",
+  "color": "#f5a63c",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-2d-canvas/SKILL.md"],
+  "stages": ["定风格与配色", "找/做精灵图", "手感与相机", "关卡与玩法", "UI 与音效", "性能与验收"]
+}
