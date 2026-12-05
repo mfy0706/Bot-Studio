@@ -85,6 +85,8 @@ async function gracefulQuit(): Promise<void> {
     log(`[退出] 收尾出错：${(e as Error).message}`);
   }
   const n = killAllTrees();
+  // 等一小会儿让 taskkill / SIGKILL 真正落到进程上，再退出；否则 mac 上偶尔会留下刚 fork 的孙进程
+  await new Promise((r) => setTimeout(r, 300));
   log(`[退出] 清理子进程 ${n} 个，退出`);
   app.exit(0);
 }
@@ -307,6 +309,7 @@ async function bootstrap() {
   studio = new Studio({ dataDir: resolvedDataDir, legacyBotRoot: app.isPackaged ? '' : LEGACY_BOT_ROOT, log, browser: browserExec });
   await studio.start();
   log(`[启动] 数据目录 ${studio.paths.dataDir}`);
+  log('[启动] 助手待命：不自动执行任何队列，等你发消息 / 恢复队列 / 手动跑定时任务后才开始');
   if (studio.orchestratorError) log(`[流水线] ${studio.orchestratorError}（可在设置里指定旧 bot 目录）`);
 
   studio.bus.on('*' as StudioEvent['type'], (evt) => {
@@ -732,6 +735,9 @@ if (!gotLock) {
     e.preventDefault();
     void gracefulQuit();
   });
+  // mac 上被 kill / 关终端时也要走同一条收尾路径，别让子进程变成孤儿
+  process.on('SIGINT', () => void gracefulQuit());
+  process.on('SIGTERM', () => void gracefulQuit());
 }
 
 // 自动更新：只在打包版里跑；开发模式什么都不做。
