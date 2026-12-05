@@ -26,7 +26,7 @@ import { Runtime } from './runtime.js';
 import { Transfers } from './transfers.js';
 import { AutomationServer } from './automation.js';
 import { Routines } from './routines.js';
-import { Knowledge } from './knowledge.js';
+import { AGENT_DIR, Knowledge } from './knowledge.js';
 import { AgentTemplates } from './templates.js';
 import { Channels } from './channels.js';
 import { Library } from './library.js';
@@ -95,6 +95,12 @@ function appVersion(): string {
 }
 /** 旧 bot 的根目录默认是 studio/ 的上一级（E:\AIxiangmu\bot） */
 const defaultLegacyBotRoot = (here: string) => path.resolve(here, '..', '..', '..');
+/** 内置插件目录：开发时在 studio/plugins；打包后在 app.asar.unpacked（真实文件，才能整份复制进工作区） */
+function builtinPluginsRoot(here: string): string {
+  const p = path.resolve(here, '..', '..', 'plugins');
+  const marker = `${path.sep}app.asar${path.sep}`;
+  return p.includes(marker) ? p.replace(marker, `${path.sep}app.asar.unpacked${path.sep}`) : p;
+}
 
 /** 统一流水线句柄：插件模块与旧桥接编排器都适配成这一种形状 */
 interface PipelineHandle {
@@ -155,7 +161,7 @@ export class Studio {
     this.settings = new SettingsStore(this.db);
     this.usage = new UsageStore(this.db, () => this.settings.get(), (patch) => this.settings.set(patch));
     this.plugins = new Plugins(
-      path.resolve(HERE, '..', '..', 'plugins'),
+      builtinPluginsRoot(HERE),
       path.join(this.paths.dataDir, 'plugins'),
       () => this.settings.get().enabledPlugins,
       (ids) => this.settings.set({ enabledPlugins: ids }),
@@ -658,7 +664,7 @@ export class Studio {
     });
     for (const sk of input.skills ?? []) {
       const safe = sk.name.replace(/[^\w\u4e00-\u9fa5-]/g, '_').slice(0, 40) || 'skill';
-      const dir = path.join(a.workspacePath, 'skills', safe);
+      const dir = path.join(a.workspacePath, AGENT_DIR, 'skills', safe);
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, 'SKILL.md'), sk.content, 'utf8');
     }
@@ -934,11 +940,11 @@ export class Studio {
         if (fs.existsSync(to) && !fs.statSync(to).isDirectory()) throw new Error(`不是文件夹：${to}`);
         fs.mkdirSync(to, { recursive: true });
         if (moveFiles) {
-          for (const name of ['MEMORY.md', 'skills', 'plugins']) {
-            const src = path.join(a.workspacePath, name);
-            if (!fs.existsSync(src)) continue;
-            const dst = path.join(to, name);
-            if (fs.existsSync(dst)) continue; // 新目录已有同名内容就不覆盖
+          // 先把老版本散在根目录的记忆/技能/插件收进 .botstudio，再整份带过去
+          this.agents.ensureWorkspace(a);
+          const src = path.join(a.workspacePath, AGENT_DIR);
+          const dst = path.join(to, AGENT_DIR);
+          if (fs.existsSync(src) && !fs.existsSync(dst)) {
             fs.cpSync(src, dst, { recursive: true, filter: (p) => !/[\\/]\.(deleted|removed)([\\/]|$)/.test(p) });
           }
         }

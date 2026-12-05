@@ -1,10 +1,15 @@
-// 技能与记忆：都落在每个 agent 的工作区里，老板可读可改，agent 可读可写。
-//   MEMORY.md         这个队友的长期记忆，每轮自动注入系统提示（截断）
-//   skills/<name>/SKILL.md  技能（作业说明书）；每轮只注入索引，agent 用 load_skill 按需读全文
+// 技能与记忆：都落在每个 agent 工作区的隐藏目录 .botstudio 里（跟 Trae 的 .trae、WorkBuddy 的 .workbuddy 一个思路），
+// 老板的项目目录保持干净，不会被记忆/技能/插件污染。
+//   .botstudio/MEMORY.md         这个队友的长期记忆，每轮自动注入系统提示（截断）
+//   .botstudio/skills/<name>/SKILL.md  技能（作业说明书）；每轮只注入索引，agent 用 load_skill 按需读全文
+//   .botstudio/plugins/<id>      这个助手加入的插件副本
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentConfig, SkillFile, SkillSummary } from '../shared/types.js';
 import { asString } from '../shared/utils.js';
+
+/** 助手自己在工作区里的隐藏目录 */
+export const AGENT_DIR = '.botstudio';
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const MAX_MEMORY_INJECT = 2_000;
@@ -19,11 +24,11 @@ export class Knowledge {
   /** 由 Studio 注入：返回某个助手可用的插件技能（工作区已加入的 + 全局启用的） */
   pluginSkills: (agent: AgentConfig) => ExternalSkill[] = () => [];
   memoryPath(agent: AgentConfig): string {
-    return path.join(agent.workspacePath, 'MEMORY.md');
+    return path.join(agent.workspacePath, AGENT_DIR, 'MEMORY.md');
   }
 
   skillsDir(agent: AgentConfig): string {
-    return path.join(agent.workspacePath, 'skills');
+    return path.join(agent.workspacePath, AGENT_DIR, 'skills');
   }
 
   getMemory(agent: AgentConfig): string {
@@ -105,8 +110,8 @@ export class Knowledge {
     const parts: string[] = [];
     const mem = this.getMemory(agent).trim();
     if (mem) {
-      const cut = mem.length > MAX_MEMORY_INJECT ? `${mem.slice(0, MAX_MEMORY_INJECT)}\n…（记忆过长已截断，完整内容在 MEMORY.md）` : mem;
-      parts.push(`# 你的长期记忆（MEMORY.md，可用 remember 追加）\n${cut}`);
+      const cut = mem.length > MAX_MEMORY_INJECT ? `${mem.slice(0, MAX_MEMORY_INJECT)}\n…（记忆过长已截断，完整内容在 ${AGENT_DIR}/MEMORY.md）` : mem;
+      parts.push(`# 你的长期记忆（${AGENT_DIR}/MEMORY.md，可用 remember 追加）\n${cut}`);
     }
     const skills = this.listSkills(agent);
     const external = this.pluginSkills(agent);

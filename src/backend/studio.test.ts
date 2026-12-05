@@ -407,7 +407,7 @@ test('插件按助手加入：复制进该助手工作区，技能只给加入�
   assert.equal(before.joined.length, 0, '新助手默认没加入任何插件');
 
   await studio.handle('plugins.agent.join', [a.id, 'game-studio']);
-  assert.ok(fs.existsSync(path.join(a.workspacePath, 'plugins', 'game-studio', 'plugin.json')), '插件应复制进助手工作区');
+  assert.ok(fs.existsSync(path.join(a.workspacePath, '.botstudio', 'plugins', 'game-studio', 'plugin.json')), '插件应复制进助手工作区的 .botstudio/plugins');
   const after = (await studio.handle('plugins.agent.list', [a.id])) as { available: Array<{ id: string; joined: boolean }> };
   assert.equal(after.available.find((p) => p.id === 'game-studio')!.joined, true);
 
@@ -419,7 +419,7 @@ test('插件按助手加入：复制进该助手工作区，技能只给加入�
 
   await studio.handle('plugins.agent.remove', [a.id, 'game-studio']);
   assert.equal(((await studio.handle('plugins.agent.list', [a.id])) as { joined: unknown[] }).joined.length, 0);
-  assert.ok(!fs.existsSync(path.join(a.workspacePath, 'plugins', 'game-studio')), '移除后工作区不该留着目录');
+  assert.ok(!fs.existsSync(path.join(a.workspacePath, '.botstudio', 'plugins', 'game-studio')), '移除后工作区不该留着目录');
 });
 
 test('内置游戏插件齐全：3D、2D、资产都能被发现且带技能', async (t) => {
@@ -601,7 +601,7 @@ test('资料库：扫描助手工作区、搜索、归档/取消归档；跳过 
 
   const all = (await studio.handle('library.list', [{ scope: 'all' }])) as Array<{ name: string; path: string; agentName: string; archived: boolean }>;
   const names = all.map((x) => x.name).sort();
-  assert.deepEqual(names, ['MEMORY.md', 'data.json', '报告.md'], '.git 里的文件不应出现；MEMORY.md 是助手自己的长期记忆');
+  assert.deepEqual(names, ['data.json', '报告.md'], '.git 与 .botstudio 等隐藏目录不应出现');
   assert.equal(all[0].agentName, '文件助手');
 
   const searched = (await studio.handle('library.list', [{ scope: 'all', q: '报告' }])) as Array<{ name: string }>;
@@ -702,10 +702,11 @@ test('助手菜单：置顶/未读/静音/隐藏能保存；复制带记忆；�
   list = (await studio.handle('agents.list')) as typeof list;
   assert.equal(list.find((x) => x.id === a.id)?.hidden, true);
 
-  fs.writeFileSync(path.join(a.workspacePath, 'MEMORY.md'), '- 老板偏好：先给结论\n');
+  fs.mkdirSync(path.join(a.workspacePath, '.botstudio'), { recursive: true });
+  fs.writeFileSync(path.join(a.workspacePath, '.botstudio', 'MEMORY.md'), '- 老板偏好：先给结论\n');
   const copy = (await studio.handle('agents.duplicate', [a.id])) as { id: string; name: string; workspacePath: string };
   assert.match(copy.name, /副本/);
-  assert.equal(fs.readFileSync(path.join(copy.workspacePath, 'MEMORY.md'), 'utf8').includes('先给结论'), true, '记忆要一起复制');
+  assert.equal(fs.readFileSync(path.join(copy.workspacePath, '.botstudio', 'MEMORY.md'), 'utf8').includes('先给结论'), true, '记忆要一起复制');
 
   const g = (await studio.handle('agents.groups.create', ['内容团队'])) as { id: string };
   await studio.handle('agents.update', [a.id, { groupId: g.id }]);

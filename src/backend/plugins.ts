@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { PluginView, SkillSummary, WorkflowTemplate } from '../shared/types.js';
-import { describe } from './knowledge.js';
+import { AGENT_DIR, describe } from './knowledge.js';
 
 export type { PluginView };
 
@@ -121,10 +121,10 @@ export class Plugins {
     return w;
   }
 
-  // ===== 助手级：把插件加入某个助手的工作区（<工作区>/plugins/<插件id>） =====
+  // ===== 助手级：把插件加入某个助手的工作区（<工作区>/.botstudio/plugins/<插件id>） =====
   /** 助手工作区的插件目录 */
   agentPluginsDir(workspacePath: string): string {
-    return path.join(workspacePath, 'plugins');
+    return path.join(workspacePath, AGENT_DIR, 'plugins');
   }
 
   /** 某个助手已加入的插件（工作区里的副本，恒为启用状态） */

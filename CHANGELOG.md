@@ -8,6 +8,33 @@
 
 ---
 
+## v0.2.16 · 2026-12-06 · 修「加入插件」打包后 ENOENT；助手文件收进 .botstudio
+
+### 现象（老板反馈）
+
+1. 安装版点「加入插件」报 `ENOENT, plugins\game-3d-three not found in ...\resources\app.asar`。
+2. 助手的记忆/技能/插件直接摊在工作区根目录，容易和老板自己的项目文件混在一起；希望像 Trae 的 `.trae`、WorkBuddy 的 `.workbuddy` 那样收进一个隐藏目录。
+
+### 根因
+
+1. 打包后内置插件在 `app.asar.unpacked` 里（`asarUnpack` 配了），但代码还按 `app.asar/plugins` 取路径，整份复制时 asar 虚拟路径不支持 `cpSync`。
+2. 记忆/技能/插件路径固定在工作区根目录，没有"助手自己的隐藏目录"这一层。
+
+### 改动
+
+- **打包路径修正**：内置插件根目录在打包环境自动指向 `app.asar.unpacked/plugins`（开发环境仍是 `studio/plugins`）
+- **助手文件收进 `.botstudio/`**：`MEMORY.md`、`skills/`、`plugins/` 统一放到 `<工作区>/.botstudio/`，项目根目录保持干净；子助手同理（`<父工作区>/team/<名字>/.botstudio/`）
+- **老数据自动迁移**：根目录的 `MEMORY.md`、带 `SKILL.md` 的技能目录、带 `plugin.json` 的插件目录会自动搬进 `.botstudio/`（只搬确定是我们自己的内容，不会误搬项目里同名目录）
+- 换工作区、复制助手都按 `.botstudio/` 整份迁移
+- 提示词与工具返回里的路径改为 `.botstudio/MEMORY.md`
+
+### 验证
+
+- `npm run typecheck` 通过；`npm test` 67 项全过（新增：老目录自动收进 `.botstudio`）
+- `npm run build` 成功
+
+---
+
 ## v0.2.15 · 2026-12-06 · 工作区可见可换；修「加入插件」未知方法
 
 ### 现象（老板反馈）

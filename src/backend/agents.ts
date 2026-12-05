@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AgentConfig, AgentGroup, ProviderId, AccessLevel, Thread } from '../shared/types.js';
 import { newId, now } from '../shared/utils.js';
 import type { Db } from './db.js';
+import { AGENT_DIR } from './knowledge.js';
 
 export interface AgentPaths {
   agentsRoot: string;
@@ -96,20 +97,66 @@ export class AgentStore {
   }
 
   /**
-   * 工作区里补齐"助手自己的文件"：MEMORY.md / skills/ / plugins/。
+   * 工作区里补齐"助手自己的文件"：.botstudio/{MEMORY.md,skills,plugins}。
    * 老板打开目录就能看到，不用等第一次使用才长出来；只读盘/无权限时不阻塞列表。
    */
   ensureWorkspace(agent: AgentConfig): void {
     try {
-      fs.mkdirSync(path.join(agent.workspacePath, 'skills'), { recursive: true });
-      fs.mkdirSync(path.join(agent.workspacePath, 'plugins'), { recursive: true });
-      const mem = path.join(agent.workspacePath, 'MEMORY.md');
+      const dir = path.join(agent.workspacePath, AGENT_DIR);
+      fs.mkdirSync(path.join(dir, 'skills'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'plugins'), { recursive: true });
+      this.#migrateLegacy(agent.workspacePath, dir);
+      const mem = path.join(dir, 'MEMORY.md');
       if (!fs.existsSync(mem)) {
         fs.writeFileSync(mem, `# 长期记忆\n\n> 这是「${agent.name}」的长期记忆：重要结论、约定、踩过的坑写在这里（助手会用 remember 追加）。\n`, 'utf8');
       }
     } catch {
       // 工作区在只读盘/无权限：照常返回，别因为补文件失败打不开助手
     }
+  }
+
+  /**
+   * 老版本把 MEMORY.md / skills / plugins 放在工作区根目录：搬进 .botstudio，根目录保持干净。
+   * 只搬"确定是我们自己的"东西（技能要有 SKILL.md，插件要有 plugin.json），
+   * 免得把老板项目里恰好叫 skills/、plugins/ 的目录误搬走。
+   */
+  #migrateLegacy(ws: string, dir: string): void {
+    const mem = path.join(ws, 'MEMORY.md');
+    const newMem = path.join(dir, 'MEMORY.md');
+    if (fs.existsSync(mem) && !fs.existsSync(newMem)) {
+      try {
+        fs.renameSync(mem, newMem);
+      } catch {
+        try {
+          fs.copyFileSync(mem, newMem);
+        } catch {
+          // 跨盘/占用就留着，不影响使用
+        }
+      }
+    }
+    const moveMarked = (name: 'skills' | 'plugins', marker: string) => {
+      const from = path.join(ws, name);
+      if (!fs.existsSync(from)) return;
+      const to = path.join(dir, name);
+      for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+        if (!e.isDirectory()) continue;
+        if (!fs.existsSync(path.join(from, e.name, marker))) continue;
+        const dst = path.join(to, e.name);
+        if (fs.existsSync(dst)) continue;
+        try {
+          fs.renameSync(path.join(from, e.name), dst);
+        } catch {
+          // 搬不动就留着，下次再试
+        }
+      }
+      try {
+        if (!fs.readdirSync(from).length) fs.rmdirSync(from);
+      } catch {
+        // 非空/占用就保留旧目录
+      }
+    };
+    moveMarked('skills', 'SKILL.md');
+    moveMarked('plugins', 'plugin.json');
   }
 
   update(id: string, patch: UpdateAgentInput): AgentConfig {
@@ -154,10 +201,8 @@ export class AgentStore {
       plugins: [...(src.plugins ?? [])],
     });
     try {
-      const mem = path.join(src.workspacePath, 'MEMORY.md');
-      if (fs.existsSync(mem)) fs.copyFileSync(mem, path.join(copy.workspacePath, 'MEMORY.md'));
-      const skills = path.join(src.workspacePath, 'skills');
-      if (fs.existsSync(skills)) fs.cpSync(skills, path.join(copy.workspacePath, 'skills'), { recursive: true });
+      const srcDir = path.join(src.workspacePath, AGENT_DIR);
+      if (fs.existsSync(srcDir)) fs.cpSync(srcDir, path.join(copy.workspacePath, AGENT_DIR), { recursive: true });
       const plugins = path.join(src.workspacePath, 'plugins');
       if (fs.existsSync(plugins)) fs.cpSync(plugins, path.join(copy.workspacePath, 'plugins'), { recursive: true, filter: (s) => !/[\\/]\.removed([\\/]|$)/.test(s) });
     } catch (e) {
