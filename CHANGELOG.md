@@ -8,6 +8,54 @@
 
 ---
 
+## v0.2.10 · 2026-12-05 · 关窗口 = 彻底结束；重开后等你发话才动
+
+### 现象（老板实测）
+
+> 我 Windows 关闭了窗口，还在进行。关闭窗口一切都要结束，立即保存当前情况，开启后也是等我指令才开始。
+
+### 根因（三条，都是真的）
+
+1. **退出时只停"直接子进程"**：`child.kill()` 在 Windows 上杀不到孙进程。助手跑 `cmd /c npm run build` 这种命令时，`cmd` 死了，`node` 还在后台继续干——这就是"关了窗口还在进行"。
+2. **`before-quit` 是 `void studio?.close()`**：不等收尾完成就退出，`db.close()` 可能来不及；也没有任何兜底去杀进程。
+3. **启动就自动开跑**：`Runtime.start()` 里 `for (const a of agents) this.kick(a.id)`，开机把所有助手的队列直接踢起来——老板没发话，助手自己就动了。
+
+### 改动
+
+- 新增 `src/backend/procs.ts`：子进程登记簿
+  - `track(child)`：所有长任务进程登记在册
+  - `killTree(child)`：Windows 上用 `taskkill /PID <pid> /T /F` 杀整棵进程树，其它平台 `kill()`
+  - `killAllTrees()`：退出时一次清光
+- 接入 `track` 的位置：内置助手的 shell（`direct.#exec`）、终端（`studio` 的 `terminal.run`）、Claude 系 CLI（`claudeStyleCli`）、Trae、Codex、OpenCode、PlainCli、ACP（`acpRunner`）
+- 各 provider 的 `interrupt()` 从 `child.kill()` 改成 `killTree()`，中断也能杀干净
+- `main/index.ts`：
+  - 新增唯一退出路径 `gracefulQuit()`：停助手 → 标中断 → 杀进程树 → 关库 → `app.exit(0)`，最多等 4 秒
+  - 主窗口 `close` 事件：拦一次（`preventDefault`）先走 `gracefulQuit`，不再有"关了窗口其实还在跑"
+  - `before-quit` 同样改走 `gracefulQuit`（Cmd+Q / 系统退出一致）
+  - `window-all-closed`：**mac 也退出**（原来 darwin 会留在后台），符合"关窗口就结束"
+- `runtime.ts`：
+  - `start()` 只把上次没结算的投递标成 `interrupted`，**不再自动 kick**
+  - 新增 `armed` 闸门：`kick()` 在未 arm 时直接返回；`arm()` 才放行
+  - `shutdown()` 把在跑的每一轮先写成 `interrupted`（带「老板关闭了窗口」的说明）再 abort，状态立刻落库
+- `studio.ts`：`chat.send` / `channels.send` / `queue.pause(false)` / `routines.runNow` 时调用 `arm()`，即"老板发话后才开跑"
+- `studio.close()`：顺序改成 停定时器 → 标中断 → 杀进程树 → 关接口 → 关库，每步都有 try/catch，任何一步失败都不阻止退出
+
+### 验证（构建产物 + 数据副本实跑）
+
+- `npm run typecheck` 通过；`npm test` 54 项全过；`npm run build` 通过
+- 用 `BotStudio-data` 副本启动，界面里执行 `window.close()`：
+  - `main.log` 依次出现 `[退出] 开始收尾：停助手、存状态、清理子进程`、`[退出] 清理子进程 0 个，退出`
+  - 进程表 `electron` 剩 0 个，命令 18 秒返回（含约 9 秒启动 + 1.5 秒等待）
+  - 数据库：`running = 0`；`completed 171 / failed 10 / interrupted 40 / queued 37` —— 37 条旧队列**仍是 queued**，没有自己开跑
+
+### 未验证（如实写明）
+
+- 没有用真实模型制造"正在跑的一轮"再关窗口，所以「在跑的那一轮被标成 interrupted」这条只有代码路径，没有实跑证据
+- 没有实跑"CLI 助手正在跑 `npm run build` 时关窗口"来验证 `taskkill /T` 确实清掉了孙进程（只验证了登记与清理流程本身）
+- 重开后第一次发话会把所有助手的历史队列一起放出来（这是队列语义），如果老板希望只跑当前这一条，需要再改
+
+---
+
 ## v0.2.9 · 2026-12-05 · 浏览器按助手分页（多助手同时用不再互相踩）
 
 ### 现象（老板反馈）

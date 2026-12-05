@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { killTree, track } from '../procs.js';
 import type { ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 import { findTrae, findTraeCliExe, TRAE_CLI_INSTALL_HINT } from './detect.js';
 
@@ -73,7 +74,7 @@ export class TraeProvider implements ProviderAdapter {
     if (full) args.push('-y');
     else args.push('--allowed-tool', 'Read,Grep,Glob');
     return new Promise<{ answer: string; interrupted?: boolean }>((resolve, reject) => {
-      const child = spawn(exe, args, { cwd: input.agent.workspacePath, shell: /\.cmd$/i.test(exe), windowsHide: true, env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = track(spawn(exe, args, { cwd: input.agent.workspacePath, shell: /\.cmd$/i.test(exe), windowsHide: true, env: { ...process.env, CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] }));
       this.procs.set(input.threadId, child);
       let out = '';
       let err = '';
@@ -94,7 +95,7 @@ export class TraeProvider implements ProviderAdapter {
   }
 
   interrupt(threadId: string) {
-    this.procs.get(threadId)?.kill();
+    killTree(this.procs.get(threadId));
   }
 }
 

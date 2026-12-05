@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { track } from '../procs.js';
 import type { ApprovalKind, ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 import { Policy } from '../policy.js';
 import type { Settings } from '../../shared/types.js';
@@ -1297,7 +1298,7 @@ export class DirectProvider implements ProviderAdapter {
 
   #exec(command: string, cwd: string, timeoutMs: number, signal: AbortSignal): Promise<string> {
     return new Promise((resolve) => {
-      const child = spawn(command, { cwd, shell: true, env: { ...process.env, CI: '1' }, windowsHide: true });
+      const child = track(spawn(command, { cwd, shell: true, env: { ...process.env, CI: '1' }, windowsHide: true }));
       let out = '';
       let done = false;
       const finish = (code: number | null, note: string) => {

@@ -3,6 +3,7 @@
 // 审批是服务端反向请求（execCommandApproval / applyPatchApproval），我们转给 Attention 等老板，回复 {decision}。
 // 注意：本机未安装 codex，此适配器未在真实命令上验证；以 probe() 结果为准。
 import { spawn, type ChildProcess } from 'node:child_process';
+import { killTree, track } from '../procs.js';
 import type { ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 
 const CMD = process.env.BOT_CODEX_CMD || 'codex';
@@ -120,7 +121,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
   }
 
   async #session<T>(fn: (rpc: Rpc) => Promise<T>): Promise<T> {
-    const child = spawn(CMD, ['app-server'], { shell: true, windowsHide: true, stdio: 'pipe' });
+    const child = track(spawn(CMD, ['app-server'], { shell: true, windowsHide: true, stdio: 'pipe' }));
     const rpc = new Rpc(child);
     const timer = setTimeout(() => child.kill(), 20_000);
     try {
@@ -132,7 +133,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
   }
 
   async runTurn(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void) {
-    const child = spawn(CMD, ['app-server'], { cwd: input.agent.workspacePath, shell: true, windowsHide: true, stdio: 'pipe' });
+    const child = track(spawn(CMD, ['app-server'], { cwd: input.agent.workspacePath, shell: true, windowsHide: true, stdio: 'pipe' }));
     const rpc = new Rpc(child);
     this.procs.set(input.threadId, child);
     let stderr = '';
@@ -211,6 +212,6 @@ export class CodexAppServerProvider implements ProviderAdapter {
   }
 
   interrupt(threadId: string) {
-    this.procs.get(threadId)?.kill();
+    killTree(this.procs.get(threadId));
   }
 }

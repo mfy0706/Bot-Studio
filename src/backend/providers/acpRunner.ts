@@ -3,6 +3,7 @@
 // 权限：一律拒绝（cancelled），不在这一版放开工具调用，避免绕过 Studio 的授权层。
 import { ClientSideConnection, ndJsonStream } from '@zed-industries/agent-client-protocol';
 import { spawn } from 'node:child_process';
+import { track } from '../procs.js';
 import { Readable, Writable } from 'node:stream';
 import { cliEnv } from './pathEnv.js';
 
@@ -13,13 +14,13 @@ export interface AcpRunResult {
 }
 
 export async function runAcp(command: string, prompt: string, cwd: string, timeoutMs = 180_000): Promise<AcpRunResult> {
-  const child = spawn(command, {
+  const child = track(spawn(command, {
     shell: true,
     windowsHide: true,
     cwd,
     env: cliEnv({ CI: '1' }),
     stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  }));
   if (!child.stdin || !child.stdout) {
     child.kill();
     return { ok: false, text: '', error: '无法连接到 ACP 进程的标准输入输出' };

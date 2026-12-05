@@ -2,6 +2,7 @@
 // 适用于：Claude Code、WorkBuddy 内置的 CodeBuddy CLI、千问办公内置的 Qoder CLI（参数体系一致，均已用 --help 核实）。
 // 权限：非"全权"的 agent 只开放只读工具（Read/Grep/Glob/LS），避免绕过授权层；全权用 --dangerously-skip-permissions。
 import { spawn, type ChildProcess } from 'node:child_process';
+import { killTree, track } from '../procs.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
@@ -131,7 +132,7 @@ export class ClaudeStyleCliProvider implements ProviderAdapter {
     if (this.spec.id === 'workbuddy') args.push('--max-turns', '40');
 
     return new Promise<{ answer: string; sessionId?: string; interrupted?: boolean }>((resolve, reject) => {
-      const child = spawn(c.cmd, args, { cwd: input.agent.workspacePath, shell: c.shell ?? false, windowsHide: true, env: cliEnv({ CI: '1' }), stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = track(spawn(c.cmd, args, { cwd: input.agent.workspacePath, shell: c.shell ?? false, windowsHide: true, env: cliEnv({ CI: '1' }), stdio: ['ignore', 'pipe', 'pipe'] }));
       this.procs.set(input.threadId, child);
       let buf = '';
       let raw = '';
@@ -197,7 +198,7 @@ export class ClaudeStyleCliProvider implements ProviderAdapter {
   }
 
   interrupt(threadId: string) {
-    this.procs.get(threadId)?.kill();
+    killTree(this.procs.get(threadId));
   }
 }
 

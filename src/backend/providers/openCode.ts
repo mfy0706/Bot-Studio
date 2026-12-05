@@ -3,6 +3,7 @@
 // 因此：只有「全权」档位的 agent 允许用它；其它档位直接报错，不绕过授权层。
 // 注意：本机未安装 opencode，未在真实命令上验证；JSON 输出的逐行形状按"容错解析"处理。
 import { spawn, type ChildProcess } from 'node:child_process';
+import { killTree, track } from '../procs.js';
 import type { ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 
 const CMD = process.env.BOT_OPENCODE_CMD || 'opencode';
@@ -67,7 +68,7 @@ export class OpenCodeProvider implements ProviderAdapter {
     if (input.resumeSessionId) args.push('--session', input.resumeSessionId);
 
     return new Promise<{ answer: string; sessionId?: string; interrupted?: boolean }>((resolve, reject) => {
-      const child = spawn(CMD, args, { cwd: input.agent.workspacePath, shell: true, windowsHide: true, env: { ...process.env, CI: '1' } });
+      const child = track(spawn(CMD, args, { cwd: input.agent.workspacePath, shell: true, windowsHide: true, env: { ...process.env, CI: '1' } }));
       this.procs.set(input.threadId, child);
       let buf = '';
       let stderr = '';
@@ -115,6 +116,6 @@ export class OpenCodeProvider implements ProviderAdapter {
   }
 
   interrupt(threadId: string) {
-    this.procs.get(threadId)?.kill();
+    killTree(this.procs.get(threadId));
   }
 }

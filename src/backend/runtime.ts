@@ -36,6 +36,8 @@ interface Active {
 export class Runtime {
   readonly providers: Record<ProviderId, ProviderAdapter>;
   private readonly active = new Map<string, Active>();
+  /** 老板是否已经发过话；没 arm 之前一律不开跑（重启后等你指令） */
+  private armed = false;
   /** 临时的对话项（工具调用、系统提示）。消息本体在库里，重启不丢；工具项重启后不保留。 */
   private readonly chatItems = new Map<string, ChatItem[]>();
   private readonly turnThreads = new Map<string, string>();
@@ -54,21 +56,49 @@ export class Runtime {
     return new Set([...this.active.values()].map((a) => a.deliveryId));
   }
 
-  /** 启动：把上次崩溃时没结算的投递标为 interrupted，然后把所有 agent 踢一遍。 */
+  /** 启动：只把上次没结算的投递标为 interrupted；不自动开跑，等老板发话（arm） */
   start(): number {
-    const n = this.deps.mailbox.recoverInterrupted(this.liveDeliveryIds());
-    for (const a of this.deps.agents.list()) this.kick(a.id);
+    return this.deps.mailbox.recoverInterrupted(this.liveDeliveryIds());
+  }
+
+  /**
+   * 老板发话后才允许开跑。启动时不 arm，所以重新打开应用不会自己动，
+   * 也不会把上次没跑完的队列自动续上。
+   */
+  arm(): number {
+    if (this.armed) return 0;
+    this.armed = true;
+    let n = 0;
+    for (const a of this.deps.agents.list()) {
+      this.kick(a.id);
+      n++;
+    }
     return n;
   }
 
+  isArmed(): boolean {
+    return this.armed;
+  }
+
+  /** 关窗口/退出时：把在跑的这一轮标成中断，并通知各家 CLI 停手 */
   async shutdown(): Promise<void> {
     for (const [agentId, a] of this.active) {
+      try {
+        this.deps.mailbox.setStatus(a.deliveryId, 'interrupted', { error: '老板关闭了窗口，这一轮已中断（进度和已完成的消息都已保存）' });
+      } catch {
+        // 状态写不进去也不能阻止退出
+      }
       a.controller.abort();
-      this.deps.providers[this.deps.agents.require(agentId).provider]?.interrupt?.(a.threadId);
+      try {
+        this.deps.providers[this.deps.agents.require(agentId).provider]?.interrupt?.(a.threadId);
+      } catch {
+        // 忽略
+      }
     }
   }
 
   kick(agentId: string) {
+    if (!this.armed) return;
     if (this.active.has(agentId)) return;
     const agent = this.deps.agents.get(agentId);
     if (!agent) return;

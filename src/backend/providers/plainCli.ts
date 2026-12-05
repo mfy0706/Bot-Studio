@@ -2,6 +2,7 @@
 // 只做三件事：查在不在（--version）、起一次非交互对话（<promptFlag> "..."）、把输出当回答。
 // 参数按各家公开用法写；没有真机验证过的会在界面里标出来，不假装支持。
 import { spawn, type ChildProcess } from 'node:child_process';
+import { killTree, track } from '../procs.js';
 import type { ProviderAdapter, ProviderCliSpec, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 import { runToText } from './claudeStyleCli.js';
 import { cliEnv } from './pathEnv.js';
@@ -49,13 +50,13 @@ export class PlainCliProvider implements ProviderAdapter {
     if (this.spec.modelFlag && input.agent.model) args.push(this.spec.modelFlag, input.agent.model);
 
     return new Promise<{ answer: string; sessionId?: string; interrupted?: boolean }>((resolve, reject) => {
-      const child = spawn(this.spec.command, args, {
+      const child = track(spawn(this.spec.command, args, {
         cwd: input.agent.workspacePath,
         shell: true,
         windowsHide: true,
         env: cliEnv({ CI: '1' }),
         stdio: ['ignore', 'pipe', 'pipe'],
-      });
+      }));
       this.procs.set(input.threadId, child);
       let out = '';
       let err = '';
@@ -83,6 +84,6 @@ export class PlainCliProvider implements ProviderAdapter {
   }
 
   interrupt(threadId: string) {
-    this.procs.get(threadId)?.kill();
+    killTree(this.procs.get(threadId));
   }
 }

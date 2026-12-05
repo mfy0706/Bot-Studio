@@ -7,6 +7,7 @@ import os from 'node:os';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Studio } from '../backend/studio.js';
+import { killAllTrees } from '../backend/procs.js';
 import type { ApiMethod, StudioEvent } from '../shared/types.js';
 import { ACCESS_LABELS } from '../shared/utils.js';
 
@@ -67,6 +68,26 @@ function flushLogs() {
 
 let studio: Studio | null = null;
 let win: BrowserWindow | null = null;
+/** 正在收尾退出：拦一次 close/before-quit，等状态落盘和进程清理完再走 */
+let quitting = false;
+
+/**
+ * 唯一的退出路径：停助手 → 把在跑的一轮标成中断 → 杀光子进程树 → 关库 → 退出。
+ * 最多等 4 秒，避免某个 provider 卡住把退出也拖住。
+ */
+async function gracefulQuit(): Promise<void> {
+  if (quitting) return;
+  quitting = true;
+  log('[退出] 开始收尾：停助手、存状态、清理子进程');
+  try {
+    await Promise.race([studio?.close() ?? Promise.resolve(), new Promise((r) => setTimeout(r, 4_000))]);
+  } catch (e) {
+    log(`[退出] 收尾出错：${(e as Error).message}`);
+  }
+  const n = killAllTrees();
+  log(`[退出] 清理子进程 ${n} 个，退出`);
+  app.exit(0);
+}
 
 /** 界面通过"选择文件"对话框拿到的路径才允许读回（用于图片预览/发给模型） */
 const allowedReadPaths = new Set<string>();
@@ -133,6 +154,14 @@ async function createWindow(hidden = false, extraHash = '') {
       // 内置浏览器用 <webview>：它有自己的进程与权限，主窗口这层必须显式打开
       webviewTag: true,
     },
+  });
+
+  // 关主窗口 = 彻底退出：先停助手、存状态、杀进程树，再真正退出。
+  // 不做「收到托盘继续跑」，老板要的是关掉就结束。
+  win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    void gracefulQuit();
   });
 
   // 内置浏览器的 <webview> 只允许 http/https，且不给 Node、不挂 preload，避免网页拿到本机能力
@@ -695,10 +724,13 @@ if (!gotLock) {
     });
   });
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    // mac 也一样：老板要的是「关窗口 = 结束」，不再留在后台跑助手
+    if (!quitting) void gracefulQuit();
   });
-  app.on('before-quit', () => {
-    void studio?.close();
+  app.on('before-quit', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    void gracefulQuit();
   });
 }
 

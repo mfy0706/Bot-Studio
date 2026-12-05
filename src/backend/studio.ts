@@ -37,6 +37,7 @@ import { resolvePaths, type StudioPaths } from './paths.js';
 import { PlainCliProvider } from './providers/plainCli.js';
 import { setExtraPaths } from './providers/pathEnv.js';
 import { findWorkBuddy, findQwenWorkCli } from './providers/detect.js';
+import { killAllTrees, track } from './procs.js';
 import { QWENWORK_CONFIG_DIR } from './providers/qwenwork.js';
 import { detectLocalServers } from './localModels.js';
 import { runCustomAssistant } from './customAssistants.js';
@@ -518,10 +519,28 @@ export class Studio {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    // 1) 先停定时器，不再产生新任务
     this.routines.stop();
-    await this.runtime.shutdown();
-    await this.automation.close();
-    this.db.close();
+    // 2) 把在跑的这一轮标成中断（先落库，再杀进程）
+    try {
+      await this.runtime.shutdown();
+    } catch (e) {
+      this.log(`[退出] 停助手时出错：${(e as Error).message}`);
+    }
+    // 3) 按进程树杀干净：CLI 助手、终端命令、脚本通道都可能留下孙进程
+    const killed = killAllTrees();
+    if (killed) this.log(`[退出] 已清理 ${killed} 个子进程树`);
+    // 4) 关自动化接口与数据库
+    try {
+      await this.automation.close();
+    } catch {
+      // 端口已经关了也算正常
+    }
+    try {
+      this.db.close();
+    } catch {
+      // 数据库已关
+    }
   }
 
   // ===== 视图 =====
@@ -672,7 +691,7 @@ export class Studio {
     const runId = `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const { spawn } = await import('node:child_process');
     return new Promise((resolve) => {
-      const child = spawn(command, { cwd: agent.workspacePath, shell: true, windowsHide: true, env: { ...process.env, CI: '1' } });
+      const child = track(spawn(command, { cwd: agent.workspacePath, shell: true, windowsHide: true, env: { ...process.env, CI: '1' } }));
       let output = '';
       const push = (s: string, done: boolean) => {
         output += s;
@@ -966,6 +985,8 @@ export class Studio {
         const threadId = asOptionalString(a.threadId, 200);
         const attachments = files.length ? this.transfers.importFiles(undefined, files) : undefined;
         const r = this.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: ids, text, threadId, expectsReply: a.expectsReply === true, replyToMessageId: asOptionalString(a.replyToMessageId, 200), attachments });
+        // 老板发话 = 授权开跑：把一直按着没动的队列放出来（重启后不会自己动）
+        this.runtime.arm();
         // 插队：新消息排到队首；如果这个助手正在跑，先停掉当前回合，让新指令立刻接上。
         // 上下文不丢：历史仍从消息表重建，被中断的那一轮回答也会以"已中断"落库。
         if (a.front === true) {
@@ -1009,6 +1030,7 @@ export class Studio {
         return { ok: true };
       }
       case 'routines.runNow': {
+        this.runtime.arm();
         await this.routines.runNow(asString(args[0], 200));
         return { ok: true };
       }
@@ -1034,7 +1056,10 @@ export class Studio {
         const id = asString(args[0], 200);
         const paused = args[1] === true;
         this.mailbox.setPaused(id, paused);
-        if (!paused) this.runtime.kick(id);
+        if (!paused) {
+          this.runtime.arm();
+          this.runtime.kick(id);
+        }
         return { ok: true };
       }
       case 'pending.list':
@@ -1286,6 +1311,7 @@ export class Studio {
         return this.channels.messages(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 200);
       case 'channels.send': {
         const a = (args[0] ?? {}) as Record<string, unknown>;
+        this.runtime.arm();
         return this.channels.send(asString(a.channelId, 200), asString(a.text, 20_000), asOptionalString(a.mentionAgentId, 200));
       }
       case 'channels.clear': {
