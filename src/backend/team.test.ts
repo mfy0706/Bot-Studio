@@ -83,6 +83,27 @@ test('创建助手尊重所选工作空间；子助手落在父助手工作区�
   );
 });
 
+test('助手自己的文件就在工作区里；换工作区会把记忆/技能带过去', async (t) => {
+  const s = await make(t);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-ws2-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const ws1 = path.join(root, 'a');
+  const a = (await s.handle('agents.create', [{ name: '在自己工作区干活', workspacePath: ws1 }])) as { id: string; workspacePath: string };
+  assert.ok(fs.existsSync(path.join(ws1, 'MEMORY.md')), '工作区里应立刻有 MEMORY.md');
+  assert.ok(fs.existsSync(path.join(ws1, 'skills')), '工作区里应有 skills/');
+  assert.ok(fs.existsSync(path.join(ws1, 'plugins')), '工作区里应有 plugins/');
+  fs.mkdirSync(path.join(ws1, 'skills', 'demo'), { recursive: true });
+  fs.writeFileSync(path.join(ws1, 'skills', 'demo', 'SKILL.md'), '# demo\n', 'utf8');
+
+  const ws2 = path.join(root, 'b');
+  const changed = (await s.handle('agents.workspace.change', [a.id, ws2])) as { workspacePath: string };
+  assert.equal(path.resolve(changed.workspacePath), path.resolve(ws2), '工作区应切到新目录');
+  assert.ok(fs.existsSync(path.join(ws2, 'MEMORY.md')), '记忆要复制到新工作区');
+  assert.ok(fs.existsSync(path.join(ws2, 'skills', 'demo', 'SKILL.md')), '技能要复制到新工作区');
+  assert.ok(fs.existsSync(path.join(ws1, 'MEMORY.md')), '旧目录保留，不删');
+});
+
 test('紧急消息可插到队首，普通消息仍按先来后到', async (t) => {
   const s = await make(t);
   const a = (await s.handle('agents.create', [{ name: '干活的' }])) as { id: string };

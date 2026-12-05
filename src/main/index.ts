@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Studio } from '../backend/studio.js';
 import { killAllTrees } from '../backend/procs.js';
-import type { ApiMethod, StudioEvent } from '../shared/types.js';
+import { API_METHODS, type ApiMethod, type StudioEvent } from '../shared/types.js';
 import { ACCESS_LABELS } from '../shared/utils.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)); // dist/main
@@ -19,28 +19,7 @@ const HEADLESS = process.argv.includes('--headless');
 /** --screenshot=<png>：后台开隐藏窗口，加载界面后截图保存再退出（自检用） */
 const SHOT = process.argv.find((a) => a.startsWith('--screenshot='))?.slice('--screenshot='.length);
 
-const METHODS = new Set<ApiMethod>([
-  'agents.list', 'agents.create', 'agents.update', 'agents.delete',
-  'agents.memory.get', 'agents.memory.set',
-  'agents.skills.list', 'agents.skills.read', 'agents.skills.write', 'agents.skills.delete',
-  'threads.list', 'threads.create', 'threads.delete',
-  'chat.items', 'chat.send', 'chat.interrupt', 'terminal.run',
-  'queue.list', 'queue.cancel', 'queue.reorder', 'queue.pause',
-  'pending.list', 'pending.respond',
-  'routines.list', 'routines.save', 'routines.delete', 'routines.runNow', 'routines.calendar', 'routines.runs',
-  'providers.probe', 'providers.catalog', 'providers.action', 'providers.testDirect', 'localModels.detect', 'profile.get', 'customAssistants.run', 'acpRegistry.list', 'kb.list', 'kb.write', 'kb.remove', 'profiles.save', 'profiles.activate', 'profiles.remove', 'profiles.models', 'settings.get', 'settings.set',
-  'pipeline.status', 'pipeline.start', 'pipeline.continue', 'pipeline.drill', 'pipeline.tools',
-  'plugins.list', 'plugins.set', 'plugins.skill', 'plugins.reload', 'plugins.market.list', 'plugins.market.install',
-  'templates.list', 'templates.save', 'templates.remove',
-  'channels.list', 'channels.create', 'channels.update', 'channels.delete',
-  'channels.messages', 'channels.send', 'channels.clear', 'channels.compress',
-  'library.list', 'library.archive', 'library.unarchive',
-  'agents.duplicate', 'agents.groups.list', 'agents.groups.create', 'agents.groups.rename', 'agents.groups.delete',
-  'workflows.list', 'workflows.get', 'workflows.create', 'workflows.save', 'workflows.delete', 'workflows.run', 'workflows.runs',
-  'workflows.templates', 'workflows.instantiate',
-  'usage.overview', 'usage.balance', 'usage.quota.set',
-  'team.messages',
-]);
+const METHODS = new Set<ApiMethod>(API_METHODS);
 
 let logFile: string | null = null;
 const log = (s: string) => {

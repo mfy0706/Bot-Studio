@@ -609,31 +609,104 @@ export interface StudioApi {
   onEvent(cb: (evt: StudioEvent) => void): () => void;
 }
 
-export type ApiMethod =
-  | 'agents.list' | 'agents.create' | 'agents.update' | 'agents.delete'
-  | 'agents.memory.get' | 'agents.memory.set'
-  | 'agents.skills.list' | 'agents.skills.read' | 'agents.skills.write' | 'agents.skills.delete'
-  | 'threads.list' | 'threads.create' | 'threads.delete'
-  | 'chat.items' | 'chat.send' | 'chat.interrupt' | 'terminal.run'
-  | 'queue.list' | 'queue.cancel' | 'queue.reorder' | 'queue.pause'
-  | 'pending.list' | 'pending.respond'
-  | 'routines.list' | 'routines.save' | 'routines.delete' | 'routines.runNow'
-  | 'routines.calendar' | 'routines.runs'
-  | 'providers.probe' | 'providers.catalog' | 'providers.action' | 'providers.testDirect' | 'localModels.detect' | 'profile.get' | 'customAssistants.run' | 'acpRegistry.list' | 'kb.list' | 'kb.write' | 'kb.remove' | 'profiles.save' | 'profiles.activate' | 'profiles.remove' | 'profiles.models' | 'settings.get' | 'settings.set'
-  | 'pipeline.status' | 'pipeline.start' | 'pipeline.continue' | 'pipeline.drill' | 'pipeline.tools'
-  | 'plugins.list' | 'plugins.set' | 'plugins.skill' | 'plugins.reload'
-  | 'plugins.agent.list' | 'plugins.agent.join' | 'plugins.agent.remove'
-  | 'plugins.market.list' | 'plugins.market.install'
-  | 'templates.list' | 'templates.save' | 'templates.remove'
-  | 'channels.list' | 'channels.create' | 'channels.update' | 'channels.delete'
-  | 'channels.messages' | 'channels.send' | 'channels.clear' | 'channels.compress'
-  | 'library.list' | 'library.archive' | 'library.unarchive'
-  | 'agents.duplicate'
-  | 'agents.groups.list' | 'agents.groups.create' | 'agents.groups.rename' | 'agents.groups.delete'
-  | 'workflows.list' | 'workflows.get' | 'workflows.create' | 'workflows.save' | 'workflows.delete' | 'workflows.run' | 'workflows.runs'
-  | 'workflows.templates' | 'workflows.instantiate'
-  | 'usage.overview' | 'usage.balance' | 'usage.quota.set'
-  | 'team.messages';
+/** 界面可调用的方法清单：主进程白名单也从这里生成，避免两边漏同步 */
+export const API_METHODS = [
+  'agents.list',
+  'agents.create',
+  'agents.update',
+  'agents.delete',
+  'agents.workspace.change',
+  'agents.memory.get',
+  'agents.memory.set',
+  'agents.skills.list',
+  'agents.skills.read',
+  'agents.skills.write',
+  'agents.skills.delete',
+  'threads.list',
+  'threads.create',
+  'threads.delete',
+  'chat.items',
+  'chat.send',
+  'chat.interrupt',
+  'terminal.run',
+  'queue.list',
+  'queue.cancel',
+  'queue.reorder',
+  'queue.pause',
+  'pending.list',
+  'pending.respond',
+  'routines.list',
+  'routines.save',
+  'routines.delete',
+  'routines.runNow',
+  'routines.calendar',
+  'routines.runs',
+  'providers.probe',
+  'providers.catalog',
+  'providers.action',
+  'providers.testDirect',
+  'localModels.detect',
+  'profile.get',
+  'customAssistants.run',
+  'acpRegistry.list',
+  'kb.list',
+  'kb.write',
+  'kb.remove',
+  'profiles.save',
+  'profiles.activate',
+  'profiles.remove',
+  'profiles.models',
+  'settings.get',
+  'settings.set',
+  'pipeline.status',
+  'pipeline.start',
+  'pipeline.continue',
+  'pipeline.drill',
+  'pipeline.tools',
+  'plugins.list',
+  'plugins.set',
+  'plugins.skill',
+  'plugins.reload',
+  'plugins.agent.list',
+  'plugins.agent.join',
+  'plugins.agent.remove',
+  'plugins.market.list',
+  'plugins.market.install',
+  'templates.list',
+  'templates.save',
+  'templates.remove',
+  'channels.list',
+  'channels.create',
+  'channels.update',
+  'channels.delete',
+  'channels.messages',
+  'channels.send',
+  'channels.clear',
+  'channels.compress',
+  'library.list',
+  'library.archive',
+  'library.unarchive',
+  'agents.duplicate',
+  'agents.groups.list',
+  'agents.groups.create',
+  'agents.groups.rename',
+  'agents.groups.delete',
+  'workflows.list',
+  'workflows.get',
+  'workflows.create',
+  'workflows.save',
+  'workflows.delete',
+  'workflows.run',
+  'workflows.runs',
+  'workflows.templates',
+  'workflows.instantiate',
+  'usage.overview',
+  'usage.balance',
+  'usage.quota.set',
+  'team.messages',
+] as const;
+
+export type ApiMethod = (typeof API_METHODS)[number];
 
 // ===== 推给界面的事件 =====
 export type StudioEvent =

@@ -28,7 +28,7 @@ export interface CreateAgentInput {
   plugins?: string[];
 }
 
-export type UpdateAgentInput = Partial<Omit<CreateAgentInput, 'workspacePath'>> & {
+export type UpdateAgentInput = Partial<CreateAgentInput> & {
   pinned?: boolean;
   muted?: boolean;
   hidden?: boolean;
@@ -87,11 +87,29 @@ export class AgentStore {
       updatedAt: at,
     };
     const order = this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM agents')!.n;
+    this.ensureWorkspace(agent);
     this.db.transact(() => {
       this.db.dispatch('agent', id, 'agent-created', agent);
       this.#upsert(agent, order);
     });
     return agent;
+  }
+
+  /**
+   * 工作区里补齐"助手自己的文件"：MEMORY.md / skills/ / plugins/。
+   * 老板打开目录就能看到，不用等第一次使用才长出来；只读盘/无权限时不阻塞列表。
+   */
+  ensureWorkspace(agent: AgentConfig): void {
+    try {
+      fs.mkdirSync(path.join(agent.workspacePath, 'skills'), { recursive: true });
+      fs.mkdirSync(path.join(agent.workspacePath, 'plugins'), { recursive: true });
+      const mem = path.join(agent.workspacePath, 'MEMORY.md');
+      if (!fs.existsSync(mem)) {
+        fs.writeFileSync(mem, `# 长期记忆\n\n> 这是「${agent.name}」的长期记忆：重要结论、约定、踩过的坑写在这里（助手会用 remember 追加）。\n`, 'utf8');
+      }
+    } catch {
+      // 工作区在只读盘/无权限：照常返回，别因为补文件失败打不开助手
+    }
   }
 
   update(id: string, patch: UpdateAgentInput): AgentConfig {

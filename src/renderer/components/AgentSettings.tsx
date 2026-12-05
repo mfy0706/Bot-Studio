@@ -91,6 +91,20 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
   };
   const access = Form.useWatch('access', form) ?? 'ask';
 
+  /** 换工作区：把记忆/技能/插件复制到新目录，旧目录保留 */
+  const changeWorkspace = async () => {
+    if (!agent) return;
+    try {
+      const picked = await api.pickFolder();
+      if (!picked) return;
+      await api.call('agents.workspace.change', agent.id, picked);
+      message.success(t('agent.workspaceChanged'));
+      onSaved();
+    } catch (e) {
+      message.error(errorText(e));
+    }
+  };
+
   return (
     <Form form={form} layout="vertical" requiredMark={false}>
       <Form.Item name="name" label={t('agent.name')} rules={[{ required: true, message: t('agent.nameRequired') }]}><Input maxLength={40} placeholder={t('agent.namePh')} /></Form.Item>
@@ -115,7 +129,16 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
       </Form.Item>
       <Form.Item name="additionalFolders" label={t('agent.folders')}><Select mode="tags" placeholder={t('agent.foldersPh')} tokenSeparators={[',', ';', '\n']} /></Form.Item>
       <Form.Item name="allowAutomation" valuePropName="checked" label={t('agent.allowAutomation')} extra={t('agent.allowAutomationHelp')}><Switch /></Form.Item>
-      {agent && <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('agent.workspace')}：{agent.workspacePath}<br />{t('agent.id')}：{agent.id}<br />{t('agent.usage')}：{usage ? `${t('usage.inOut', { input: usage.inputTokens.toLocaleString('zh-CN'), output: usage.outputTokens.toLocaleString('zh-CN'), turns: String(usage.turns) })}` : '—'}</Typography.Paragraph>}
+      {agent && (
+        <Form.Item label={t('agent.workspace')} extra={t('agent.workspaceHelp')}>
+          <Space.Compact style={{ width: '100%' }}>
+            <Input readOnly value={agent.workspacePath} title={agent.workspacePath} />
+            <Button onClick={() => void api.revealPath(agent.workspacePath)}>{t('agent.workspaceOpen')}</Button>
+            <Button type="primary" ghost onClick={() => void changeWorkspace()}>{t('agent.workspaceChange')}</Button>
+          </Space.Compact>
+        </Form.Item>
+      )}
+      {agent && <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('agent.id')}：{agent.id}<br />{t('agent.usage')}：{usage ? `${t('usage.inOut', { input: usage.inputTokens.toLocaleString('zh-CN'), output: usage.outputTokens.toLocaleString('zh-CN'), turns: String(usage.turns) })}` : '—'}</Typography.Paragraph>}
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message={`${t('agent.accessInfo')} `} />
       <Space style={{ display: 'flex', justifyContent: 'space-between' }}>
         {agent ? (

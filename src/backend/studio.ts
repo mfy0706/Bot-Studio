@@ -557,6 +557,8 @@ export class Studio {
   // ===== 视图 =====
   views(): AgentView[] {
     return this.agents.list().map((a) => {
+      // 老助手的工作区也补齐 MEMORY.md/skills/plugins，老板打开目录就能看到自己的文件
+      this.agents.ensureWorkspace(a);
       const q = this.mailbox.listDeliveries(a.id, ['queued']).length;
       const pending = this.attention.count(a.id);
       const msgs = this.mailbox.listMessages(a.id, 1);
@@ -919,6 +921,28 @@ export class Studio {
         // 权限档位跟模型会话无关，切一下"全权"就把聊天上下文清掉，等于人为制造断片
         const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId', 'access', 'plugins'].includes(k));
         if (!metaOnly) this.agents.clearSessions(this.agents.ensureThread(id));
+        this.#emitAgents();
+        return updated;
+      }
+      case 'agents.workspace.change': {
+        // 换工作区：把助手自己的文件（记忆/技能/插件）复制过去，旧目录保留不删，老板后悔还能找回
+        const id = asString(args[0], 200);
+        const to = path.resolve(asString(args[1], 1_000));
+        const moveFiles = args[2] !== false;
+        const a = this.agents.require(id);
+        if (path.resolve(a.workspacePath) === to) return a;
+        if (fs.existsSync(to) && !fs.statSync(to).isDirectory()) throw new Error(`不是文件夹：${to}`);
+        fs.mkdirSync(to, { recursive: true });
+        if (moveFiles) {
+          for (const name of ['MEMORY.md', 'skills', 'plugins']) {
+            const src = path.join(a.workspacePath, name);
+            if (!fs.existsSync(src)) continue;
+            const dst = path.join(to, name);
+            if (fs.existsSync(dst)) continue; // 新目录已有同名内容就不覆盖
+            fs.cpSync(src, dst, { recursive: true, filter: (p) => !/[\\/]\.(deleted|removed)([\\/]|$)/.test(p) });
+          }
+        }
+        const updated = this.agents.update(id, { workspacePath: to });
         this.#emitAgents();
         return updated;
       }

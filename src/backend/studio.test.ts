@@ -601,7 +601,7 @@ test('资料库：扫描助手工作区、搜索、归档/取消归档；跳过 
 
   const all = (await studio.handle('library.list', [{ scope: 'all' }])) as Array<{ name: string; path: string; agentName: string; archived: boolean }>;
   const names = all.map((x) => x.name).sort();
-  assert.deepEqual(names, ['data.json', '报告.md'], '.git 里的文件不应出现');
+  assert.deepEqual(names, ['MEMORY.md', 'data.json', '报告.md'], '.git 里的文件不应出现；MEMORY.md 是助手自己的长期记忆');
   assert.equal(all[0].agentName, '文件助手');
 
   const searched = (await studio.handle('library.list', [{ scope: 'all', q: '报告' }])) as Array<{ name: string }>;
