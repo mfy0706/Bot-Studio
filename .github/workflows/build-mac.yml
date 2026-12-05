@@ -47,6 +47,14 @@ jobs:
       - name: Show artifacts
         run: ls -lh release
 
+      # GitHub 会把资产名里的空格换成点；latest-mac.yml 里若还是空格，自动更新会 404
+      - name: Fix file names in latest-mac.yml
+        run: |
+          if [ -f release/latest-mac.yml ]; then
+            sed -i '' 's/Bot Studio-/Bot.Studio-/g' release/latest-mac.yml
+            cat release/latest-mac.yml
+          fi
+
       - name: Upload to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
