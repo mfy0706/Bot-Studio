@@ -10,9 +10,9 @@ on:
         required: true
         default: 'v0.2.6'
       runner:
-        description: '运行器标签（排查时可用 ubuntu-latest；正式打 mac 用 macos-14）'
+        description: '运行器标签（正式打包用 macos-latest；macos-14 在这个仓库会被直接取消，别用）'
         required: false
-        default: 'macos-14'
+        default: 'macos-latest'
   push:
     tags:
       - 'v*'
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   mac:
-    runs-on: ${{ inputs.runner || 'macos-14' }}
+    runs-on: ${{ inputs.runner || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
 
