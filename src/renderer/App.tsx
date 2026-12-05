@@ -633,7 +633,9 @@ function AppShell() {
                 onNewThread={() => void newThread()}
                 onSend={send}
                 onRespond={respond}
-                onInterrupt={() => void api.call('chat.interrupt', selectedId).catch(err)}
+                onInterrupt={() => void api.call<{ interrupted: boolean }>('chat.interrupt', selectedId).then((r) => {
+                  if (r?.interrupted) message.success(tt('chat.interrupted', { name: current?.name ?? '' }));
+                }).catch(err)}
                 onAccess={(access) => {
                   void api.call('agents.update', selectedId, { access }).then(() => refreshAgents()).catch(err);
                 }}

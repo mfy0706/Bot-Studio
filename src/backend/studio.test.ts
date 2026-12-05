@@ -18,7 +18,7 @@ function fakeModel(script: Script[] | ByAgent): Promise<{ baseUrl: string; reque
   const server = http.createServer((req, res) => {
     let data = '';
     req.on('data', (c) => (data += c));
-    req.on('end', () => {
+    req.on('end', async () => {
       if (req.url?.endsWith('/models')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ data: [{ id: 'fake' }] }));
@@ -37,7 +37,13 @@ function fakeModel(script: Script[] | ByAgent): Promise<{ baseUrl: string; reque
         queue = script[name ?? '_'] ?? [];
       }
       const fn = queue.shift();
-      const out = fn ? fn(body, body.model) : { content: '脚本用尽' };
+      let out: unknown;
+      try {
+        out = await (fn ? fn(body, body.model) : { content: '脚本用尽' });
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: (e as Error).message } }));
+      }
       const message = 'tool_calls' in (out as object) ? out : { role: 'assistant', content: String((out as { content: string }).content) };
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ message }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
@@ -588,6 +594,45 @@ test('助手“移动到任务”：把助手加进任务成员；任务不能�
 
   // 任务只剩一个成员时，前端不会让它移出（后端 members 为空会拒绝）
   await assert.rejects(() => studio.handle('channels.update', [ch.id, { members: [] }]), /至少要留一个助手/);
+});
+
+test('删掉助手后，任务里的幽灵成员被剔除；成员全没了任务自动清理', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const a = (await studio.handle('agents.create', [{ name: '甲' }])) as { id: string };
+  const b = (await studio.handle('agents.create', [{ name: '乙' }])) as { id: string };
+  const ch = (await studio.handle('channels.create', [{ name: '甲的任务', members: [a.id, b.id] }])) as { id: string };
+
+  await studio.handle('agents.delete', [a.id]);
+  const left = (await studio.handle('channels.list')) as Array<{ id: string; members: string[] }>;
+  assert.deepEqual(left.find((x) => x.id === ch.id)?.members, [b.id], '被删的助手要从任务成员里剔除');
+
+  await studio.handle('agents.delete', [b.id]);
+  const gone = (await studio.handle('channels.list')) as Array<{ id: string }>;
+  assert.ok(!gone.some((x) => x.id === ch.id), '成员全被删掉的任务应自动清理');
+});
+
+test('结束对话只中断指定助手，别的助手照常跑完', async (t) => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const { studio } = await makeStudio(t, {
+    甲: [async () => { await sleep(1_500); return { content: '甲完成' }; }],
+    乙: [async () => { await sleep(1_500); return { content: '乙完成' }; }],
+  } as never);
+  const a = (await studio.handle('agents.create', [{ name: '甲' }])) as { id: string };
+  const b = (await studio.handle('agents.create', [{ name: '乙' }])) as { id: string };
+
+  await studio.handle('chat.send', [{ recipientAgentIds: [a.id], text: '干活' }]);
+  await studio.handle('chat.send', [{ recipientAgentIds: [b.id], text: '干活' }]);
+  await waitFor(() => studio.runtime.isRunning(a.id) && studio.runtime.isRunning(b.id), '两个助手都在跑');
+
+  const r = (await studio.handle('chat.interrupt', [a.id])) as { interrupted: boolean };
+  assert.equal(r.interrupted, true, '甲应被中断');
+
+  await waitFor(
+    () => studio.mailbox.listDeliveries(b.id).find((d) => d.status === 'completed'),
+    '乙应照常跑完',
+  );
+  assert.ok(studio.mailbox.listDeliveries(a.id).some((d) => d.status === 'interrupted'), '甲的状态是 interrupted');
+  assert.equal(studio.mailbox.listDeliveries(b.id).some((d) => d.status === 'interrupted'), false, '乙不该被牵连');
 });
 
 test('资料库：扫描助手工作区、搜索、归档/取消归档；跳过 .git 等目录', async (t) => {

@@ -359,6 +359,8 @@ export class Studio {
     // 不再自动创建"AI 头头"：老板进来自己创建助手、自己命名（模板只作起点）。
     this.#retireLegacyDefaultAgent();
     if (this.agents.list().length === 0) this.log('[启动] 还没有助手，等老板创建');
+    const prunedTasks = this.channels.prune();
+    if (prunedTasks) this.log(`[清理] 有 ${prunedTasks} 个任务组的成员已被删除，已剔除幽灵成员/空任务`);
     const recovered = this.runtime.start();
     if (recovered) this.log(`[恢复] 上次有 ${recovered} 条未完成投递，已标为 interrupted`);
     const scheduled = this.routines.start();
@@ -977,6 +979,7 @@ export class Studio {
         if (this.runtime.isRunning(id)) this.runtime.interrupt(id);
         for (const r of this.routines.list(id)) this.routines.delete(r.id);
         this.agents.delete(id);
+        this.channels.prune();
         this.#emitAgents();
         return { ok: true };
       }

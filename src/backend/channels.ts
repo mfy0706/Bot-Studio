@@ -59,7 +59,45 @@ export class Channels {
   list(): Channel[] {
     return this.deps.db
       .all<ChannelRow>('SELECT * FROM channels WHERE archived = 0 ORDER BY updated_at DESC')
-      .map((r) => this.#row(r));
+      .map((r) => this.#row(r))
+      // 成员都被删掉的任务不再出现在列表里（等 prune 清理）
+      .filter((c) => c.members.some((id) => this.#agent(id)));
+  }
+
+  /** 只看某个助手参与的任务：不跟别人一个组，就不该看到人家的任务内容 */
+  listForAgent(agentId: string): Channel[] {
+    return this.list().filter((c) => c.members.includes(agentId));
+  }
+
+
+  /**
+   * 清掉"成员已被删除"的任务：剔除幽灵成员，一个活人都没有的任务连消息一起删。
+   * 启动时和删助手时各跑一次，免得旧任务一直挂在列表里被新助手看到。
+   */
+  prune(): number {
+    let changed = 0;
+    for (const r of this.deps.db.all<ChannelRow>('SELECT * FROM channels').map((row) => row)) {
+      const members = this.deps.db
+        .all<{ agent_id: string }>('SELECT agent_id FROM channel_members WHERE channel_id = ? ORDER BY rowid', r.id)
+        .map((x) => x.agent_id);
+      const live = members.filter((id) => this.#agent(id));
+      const leadOk = r.lead_agent_id === null || live.includes(r.lead_agent_id);
+      if (live.length === members.length && leadOk) continue;
+      if (live.length === 0) {
+        this.remove(r.id);
+        changed++;
+        continue;
+      }
+      const lead = r.lead_agent_id && live.includes(r.lead_agent_id) ? r.lead_agent_id : live[0];
+      this.deps.db.transact(() => {
+        this.deps.db.run('DELETE FROM channel_members WHERE channel_id = ?', r.id);
+        for (const m of live) this.deps.db.run('INSERT INTO channel_members (channel_id, agent_id) VALUES (?, ?)', r.id, m);
+        this.deps.db.run('UPDATE channels SET lead_agent_id = ?, updated_at = ? WHERE id = ?', lead, new Date().toISOString(), r.id);
+      });
+      changed++;
+    }
+    if (changed) this.#emit();
+    return changed;
   }
 
   get(id: string): Channel {
