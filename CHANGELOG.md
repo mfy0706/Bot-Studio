@@ -8,6 +8,41 @@
 
 ---
 
+## v0.2.7 · 2026-12-05 · 支持 macOS 12（Monterey）：Electron 降到 43
+
+### 老板的问题
+
+Mac 是 macOS 12，0.2.6 的 dmg 要更高版本，装不上/打不开。
+
+### 查到的证据
+
+- 把 0.2.6 的 mac arm64 zip 下载下来，读 `Bot Studio.app/Contents/MacOS/Bot Studio` 的 Mach-O `LC_BUILD_VERSION`：**minos = 13.0.0**，Electron Framework 也是 13.0.0 → Electron 45.5.0 最低要 macOS 13，Monterey 装不了
+- 逐个测 Electron 官方 darwin 包的 minos：**40.0.0 → 12.0.0**、**43.0.0 → 12.0.0**、**44.0.0 → 13.0.0**，所以 macOS 12 能用的最高大版本是 **43**
+- 取 43 的最新补丁 **43.9.1**（npm dist-tag `43-x-y`）
+
+### 改了什么
+
+| 文件 | 改动 |
+|---|---|
+| `package.json` / `package-lock.json` | `electron` 45.5.0 → **43.9.1**（devDependency，Windows 和 mac 用同一个运行时，避免两端行为不一致） |
+| `.github/workflows/build-mac.yml` | 打包后加 `otool -l … LC_BUILD_VERSION`，把实际最低系统版本打进 CI 日志，不再靠猜 |
+
+### 验证
+
+- Electron 43 的 Windows 二进制通过 npmmirror 重新下载（GitHub 下载在这台机器上走代理会卡住）
+- `npm run typecheck` 通过（按 Electron 43 的类型检查，没有用到 44/45 才有的 API）
+- `npm test` 54 项全过
+- `npm run build` 通过（0.2.7）
+- Windows 安装包 0.2.7 已重新打包（Electron 43）
+
+### 未验证 / 已知限制
+
+- **mac 包必须在 macOS 上打**，这次仍走 GitHub Actions（`macos-latest`）；产物最低系统版本以 CI 的 `otool` 日志 + 下载 zip 复查为准
+- 未签名，首次打开要右键「打开」或 `xattr -cr`
+- 没有真 Mac 可运行验证；Electron 43 只是“最低系统版本 = 12.0”，实际在 Monterey 上的表现需要老板装机确认
+
+---
+
 ## v0.2.6 · 2026-12-05 · 助手一次问多个问题时，改成「一个一个问」
 
 ### 补充：macOS 安装包（同一版本号）
