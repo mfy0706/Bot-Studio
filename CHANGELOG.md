@@ -8,6 +8,44 @@
 
 ---
 
+## v0.2.8 · 2026-12-05 · 队列改成整页，能看到每个助手的队列
+
+### 现象（老板反馈）
+
+> 队列功能出现了问题。队列应显示每个助手的任务队列。现在显示的是任务页面最左边是一部分队列，不能选择查看每个助手的。
+
+### 根因
+
+- 左侧图标条的「队列」按钮走的是 `iconToTab.queue → setPanelTab('queue')`，只会打开聊天右侧那条 260px 的窄面板
+- 窄面板里 `QueuePanel` 拿的是**当前选中的那个助手**（`agent={current}`），没有任何选人的入口
+- 所以在任务页/聊天页点队列，看到的就是一条挤在边上的窄条，而且只能看到当前助手
+
+### 改动
+
+- 新增整页 `src/renderer/components/QueuePage.tsx`：
+  - 左列列出所有未隐藏的助手（头像、名字、排队数、已暂停标记），点谁看谁
+  - 右侧直接复用原来的 `QueuePanel`（取消、置顶、上移、暂停全部不变），不复制一套逻辑
+  - 进入时默认选中当前聊天里的那个助手
+- `App.tsx`：`onIcon('queue')` 改为打开整页（`view='queue'`）；`TopView` 增加 `'queue'`；`activeIcon` 与 `compactLeft` 同步；再点一次队列图标退回聊天
+- `i18n.ts`：新增 `queue.pageTitle / queue.pageSub / queue.pageEmpty`（中英）
+- `styles.css`：新增 `.queue-page-body / .queue-agents / .queue-agent / .queue-detail`
+- **没动的**：聊天右侧面板里的队列页签、`QueuePanel` 本身、`queue.*` 后端接口
+
+### 验证
+
+- `npm run typecheck` 通过；`npm test` 54 项全过；`npm run build` 通过
+- 用老板 `BotStudio-data` 副本跑构建产物自检（跑完已删副本）：
+  - 点左侧队列图标 → `.queue-page` 出现，左列 4 个助手（我的PM / 阿策 / 小码 / 小美）
+  - 默认「我的PM」38 条，点「阿策」→ 15 条且高亮切换，页面里 `textarea` 数量为 0
+  - 截图确认：左侧列表、右侧状态标签与正文、暂停开关都正常
+
+### 未验证 / 已知限制
+
+- 没在安装版里点过，只有构建产物 + 数据副本自检
+- 队列条目正文仍是单行省略（沿用原 `QueuePanel` 的 `Typography ellipsis`），长文本要展开得另做
+
+---
+
 ## v0.2.7 · 2026-12-05 · 支持 macOS 12（Monterey）：Electron 降到 43
 
 ### 老板的问题

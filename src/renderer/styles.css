@@ -234,6 +234,14 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .queue-item { display: flex; gap: 8px; align-items: center; width: 100%; min-width: 0; flex-wrap: wrap; }
 .queue-cancel { flex: 0 0 auto; }
 .queue-text { flex: 1; }
+.queue-page-body { display: grid; grid-template-columns: 220px 1fr; min-height: 0; min-width: 0; }
+.queue-agents { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--bg-bar); }
+.queue-agent { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.queue-agent:hover { background: rgba(255,255,255,.05); }
+.queue-agent.active { background: rgba(139,108,246,.16); }
+.queue-agent-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
+.queue-detail { min-width: 0; overflow-y: auto; padding: 12px 16px 20px; }
+.queue-detail .badge { margin: 0; }
 .center-empty { margin: 80px auto; }
 
 /* ===== 插件页 ===== */

@@ -10,6 +10,7 @@ import { BrowserPanel } from './components/BrowserPanel';
 import { installBrowserAgent } from './browserAgent';
 import { ConversationList, type IconKey, type SideSection, type LibraryScope } from './components/ConversationList';
 import { ChannelView } from './components/ChannelView';
+import { QueuePage } from './components/QueuePage';
 import { ChannelCreateDialog } from './components/ChannelCreateDialog';
 import { LibraryView } from './components/LibraryView';
 import { ChatView } from './components/ChatView';
@@ -431,13 +432,19 @@ function AppShell() {
       err(e);
     }
   };
-  const iconToTab: Partial<Record<IconKey, PanelTab | 'workflow' | 'schedule' | 'plugins' | 'global'>> = { agents: 'agent', channels: 'agent', library: 'agent', workflow: 'workflow', schedule: 'schedule', plugins: 'plugins', routines: 'routines', queue: 'queue', terminal: 'terminal', global: 'global' };
-  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
+  const iconToTab: Partial<Record<IconKey, PanelTab | 'workflow' | 'schedule' | 'plugins' | 'global'>> = { agents: 'agent', channels: 'agent', library: 'agent', workflow: 'workflow', schedule: 'schedule', plugins: 'plugins', routines: 'routines', terminal: 'terminal', global: 'global' };
+  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : view === 'queue' ? 'queue' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
   const onIcon = (k: IconKey | null) => {
-    if (!k) return setPanelTab(null);
+    if (!k) {
+      // 再点一次队列图标：从队列整页退回聊天
+      if (view === 'queue') setView('chat');
+      return setPanelTab(null);
+    }
     // 「驱动与模型」= 服务商：整页显示，不用右侧窄面板
     if (k === 'drivers') { setView('settings'); setSettingsTab('providers'); setPanelTab(null); return; }
     if (k === 'browser') { setBrowserMounted(true); setView('browser'); setPanelTab(null); return; }
+    // 队列：整页看所有助手的队列，能自己选人；右侧窄面板还可以单独开某个助手的队列
+    if (k === 'queue') { setView('queue'); setPanelTab(null); return; }
     const target = iconToTab[k];
     if (!target) return setPanelTab(null);
     if (target === 'workflow') return setView('workflow');
@@ -459,7 +466,7 @@ function AppShell() {
   const showPanel = showChat && panelTab !== null;
   // 工作流 / 插件是整页视图：左侧只留图标条，不显示任务栏
   // 沟通记录页也保留助手列表：老板在上面看完对话，点任意助手就能直接回到聊天
-  const compactLeft = view === 'workflow' || view === 'plugins' || view === 'schedule' || view === 'settings';
+  const compactLeft = view === 'workflow' || view === 'plugins' || view === 'schedule' || view === 'settings' || view === 'queue';
 
   return (
     <div className="app">
@@ -497,6 +504,13 @@ function AppShell() {
             )}
             {view === 'browser' ? null : view === 'workflow' ? (
               <WorkflowPage onBack={() => setView('chat')} />
+            ) : view === 'queue' ? (
+              <QueuePage
+                agents={agents}
+                initialAgentId={selectedId}
+                onBack={() => setView('chat')}
+                onPause={(id, v) => { void api.call('queue.pause', id, v).then(() => refreshAgents()).catch(err); }}
+              />
             ) : view === 'schedule' ? (
               <SchedulePage
                 agents={agents}
