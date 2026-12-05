@@ -14,6 +14,8 @@
 
 - `electron-builder.yml` 新增 `mac`：dmg + zip，`arch: [x64, arm64]`（Intel 和 Apple Silicon 各一份），`identity: null` 走未签名（没有 Apple 开发者证书）
 - 新增 `.github/workflows/build-mac.yml`：在 GitHub 的 macOS 机器上 `npm ci && npm run build && electron-builder --mac --x64 --arm64`，再把 `*.dmg / *.zip / latest-mac.yml` 传到指定 Release（Windows 上打不出 dmg，只能在 macOS 上打）
+- 实际的坑：`runs-on: macos-14` 在这个仓库会被 GitHub **0 秒取消**（无日志、无 runner）；同一工作流用 `ubuntu-latest` 能正常跑，换成 `macos-latest` 立刻正常，所以默认值定为 `macos-latest`
+- 2026-12-05 已成功打出并上传到 v0.2.6：`Bot.Studio-0.2.6-arm64.dmg`(187MB)、`Bot.Studio-0.2.6-x64.dmg`(191MB)、两个 zip、`latest-mac.yml`
 - **未签名**：首次打开要么右键 →「打开」，要么在终端执行 `xattr -cr "/Applications/Bot Studio.app"`；没有做 Apple 公证
 - **没有在真 Mac 上运行过**：打包在 GitHub 的 macOS 机器上完成，运行效果需要老板在 Mac 上验证
 
