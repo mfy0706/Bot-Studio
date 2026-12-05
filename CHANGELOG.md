@@ -33,13 +33,14 @@ Mac 是 macOS 12，0.2.6 的 dmg 要更高版本，装不上/打不开。
 - `npm run typecheck` 通过（按 Electron 43 的类型检查，没有用到 44/45 才有的 API）
 - `npm test` 54 项全过
 - `npm run build` 通过（0.2.7）
-- Windows 安装包 0.2.7 已重新打包（Electron 43）
+- Windows 安装包 0.2.7 已重新打包（Electron 43），并用老板数据的副本启动自检：`Electron/43.9.1`，左侧「塔防游戏 · 4 个助手」分组、聊天区、输入框、图标条都正常
+- mac 包由 GitHub Actions 打出（run 47479890525 成功），CI 里 `otool -l … LC_BUILD_VERSION` 实测 **x64 与 arm64 的 minos 都是 12.0**；`latest-mac.yml` 的资产名已由工作流修正为 `Bot.Studio-…`，两个 dmg 下载均返回 200
 
 ### 未验证 / 已知限制
 
-- **mac 包必须在 macOS 上打**，这次仍走 GitHub Actions（`macos-latest`）；产物最低系统版本以 CI 的 `otool` 日志 + 下载 zip 复查为准
-- 未签名，首次打开要右键「打开」或 `xattr -cr`
-- 没有真 Mac 可运行验证；Electron 43 只是“最低系统版本 = 12.0”，实际在 Monterey 上的表现需要老板装机确认
+- 没有真 Mac 可以运行验证；只能证明「最低系统版本 = 12.0、包结构正确」，Monterey 上的实际表现要老板装机确认
+- 未签名，首次打开要右键「打开」或 `xattr -cr "/Applications/Bot Studio.app"`
+- Electron 43 的 Windows 安装包未做长时间使用验证，只做了启动自检
 
 ---
 
