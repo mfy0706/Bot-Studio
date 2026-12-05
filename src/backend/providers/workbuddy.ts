@@ -47,7 +47,7 @@ export const WORKBUDDY_LOGIN_HINT = 'CodeBuddy CLI（WorkBuddy 内置）未登�
 let loginCache: { at: number; value: { login: 'ok' | 'required' | 'unknown'; detail?: string; modelsReason?: string } } | null = null;
 
 export class WorkBuddyProvider extends ClaudeStyleCliProvider {
-  constructor(mcpConfig?: () => string | null) {
+  constructor(mcpConfig?: (agentId?: string) => string | null) {
     const w = findWorkBuddy();
     super({
       mcpConfig,

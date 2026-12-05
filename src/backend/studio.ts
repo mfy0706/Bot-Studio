@@ -117,17 +117,19 @@ export class Studio {
   readonly automation: AutomationServer;
   readonly knowledge = new Knowledge();
   readonly kb = new KnowledgeBase((ws) => KnowledgeBase.defaultFile(ws));
-  readonly claude = new ClaudeCliProvider(() => this.mcpConfigPath);
+  readonly claude = new ClaudeCliProvider((agentId) => this.#mcpConfigFor(agentId));
   readonly codex = new CodexAppServerProvider();
   readonly opencode = new OpenCodeProvider();
-  readonly workbuddy = new WorkBuddyProvider(() => this.mcpConfigPath);
-  readonly qwenwork = new QwenWorkProvider(() => this.mcpConfigPath);
+  readonly workbuddy = new WorkBuddyProvider((agentId) => this.#mcpConfigFor(agentId));
+  readonly qwenwork = new QwenWorkProvider((agentId) => this.#mcpConfigFor(agentId));
   readonly trae = new TraeProvider();
   routines!: Routines;
   readonly legacyBotRoot: string;
   readonly browser: import('./browserHost.js').BrowserExec | null;
   /** 浏览器 MCP 配置（给 CLI 助手用）；没生成就是 null */
   private mcpConfigPath: string | null = null;
+  /** 按助手生成的 MCP 配置缓存：每个助手一个文件，浏览器才落到它自己那一页 */
+  private readonly mcpConfigByAgent = new Map<string, string>();
   readonly plugins: Plugins;
   readonly market: PluginMarket;
   readonly templates: AgentTemplates;
@@ -187,6 +189,7 @@ export class Studio {
         resolveAgent: (id) => this.#resolveAgent(id),
         getAgent: (id) => this.agents.get(id),
         teammates: () => this.agents.list().map((a) => ({ name: a.name, description: a.description })),
+        workspacePeers: (id) => this.workspacePeers(id),
         createRoutine: (r) => this.routines.save({ ...r, enabled: true }),
         knowledge: this.knowledge,
         knowledgeBase: { write: (ws, input) => this.kb.write(ws, input), search: (ws, q, n) => this.kb.search(ws, q, n), list: (ws) => this.kb.list(ws), remove: (ws, id) => this.kb.remove(ws, id) },
@@ -389,6 +392,8 @@ export class Studio {
 
   /** 给 CLI 助手写一份 MCP 配置：指向本机自动化 API 的 /v1/browser 通道 */
   #writeBrowserMcpConfig(): void {
+    // 端口或令牌变了，按助手生成的那批旧文件全部作废
+    this.mcpConfigByAgent.clear();
     try {
       const s = this.settings.get();
       const file = path.join(this.paths.dataDir, 'browser-mcp.json');
@@ -418,6 +423,30 @@ export class Studio {
     } catch (e) {
       this.log(`[浏览器] MCP 配置写不出来：${(e as Error).message}`);
       this.mcpConfigPath = null;
+    }
+  }
+
+  /**
+   * 某个 CLI 助手该用的 MCP 配置：每个助手一份，env 里带 STUDIO_AGENT_ID，
+   * 这样它点开的网页落在它自己那一页，不会和别的助手抢同一个浏览器。
+   */
+  #mcpConfigFor(agentId?: string): string | null {
+    if (!agentId) return this.mcpConfigPath;
+    const hit = this.mcpConfigByAgent.get(agentId);
+    if (hit && fs.existsSync(hit)) return hit;
+    if (!this.mcpConfigPath) return null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.mcpConfigPath, 'utf8')) as { mcpServers?: Record<string, { env?: Record<string, string> }> };
+      const srv = raw.mcpServers?.studio_browser;
+      if (!srv) return this.mcpConfigPath;
+      srv.env = { ...(srv.env ?? {}), STUDIO_AGENT_ID: agentId };
+      const file = path.join(this.paths.dataDir, `browser-mcp-${agentId.replace(/[^\w-]/g, '_')}.json`);
+      fs.writeFileSync(file, JSON.stringify(raw, null, 2), { mode: 0o600 });
+      this.mcpConfigByAgent.set(agentId, file);
+      return file;
+    } catch (e) {
+      this.log(`[浏览器] 按助手写 MCP 配置失败，退回公共配置：${(e as Error).message}`);
+      return this.mcpConfigPath;
     }
   }
 
@@ -528,6 +557,24 @@ export class Studio {
         // 已经结束/被拒了，忽略
       }
     }
+  }
+
+  /** 和这个助手共用同一个工作区的其他助手（实时算，符号链接/大小写都归一） */
+  workspacePeers(agentId: string): string[] {
+    const me = this.agents.get(agentId);
+    if (!me) return [];
+    const norm = (p: string) => {
+      try {
+        return fs.realpathSync.native(p).replace(/\\+$/, '').toLowerCase();
+      } catch {
+        return path.resolve(p).replace(/\\+$/, '').toLowerCase();
+      }
+    };
+    const mine = norm(me.workspacePath);
+    return this.agents
+      .list()
+      .filter((x) => x.id !== agentId && norm(x.workspacePath) === mine)
+      .map((x) => x.name);
   }
 
   /** 主 agent 建助手：写规则 + 把专属技能落到它自己的工作区 */

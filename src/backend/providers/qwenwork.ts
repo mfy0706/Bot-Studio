@@ -34,7 +34,7 @@ function credentialFile(): { path: string; exists: boolean; mtime?: string } {
 export const QWENWORK_CONFIG_DIR = path.join(os.homedir(), '.qwenworkcn');
 
 export class QwenWorkProvider extends ClaudeStyleCliProvider {
-  constructor(mcpConfig?: () => string | null) {
+  constructor(mcpConfig?: (agentId?: string) => string | null) {
     const exe = findQwenWorkCli();
     super({
       mcpConfig,

@@ -1,8 +1,10 @@
 // 浏览器执行器（渲染进程）：把助手的浏览器工具落成对 <webview> 的真实操作。
 // 约定：快照给元素打 data-bot="N"，模型用 N 或 CSS 选择器定位。
+// 多助手隔离：每个助手一个自己的 <webview>（按 agentId 注册），页面/导航/编号互不影响；
+// 同一个助手内部的连续操作串行（否则它自己的 snapshot 编号会被自己打乱）。
 import { normalizeUrl } from './components/BrowserPanel';
 
-interface WebviewLike extends HTMLElement {
+export interface BrowserViewLike extends HTMLElement {
   loadURL(url: string): Promise<void>;
   getURL(): string;
   getTitle(): string;
@@ -16,25 +18,81 @@ interface WebviewLike extends HTMLElement {
   capturePage(): Promise<{ toDataURL(): string }>;
 }
 
-const view = (): WebviewLike | undefined => (window as unknown as { __browserView?: WebviewLike }).__browserView;
+/** 同时最多挂几页；界面按这个数淘汰最久没用的那个 */
+export const MAX_BROWSER_PAGES = 3;
+/** 没有身份的调用（老的 MCP 配置、兜底）落到这一页 */
+export const FALLBACK_PAGE = '__default';
+/** 老板自己开的那一页，不被助手挤掉 */
+export const OWNER_PAGE = 'owner';
+
+const views = new Map<string, BrowserViewLike>();
+const lastUsed = new Map<string, number>();
+const busy = new Map<string, number>();
+const chains = new Map<string, Promise<unknown>>();
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** 浏览器面板没开就请界面打开它，然后等元素挂上 */
-async function ensureView(timeoutMs = 6_000): Promise<WebviewLike> {
-  let w = view();
-  if (w) return w;
-  window.dispatchEvent(new CustomEvent('studio:open-browser'));
+/** 界面挂上/卸下一页时登记（null = 卸下） */
+export function registerBrowserView(agentId: string, v: BrowserViewLike | null): void {
+  if (v) views.set(agentId, v);
+  else views.delete(agentId);
+}
+
+export function getBrowserView(agentId: string): BrowserViewLike | undefined {
+  return views.get(agentId);
+}
+
+export function browserAgentIds(): string[] {
+  return [...views.keys()];
+}
+
+export function isBrowserBusy(agentId: string): boolean {
+  return (busy.get(agentId) ?? 0) > 0;
+}
+
+export function browserLastUsed(agentId: string): number {
+  return lastUsed.get(agentId) ?? 0;
+}
+
+/** 要从现有页里淘汰谁：最久没用、且此刻不在执行操作的那个；都不行就返回 null */
+export function pickEvictable(tabs: string[], keep?: string): string | null {
+  let best: string | null = null;
+  let at = Number.POSITIVE_INFINITY;
+  for (const id of tabs) {
+    if (id === keep || id === FALLBACK_PAGE || id === OWNER_PAGE) continue;
+    if (isBrowserBusy(id)) continue;
+    const t = browserLastUsed(id);
+    if (t < at) {
+      at = t;
+      best = id;
+    }
+  }
+  return best;
+}
+
+/** 同一个助手的操作排队执行；不同助手互不影响 */
+function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = chains.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  chains.set(key, next.catch(() => undefined));
+  return next;
+}
+
+/** 这个助手的页没挂就请界面开一页，然后等元素挂上 */
+async function ensureView(agentId: string, timeoutMs = 8_000): Promise<BrowserViewLike> {
+  const hit = views.get(agentId);
+  if (hit) return hit;
+  window.dispatchEvent(new CustomEvent('studio:open-browser', { detail: { agentId } }));
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
     await sleep(200);
-    w = view();
+    const w = views.get(agentId);
     if (w) {
       await sleep(700); // 给它一点时间初始化进程
       return w;
     }
   }
-  throw new Error('浏览器没打开（界面里没有 webview）');
+  throw new Error(`浏览器页面不够用：同时最多 ${MAX_BROWSER_PAGES} 个助手在用，且每个都在忙着；等别的助手用完再试`);
 }
 
 /** 把 "3" / "[3]" / "#3" 变成选择器；其他原样当 CSS 选择器 */
@@ -83,8 +141,8 @@ const TYPE_JS = (sel: string, text: string, submit: boolean) => `(() => {
   return 'OK';
 })()`;
 
-export async function execBrowserOp(op: string, args: Record<string, unknown>): Promise<unknown> {
-  const w = await ensureView();
+async function runOp(op: string, args: Record<string, unknown>, agentId: string): Promise<unknown> {
+  const w = await ensureView(agentId);
   switch (op) {
     case 'open': {
       const url = normalizeUrl(String(args.url ?? ''));
@@ -161,7 +219,7 @@ export async function execBrowserOp(op: string, args: Record<string, unknown>): 
     case 'screenshot': {
       const img = await w.capturePage();
       const url = img.toDataURL();
-      window.dispatchEvent(new CustomEvent('studio:browser-shot', { detail: url }));
+      window.dispatchEvent(new CustomEvent('studio:browser-shot', { detail: { agentId, url } }));
       return '已截图，老板能在浏览器面板看到。';
     }
     case 'eval': {
@@ -175,12 +233,26 @@ export async function execBrowserOp(op: string, args: Record<string, unknown>): 
   }
 }
 
+export function execBrowserOp(op: string, args: Record<string, unknown>, agentId?: string): Promise<unknown> {
+  const who = agentId || FALLBACK_PAGE;
+  return serialized(who, async () => {
+    busy.set(who, (busy.get(who) ?? 0) + 1);
+    lastUsed.set(who, Date.now());
+    try {
+      return await runOp(op, args, who);
+    } finally {
+      busy.set(who, Math.max(0, (busy.get(who) ?? 1) - 1));
+      lastUsed.set(who, Date.now());
+    }
+  });
+}
+
 /** 在 App 里装一次；返回取消函数 */
 export function installBrowserAgent(): () => void {
   const api = window.studio;
   if (!api) return () => {};
   const off = api.onBrowserCommand((cmd) => {
-    void execBrowserOp(cmd.op, cmd.args ?? {})
+    void execBrowserOp(cmd.op, cmd.args ?? {}, cmd.agentId)
       .then((data) => api.browserResult({ id: cmd.id, ok: true, data }))
       .catch((e: Error) => api.browserResult({ id: cmd.id, ok: false, error: e.message }));
   });

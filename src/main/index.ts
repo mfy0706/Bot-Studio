@@ -81,7 +81,7 @@ const browserPending = new Map<string, (r: BrowserReply) => void>();
 let browserSeq = 0;
 const browserExec: import('../backend/browserHost.js').BrowserExec = {
   available: () => Boolean(win && !win.isDestroyed()),
-  exec: (op, args, timeoutMs = 30_000) =>
+  exec: (op, args, timeoutMs = 30_000, agentId) =>
     new Promise((resolve, reject) => {
       const w = win;
       if (!w || w.isDestroyed()) return reject(new Error('窗口没开'));
@@ -96,7 +96,7 @@ const browserExec: import('../backend/browserHost.js').BrowserExec = {
         if (r.ok) resolve(r.data);
         else reject(new Error(r.error ?? '浏览器操作失败'));
       });
-      w.webContents.send('studio:browser-cmd', { id, op, args });
+      w.webContents.send('studio:browser-cmd', { id, op, args, agentId });
     }),
 };
 
@@ -121,7 +121,8 @@ async function createWindow(hidden = false, extraHash = '') {
     minHeight: 600,
     title: 'Bot Studio',
     backgroundColor: '#1e1e24',
-    show: !HEADLESS && !hidden,
+    // 自检时窗口默认隐藏；加 --screenshot-show 才真的显示（隐藏窗口不重绘，截出来会是旧画面）
+    show: !HEADLESS && (!hidden || process.argv.includes('--screenshot-show')),
     webPreferences: {
       preload: path.join(HERE, '..', 'preload', 'index.cjs'),
       contextIsolation: true,
@@ -630,7 +631,11 @@ async function bootstrap() {
         console.log(`browser ERR ${(e as Error).message}`);
       }
     }
-    const evalJs = process.argv.find((a) => a.startsWith('--demo-eval='))?.slice('--demo-eval='.length);
+    // --demo-eval-b64：自检脚本走 base64，避免带空格/引号的 JS 被命令行拆散
+    const evalB64 = process.argv.find((a) => a.startsWith('--demo-eval-b64='))?.slice('--demo-eval-b64='.length);
+    const evalJs = evalB64
+      ? Buffer.from(evalB64, 'base64').toString('utf8')
+      : process.argv.find((a) => a.startsWith('--demo-eval='))?.slice('--demo-eval='.length);
     if (evalJs) {
       const out = await win!.webContents.executeJavaScript(`(() => { try { return (${evalJs}); } catch (e) { return 'ERR ' + e.message; } })()`);
       console.log(`eval: ${typeof out === 'string' ? out.slice(0, 1600) : JSON.stringify(out).slice(0, 1600)}`);

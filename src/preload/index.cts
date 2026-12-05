@@ -23,8 +23,8 @@ contextBridge.exposeInMainWorld('studio', {
     return () => ipcRenderer.removeListener('studio:event', handler);
   },
   /** 助手发来的浏览器指令（打开、点击、读页面…），界面执行完要回 browserResult */
-  onBrowserCommand: (cb: (cmd: { id: string; op: string; args: Record<string, unknown> }) => void): (() => void) => {
-    const handler = (_e: IpcRendererEvent, cmd: { id: string; op: string; args: Record<string, unknown> }) => cb(cmd);
+  onBrowserCommand: (cb: (cmd: { id: string; op: string; args: Record<string, unknown>; agentId?: string }) => void): (() => void) => {
+    const handler = (_e: IpcRendererEvent, cmd: { id: string; op: string; args: Record<string, unknown>; agentId?: string }) => cb(cmd);
     ipcRenderer.on('studio:browser-cmd', handler);
     return () => ipcRenderer.removeListener('studio:browser-cmd', handler);
   },

@@ -18,6 +18,8 @@ export interface DirectDeps {
   getAgent?: (agentId: string) => import('../../shared/types.js').AgentConfig | undefined;
   /** 团队名单（写进系统提示，让助手知道能找谁讨论） */
   teammates?: () => Array<{ name: string; description?: string }>;
+  /** 和它共用同一个工作区的其他助手名字（写进系统提示，避免互相覆盖文件） */
+  workspacePeers?: (agentId: string) => string[];
   /** 建定时任务（每周例会之类），由 Studio 注入 */
   createRoutine?: (input: { agentId: string; name: string; cron: string; prompt: string; isolated?: boolean }) => { id: string; name: string; cron: string };
   /** 技能与记忆（读写该 agent 工作区里的 MEMORY.md / skills） */
@@ -243,6 +245,15 @@ export class DirectProvider implements ProviderAdapter {
         '',
         '团队里还有这些队友（需要时用 send_message，to 填名字）：',
         ...mates.slice(0, 20).map((m) => `- ${m.name}${m.description ? `：${m.description.replace(/\s+/g, ' ').slice(0, 60)}` : ''}`),
+      );
+    }
+    // 工作区撞车时如实告诉它，让它自己分目录，别互相覆盖
+    const peers = this.deps.workspacePeers?.(a.id) ?? [];
+    if (peers.length) {
+      rules.push(
+        '',
+        `⚠ 工作区共用提醒：你和「${peers.join('」「')}」用的是同一个目录 ${a.workspacePath}。`,
+        '写文件前先看一眼目录里已有的东西；产出放到各自子目录（如 outputs/<你的名字>/），不要覆盖或删除对方的文件。要改同一个文件，先用 send_message 和对方对齐。',
       );
     }
     return rules.join('\n');
@@ -990,7 +1001,7 @@ export class DirectProvider implements ProviderAdapter {
         }
         const op = name.replace(/^browser_/, '');
         try {
-          const out = await b.exec(op, args, name === 'browser_wait_for' ? 25_000 : 30_000);
+          const out = await b.exec(op, args, name === 'browser_wait_for' ? 25_000 : 30_000, input.agent.id);
           const text = typeof out === 'string' ? out : JSON.stringify(out, null, 1);
           return text.length > 20_000 ? `${text.slice(0, 20_000)}\n…（已截断）` : text;
         } catch (e) {

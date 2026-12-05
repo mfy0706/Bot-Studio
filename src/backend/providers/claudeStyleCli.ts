@@ -15,8 +15,8 @@ export interface CliSpec {
   statusProbe: () => Promise<{ login: 'ok' | 'required' | 'unknown'; detail?: string; models?: Array<{ id: string; label?: string }>; modelsReason?: string; version?: string }>;
   /** 登录方式提示（给老板看） */
   loginHint: string;
-  /** 浏览器 MCP 配置文件的路径（支持 --mcp-config 的 CLI 才会用上） */
-  mcpConfig?: () => string | null;
+  /** 浏览器 MCP 配置文件的路径（支持 --mcp-config 的 CLI 才会用上）；按助手给不同文件，好让它用自己那一页浏览器 */
+  mcpConfig?: (agentId?: string) => string | null;
 }
 
 export function runToText(cmd: string, args: string[], timeoutMs: number, cwd?: string, shell = false): Promise<{ ok: boolean; out: string; err: string; code: number | null }> {
@@ -120,7 +120,7 @@ export class ClaudeStyleCliProvider implements ProviderAdapter {
     const args = [...c.pre, '-p', input.text, '--output-format', 'stream-json', '--verbose'];
     // 能挂浏览器工具的挂上（CLI 不认这个参数就不加，不影响原有能力）
     if (await this.#supportsMcp()) {
-      const cfg = this.spec.mcpConfig?.();
+      const cfg = this.spec.mcpConfig?.(input.agent.id);
       if (cfg) args.push('--mcp-config', cfg);
     }
     if (input.resumeSessionId) args.push('--resume', input.resumeSessionId);

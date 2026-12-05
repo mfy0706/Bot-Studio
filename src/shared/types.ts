@@ -538,7 +538,7 @@ export interface StudioApi {
   /** 发一条系统通知（测试用） */
   testNotification(): Promise<IpcResult<null>>;
   /** 助手发来的浏览器指令；返回取消订阅函数 */
-  onBrowserCommand(cb: (cmd: { id: string; op: string; args: Record<string, unknown> }) => void): () => void;
+  onBrowserCommand(cb: (cmd: { id: string; op: string; args: Record<string, unknown>; agentId?: string }) => void): () => void;
   /** 数据目录信息（路径、占用） */
   dataInfo(): Promise<IpcResult<{ dir: string; sizeBytes: number; pointer: { dir: string; from?: string } | null }>>;
   /** 把数据目录换到别处（下次启动时复制过去） */

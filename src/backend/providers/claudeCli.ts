@@ -7,7 +7,7 @@ const CMD = process.env.BOT_CLAUDE_CMD || 'claude';
 const CLAUDE_MODEL_ALIASES = ['default', 'sonnet', 'opus', 'haiku'];
 
 export class ClaudeCliProvider extends ClaudeStyleCliProvider {
-  constructor(mcpConfig?: () => string | null) {
+  constructor(mcpConfig?: (agentId?: string) => string | null) {
     super({
       mcpConfig,
       id: 'claude-cli' as ProviderId,

@@ -1,21 +1,9 @@
 // 内置浏览器：右栏一个小窗，也能放大成整页。
-// 用 Electron 的 <webview>（独立进程、无 Node、无 preload），地址栏 + 前进后退 + 截图。
+// 多助手隔离：每个助手一页（标签切换），各用各的 <webview>，导航/编号互不影响；登录态仍然共享。
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeftOutlined, ArrowRightOutlined, CameraOutlined, ExpandOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ArrowRightOutlined, CameraOutlined, CloseOutlined, ExpandOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons';
+import { FALLBACK_PAGE, MAX_BROWSER_PAGES, OWNER_PAGE, getBrowserView, registerBrowserView, type BrowserViewLike } from '../browserAgent';
 import { useT } from '../i18n';
-
-type WebviewTag = HTMLElement & {
-  loadURL(url: string): Promise<void>;
-  getURL(): string;
-  getTitle(): string;
-  canGoBack(): boolean;
-  canGoForward(): boolean;
-  goBack(): void;
-  goForward(): void;
-  reload(): void;
-  stop(): void;
-  capturePage(): Promise<{ toDataURL(): string }>;
-};
 
 const HOME = 'https://www.bing.com';
 
@@ -29,112 +17,180 @@ export function normalizeUrl(raw: string): string {
   return `https://www.bing.com/search?q=${encodeURIComponent(v)}`;
 }
 
-export function BrowserPanel({ onExpand, expanded }: { onExpand?: () => void; expanded?: boolean }) {
+interface PageState {
+  url: string;
+  loading: boolean;
+  err: string | null;
+  shot: string | null;
+}
+
+const EMPTY: PageState = { url: '', loading: false, err: null, shot: null };
+
+interface Props {
+  /** 已打开的页（助手 id，或 OWNER_PAGE） */
+  tabs: string[];
+  active: string | null;
+  agents: Array<{ id: string; name: string }>;
+  expanded?: boolean;
+  onActive: (id: string) => void;
+  onClose: (id: string) => void;
+  onOpenMine: () => void;
+}
+
+export function BrowserPanel({ tabs, active, agents, expanded, onActive, onClose, onOpenMine }: Props) {
   const t = useT();
-  const ref = useRef<WebviewTag | null>(null);
+  const [states, setStates] = useState<Record<string, PageState>>({});
   const [input, setInput] = useState(HOME);
-  const [current, setCurrent] = useState(HOME);
-  const [loading, setLoading] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [shot, setShot] = useState<string | null>(null);
 
+  const activeId = active && tabs.includes(active) ? active : (tabs[0] ?? null);
+  const st = activeId ? (states[activeId] ?? EMPTY) : EMPTY;
+
+  const patch = (id: string, p: Partial<PageState>) => setStates((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY), ...p } }));
+
+  // 切页时地址栏跟着换；用户正在输入时不动它（url 没变，不会触发）
   useEffect(() => {
-    const w = ref.current;
-    if (!w) return;
-    (window as unknown as { __browserView?: unknown }).__browserView = w;
-    return () => {
-      if ((window as unknown as { __browserView?: unknown }).__browserView === w) {
-        (window as unknown as { __browserView?: unknown }).__browserView = undefined;
+    const s = activeId ? states[activeId] : undefined;
+    setInput(s?.url || HOME);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId, activeId ? states[activeId]?.url : '']);
+
+  // 助手截图时直接显示在它自己那一页上
+  useEffect(() => {
+    const onShot = (e: Event) => {
+      const d = (e as CustomEvent).detail as { agentId?: string; url?: string } | string;
+      if (typeof d === 'string') {
+        if (activeId) patch(activeId, { shot: d });
+        return;
       }
+      if (d?.agentId && d.url) patch(d.agentId, { shot: d.url });
     };
-  }, []);
-
-  // 助手截图时直接显示出来
-  useEffect(() => {
-    const onShot = (e: Event) => setShot((e as CustomEvent).detail as string);
     window.addEventListener('studio:browser-shot', onShot as EventListener);
     return () => window.removeEventListener('studio:browser-shot', onShot as EventListener);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId]);
 
-  useEffect(() => {
-    const w = ref.current;
-    if (!w) return;
-    const onNav = (e: Event) => {
-      const url = (e as unknown as { url?: string }).url ?? w.getURL();
-      setCurrent(url);
-      setInput(url);
-    };
-    const onStart = () => { setLoading(true); setErr(null); };
-    const onStop = () => setLoading(false);
-    const onFail = (e: Event) => {
-      const d = e as unknown as { errorCode?: number; errorDescription?: string };
-      // -3 是用户主动取消，不当错误
-      if (d.errorCode !== -3) setErr(`${d.errorDescription ?? '打不开'} (${d.errorCode ?? '?'})`);
-      setLoading(false);
-    };
-    w.addEventListener('did-navigate', onNav);
-    w.addEventListener('did-navigate-in-page', onNav);
-    w.addEventListener('did-start-loading', onStart);
-    w.addEventListener('did-stop-loading', onStop);
-    w.addEventListener('did-fail-load', onFail as EventListener);
-    return () => {
-      w.removeEventListener('did-navigate', onNav);
-      w.removeEventListener('did-navigate-in-page', onNav);
-      w.removeEventListener('did-start-loading', onStart);
-      w.removeEventListener('did-stop-loading', onStop);
-      w.removeEventListener('did-fail-load', onFail as EventListener);
-    };
-  }, []);
+  const nameOf = (id: string) => (id === OWNER_PAGE ? t('browser.mine') : id === FALLBACK_PAGE ? t('browser.mine') : (agents.find((a) => a.id === id)?.name ?? id));
+
+  const view = activeId ? getBrowserView(activeId) : undefined;
 
   const go = () => {
-    const w = ref.current;
-    if (!w) return;
+    if (!view) return;
     const url = normalizeUrl(input);
-    setErr(null);
-    void w.loadURL(url).catch((e: Error) => setErr(e.message));
+    patch(activeId!, { err: null });
+    void view.loadURL(url).catch((e: Error) => patch(activeId!, { err: e.message }));
   };
 
   const shotNow = async () => {
-    const w = ref.current;
-    if (!w) return;
+    if (!view || !activeId) return;
     try {
-      const img = await w.capturePage();
-      setShot(img.toDataURL());
+      const img = await view.capturePage();
+      patch(activeId, { shot: img.toDataURL() });
     } catch (e) {
-      setErr((e as Error).message);
+      patch(activeId, { err: (e as Error).message });
     }
   };
 
   return (
     <div className={`browser ${expanded ? 'expanded' : ''}`}>
-      <div className="browser-bar">
-        <button className="browser-btn" title={t('browser.back')} onClick={() => ref.current?.canGoBack() && ref.current.goBack()}><ArrowLeftOutlined /></button>
-        <button className="browser-btn" title={t('browser.forward')} onClick={() => ref.current?.canGoForward() && ref.current.goForward()}><ArrowRightOutlined /></button>
-        <button className="browser-btn" title={loading ? t('browser.stop') : t('browser.reload')} onClick={() => (loading ? ref.current?.stop() : ref.current?.reload())}>
-          {loading ? <StopOutlined /> : <ReloadOutlined />}
-        </button>
-        <input
-          className="browser-url"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') go(); }}
-          placeholder={t('browser.placeholder')}
-          spellCheck={false}
-        />
-        <button className="browser-btn" title={t('browser.screenshot')} onClick={() => void shotNow()}><CameraOutlined /></button>
-        {onExpand && <button className="browser-btn" title={t('browser.expand')} onClick={onExpand}><ExpandOutlined /></button>}
+      <div className="browser-tabs">
+        {tabs.map((id) => (
+          <div key={id} className={`browser-tab ${id === activeId ? 'active' : ''}`} onClick={() => onActive(id)} title={nameOf(id)}>
+            <span className="browser-tab-name">{nameOf(id)}</span>
+            <button
+              className="browser-tab-x"
+              title={t('browser.closeTab')}
+              onClick={(e) => { e.stopPropagation(); onClose(id); }}
+            >
+              <CloseOutlined />
+            </button>
+          </div>
+        ))}
+        <span className="browser-count">{t('browser.pageCount', { n: MAX_BROWSER_PAGES })}</span>
       </div>
-      {err && <div className="browser-err">{err}</div>}
-      <div className="browser-page">
-        <webview ref={ref as never} src={HOME}  style={{ width: '100%', height: '100%' }} />
-      </div>
-      {shot && (
-        <div className="browser-shot" onClick={() => setShot(null)}>
-          <img src={shot} alt="screenshot" />
-          <span className="browser-shot-hint">{t('browser.shotHint')}</span>
+
+      {tabs.length === 0 ? (
+        <div className="browser-empty">
+          <div className="browser-empty-title">{t('browser.emptyTabs')}</div>
+          <div className="browser-empty-hint">{t('browser.emptyTabsHint')}</div>
+          <button className="browser-open-mine" onClick={onOpenMine}>{t('browser.openMine')}</button>
         </div>
+      ) : (
+        <>
+          <div className="browser-bar">
+            <button className="browser-btn" title={t('browser.back')} onClick={() => view?.canGoBack() && view.goBack()}><ArrowLeftOutlined /></button>
+            <button className="browser-btn" title={t('browser.forward')} onClick={() => view?.canGoForward() && view.goForward()}><ArrowRightOutlined /></button>
+            <button className="browser-btn" title={st.loading ? t('browser.stop') : t('browser.reload')} onClick={() => (st.loading ? view?.stop() : view?.reload())}>
+              {st.loading ? <StopOutlined /> : <ReloadOutlined />}
+            </button>
+            <input
+              className="browser-url"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') go(); }}
+              placeholder={t('browser.placeholder')}
+              spellCheck={false}
+            />
+            <button className="browser-btn" title={t('browser.screenshot')} onClick={() => void shotNow()}><CameraOutlined /></button>
+            {!expanded && <span className="browser-btn browser-btn-static"><ExpandOutlined /></span>}
+          </div>
+          {st.err && <div className="browser-err">{st.err}</div>}
+          <div className="browser-pages">
+            {tabs.map((id) => (
+              <BrowserPane key={id} agentId={id} visible={id === activeId} onState={patch} />
+            ))}
+          </div>
+          <div className="browser-status">{st.url}</div>
+          {st.shot && (
+            <div className="browser-shot" onClick={() => activeId && patch(activeId, { shot: null })}>
+              <img src={st.shot} alt="screenshot" />
+              <span className="browser-shot-hint">{t('browser.shotHint')}</span>
+            </div>
+          )}
+        </>
       )}
-      <div className="browser-status">{current}</div>
+    </div>
+  );
+}
+
+/** 一页 = 一个助手的 <webview>；只有当前页可见，其余留在后台继续跑 */
+function BrowserPane({ agentId, visible, onState }: { agentId: string; visible: boolean; onState: (id: string, p: Partial<PageState>) => void }) {
+  const ref = useRef<BrowserViewLike | null>(null);
+
+  useEffect(() => {
+    const w = ref.current;
+    if (!w) return;
+    registerBrowserView(agentId, w);
+    const onNav = (e: Event) => {
+      const url = (e as unknown as { url?: string }).url ?? w.getURL();
+      onState(agentId, { url });
+    };
+    const onStart = () => onState(agentId, { loading: true, err: null });
+    const onStop = () => onState(agentId, { loading: false });
+    const onFail = (e: Event) => {
+      const d = e as unknown as { errorCode?: number; errorDescription?: string };
+      // -3 是用户主动取消，不当错误
+      if (d.errorCode !== -3) onState(agentId, { err: `${d.errorDescription ?? '打不开'} (${d.errorCode ?? '?'})`, loading: false });
+      else onState(agentId, { loading: false });
+    };
+    w.addEventListener('did-navigate', onNav);
+    w.addEventListener('did-navigate-in-page', onNav);
+    w.addEventListener('did-start-loading', onStart);
+    w.addEventListener('did-stop-loading', onStop);
+    w.addEventListener('did-fail-load', onFail);
+    return () => {
+      w.removeEventListener('did-navigate', onNav);
+      w.removeEventListener('did-navigate-in-page', onNav);
+      w.removeEventListener('did-start-loading', onStart);
+      w.removeEventListener('did-stop-loading', onStop);
+      w.removeEventListener('did-fail-load', onFail);
+      registerBrowserView(agentId, null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId]);
+
+  return (
+    <div className={`browser-pane ${visible ? 'on' : 'off'}`} aria-hidden={!visible}>
+      <webview ref={ref as never} src={HOME} style={{ width: '100%', height: '100%' }} />
     </div>
   );
 }

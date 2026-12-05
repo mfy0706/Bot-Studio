@@ -7,7 +7,7 @@ import { api, errorText } from './api';
 import { getLocale, setLocale, useT } from './i18n';
 import { TopBar, type TopView } from './components/TopBar';
 import { BrowserPanel } from './components/BrowserPanel';
-import { installBrowserAgent } from './browserAgent';
+import { installBrowserAgent, MAX_BROWSER_PAGES, OWNER_PAGE, pickEvictable } from './browserAgent';
 import { ConversationList, type IconKey, type SideSection, type LibraryScope } from './components/ConversationList';
 import { ChannelView } from './components/ChannelView';
 import { QueuePage } from './components/QueuePage';
@@ -107,13 +107,28 @@ function AppShell() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   /** 浏览器面板只在需要时挂载一次，之后一直留在后台；只有点浏览器按钮才把它显示出来 */
   const [browserMounted, setBrowserMounted] = useState(false);
+  /** 浏览器按助手分页：每页一个助手（OWNER_PAGE = 老板自己那页） */
+  const [browserTabs, setBrowserTabs] = useState<string[]>([]);
+  const [browserActive, setBrowserActive] = useState<string | null>(null);
   /** 输入框草稿：按 助手+对话 分开存，切视图/重挂载都不会丢 */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
 
-  // 助手要用浏览器时：装好执行器，并把浏览器在后台挂起来（不抢老板正在看的页面）
+  // 助手要用浏览器时：装好执行器，并给它开一页（每个助手一页，互不抢页面）
   useEffect(() => {
     const off = installBrowserAgent();
-    const onOpen = () => setBrowserMounted(true);
+    const onOpen = (e: Event) => {
+      const id = (e as CustomEvent<{ agentId?: string } | undefined>).detail?.agentId;
+      if (!id) return;
+      setBrowserTabs((prev) => {
+        if (prev.includes(id)) return prev;
+        if (prev.length < MAX_BROWSER_PAGES) return [...prev, id];
+        // 满了：淘汰最久没用、且此刻不在执行操作的那一页；都在忙就先不给，让它超时后如实报错
+        const victim = pickEvictable(prev, id);
+        return victim ? [...prev.filter((x) => x !== victim), id] : prev;
+      });
+      setBrowserActive(id);
+      setBrowserMounted(true);
+    };
     window.addEventListener('studio:open-browser', onOpen);
     return () => {
       off();
@@ -251,7 +266,13 @@ function AppShell() {
     const h = new URLSearchParams(location.hash.replace(/^#/, ''));
     const v = h.get('view');
     if (v === 'drivers') { setView('settings'); setSettingsTab('providers'); return; }
-    if (v === 'plugins' || v === 'workflow' || v === 'schedule' || v === 'settings' || v === 'browser') setView(v);
+    if (v === 'plugins' || v === 'workflow' || v === 'schedule' || v === 'settings') setView(v);
+    if (v === 'browser') {
+      setBrowserMounted(true);
+      setBrowserTabs((prev) => (prev.length ? prev : [OWNER_PAGE]));
+      setBrowserActive((prev) => prev ?? OWNER_PAGE);
+      setView('browser');
+    }
     if (h.get('section') === 'channels') setSection('channels');
     if (h.get('section') === 'library') setSection('library');
     if (h.get('agent')) {
@@ -442,7 +463,15 @@ function AppShell() {
     }
     // 「驱动与模型」= 服务商：整页显示，不用右侧窄面板
     if (k === 'drivers') { setView('settings'); setSettingsTab('providers'); setPanelTab(null); return; }
-    if (k === 'browser') { setBrowserMounted(true); setView('browser'); setPanelTab(null); return; }
+    if (k === 'browser') {
+      setBrowserMounted(true);
+      // 没有任何助手在用浏览器时，先给老板开自己那一页，别让他看到空白
+      setBrowserTabs((prev) => (prev.length ? prev : [OWNER_PAGE]));
+      setBrowserActive((prev) => prev ?? OWNER_PAGE);
+      setView('browser');
+      setPanelTab(null);
+      return;
+    }
     // 队列：整页看所有助手的队列，能自己选人；右侧窄面板还可以单独开某个助手的队列
     if (k === 'queue') { setView('queue'); setPanelTab(null); return; }
     const target = iconToTab[k];
@@ -499,7 +528,18 @@ function AppShell() {
             {/* 浏览器只挂一次，之后留在后台：助手用它时不抢页面，老板点浏览器按钮才显示 */}
             {browserMounted && (
               <div className={`browser-host ${view === 'browser' ? 'on' : 'bg'}`} aria-hidden={view !== 'browser'}>
-                <BrowserPanel expanded={view === 'browser'} />
+                <BrowserPanel
+                  tabs={browserTabs}
+                  active={browserActive}
+                  agents={agents.map((a) => ({ id: a.id, name: a.name }))}
+                  expanded={view === 'browser'}
+                  onActive={setBrowserActive}
+                  onClose={(id) => setBrowserTabs((prev) => prev.filter((x) => x !== id))}
+                  onOpenMine={() => {
+                    setBrowserTabs((prev) => (prev.includes(OWNER_PAGE) ? prev : [...prev, OWNER_PAGE]));
+                    setBrowserActive(OWNER_PAGE);
+                  }}
+                />
               </div>
             )}
             {view === 'browser' ? null : view === 'workflow' ? (

@@ -4,6 +4,8 @@
 // 安全：只暴露白名单操作，不提供"执行任意 JS"。
 const BASE = process.env.STUDIO_BASE_URL || 'http://127.0.0.1:4319';
 const TOKEN = process.env.STUDIO_TOKEN || '';
+// 哪个助手在调：Bot Studio 会给每个 CLI 助手写一份带这个变量的配置，浏览器因此落到它自己那一页
+const AGENT = process.env.STUDIO_AGENT_ID || '';
 
 const TOOLS = [
   { name: 'browser_open', description: '在内置浏览器打开一个网址（老板能看到）', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
@@ -26,7 +28,7 @@ function send(msg) {
 async function callStudio(op, args) {
   const res = await fetch(`${BASE}/v1/browser/${op}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}`, ...(AGENT ? { 'x-studio-agent': AGENT } : {}) },
     body: JSON.stringify(args ?? {}),
     signal: AbortSignal.timeout(35_000),
   });

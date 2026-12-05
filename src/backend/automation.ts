@@ -147,8 +147,10 @@ export class AutomationServer {
         const exec = this.deps.browser?.();
         if (!exec || !exec.available()) return this.#reply(res, 503, { error: '内置浏览器不可用（窗口没开）' });
         const body = await this.#readBody(req);
-        const data = await exec.exec(id, body, 30_000);
-        this.deps.log?.(`[浏览器] 脚本通道 ${id} ${JSON.stringify(body).slice(0, 120)}`);
+        // 哪个助手在操作：MCP 配置里带了 STUDIO_AGENT_ID，脚本用请求头带过来；没有就落到公共页
+        const who = (req.headers['x-studio-agent'] as string | undefined)?.trim() || undefined;
+        const data = await exec.exec(id, body, 30_000, who);
+        this.deps.log?.(`[浏览器] 脚本通道 ${id}${who ? ` · ${who}` : ''} ${JSON.stringify(body).slice(0, 120)}`);
         return this.#reply(res, 200, { ok: true, data });
       }
       return this.#reply(res, 404, { error: 'not found' });

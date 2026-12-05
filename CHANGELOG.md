@@ -8,6 +8,62 @@
 
 ---
 
+## v0.2.9 · 2026-12-05 · 浏览器按助手分页（多助手同时用不再互相踩）
+
+### 现象（老板反馈）
+
+> 多个助手同时用浏览器工具或者其他工具的时候，会冲突的问题，解决一下。
+
+### 根因
+
+- 整个应用只有**一个** `<webview>`：`BrowserPanel` 把实例挂到全局 `window.__browserView`，`browserAgent` 所有操作都读这同一个 view
+- 主进程 `browserExec.exec` 只做「发命令 + 等 id 回包」，**没有锁、也没有身份**：谁先谁后全靠抢，两个助手会互相跳页、互相覆盖 `data-bot` 编号、共用同一份页面
+- CLI 助手（Claude/Codex 等）走 MCP `studio_browser` → 自动化接口 `/v1/browser/:op`，所有助手共用同一份 `browser-mcp.json`，服务端根本分不出是谁在调
+
+其余工具本来就不冲突：文件/知识库按助手工作区隔离，终端每次独立进程，审批提问按 `agentId+turnId`，队列按助手分开。
+
+### 改动
+
+- `browserHost.ts`：`exec(op, args, timeoutMs, agentId?)` 增加助手身份
+- `main/index.ts`：把 `agentId` 一并下发到界面（`studio:browser-cmd`）
+- `providers/direct.ts`：调浏览器时传 `input.agent.id`
+- `automation.ts`：读请求头 `x-studio-agent`，转给浏览器桥；日志里带上是谁
+- `studio.ts`：新增 `#mcpConfigFor(agentId)`，为每个 CLI 助手生成 `browser-mcp-<agentId>.json`（env 里带 `STUDIO_AGENT_ID`），端口/令牌变化时整批作废
+- `scripts/mcp-browser.mjs`：把 `STUDIO_AGENT_ID` 作为请求头带给 Studio
+- `renderer/browserAgent.ts`（重写）：
+  - 按 `agentId` 注册各自的 view（`registerBrowserView`），不再有全局单例
+  - **同一助手内部串行**（promise 链），不同助手并行
+  - 记录最近使用时间与忙碌状态，供界面做淘汰判断
+  - `MAX_BROWSER_PAGES = 3`；`OWNER_PAGE`（老板自己那页）与兜底页不参与淘汰
+- `renderer/components/BrowserPanel.tsx`（重写）：顶部标签栏（每个助手一个标签，可关）+ 多 `<webview>` 叠放，只有当前页可见；每页独立地址、加载状态、错误、截图；没有助手在用浏览器时给出空状态与「开一页我的浏览器」
+- `renderer/App.tsx`：维护 `browserTabs / browserActive`；助手要用浏览器时按上限挂页，满了淘汰最久没用且不在执行操作的那页；点左侧浏览器图标时若没有标签就先开老板自己那页
+- `i18n.ts / styles.css`：标签栏、空状态、页数提示的中英文与样式
+- 工作区撞车（老板说交给主助手自己判断，所以只做「如实告知 + 不硬拦」）：
+  - `studio.ts` 新增 `workspacePeers(agentId)`：实时算同一目录的其它助手（`realpath` 归一、忽略大小写）
+  - `providers/direct.ts`：系统提示里追加「⚠ 工作区共用提醒」，要求双方分目录写、改同一文件先对齐
+- 自检工具（开发用，不影响正常使用）：
+  - `--demo-eval-b64=`：自检脚本走 base64，避免带空格/引号的 JS 被命令行拆散
+  - `--screenshot-show`：截图时真把窗口显示出来（隐藏窗口不重绘，截出来是旧画面）
+
+### 验证
+
+- `npm run typecheck` 通过；`npm test` 54 项全过；`npm run build` 通过
+- 用 `BotStudio-data` 副本 + 构建产物自检（`--demo-eval-b64` + `--screenshot-show`）：
+  - 依次让 a1/a2/a3 用浏览器：`tabs/views` 从 1/1 → 2/2 → 3/3
+  - 再来第 4 个 a4：仍然 3 个页，标签变成 `a2,a3,a4` → 最久没用的 a1 被淘汰
+  - 隔离验证：把第 1 页标题改成 `A-ONLY`，第 2 页标题仍是「搜索 - Microsoft 必应」→ 两页是不同的 DOM
+  - 截图（显示真实窗口）：顶部 `a1 / a2 / a3` 三个标签、当前页高亮、右上角「同时最多 3 页」、地址栏与网页正常
+
+### 未验证（如实写明）
+
+- 没有用真实模型让两个助手**同时**跑浏览器工具（自检是直接触发界面的分页逻辑 + 直接操作两个 webview），
+  端到端「模型 → 工具 → 分页浏览器」只做了代码路径检查
+- CLI 助手的 `STUDIO_AGENT_ID` 透传未在真实 CLI 上跑过（本机 Claude/CodeBuddy 登录不了，没用它验证）
+- 工作区撞车提示只验证了编译与逻辑，没有用「两个助手配同一目录」的夹具实跑系统提示
+- 3 页满且都在忙时，第 4 个助手会等 8 秒后拿到明确报错（按设计），这条没有实测
+
+---
+
 ## v0.2.8 · 2026-12-05 · 队列改成整页，能看到每个助手的队列
 
 ### 现象（老板反馈）
