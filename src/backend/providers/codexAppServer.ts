@@ -180,6 +180,9 @@ export class CodexAppServerProvider implements ProviderAdapter {
         } else if (method === 'turn/completed') {
           const t = (params.turn ?? params) as Record<string, unknown>;
           if (t.error) return done(() => reject(new Error(`Codex 回合出错：${JSON.stringify(t.error).slice(0, 300)}`)));
+          // 回合结束时 app-server 会回报 token 用量；字段缺失就不记
+          const u = (t.usage ?? params.usage) as { input_tokens?: unknown; output_tokens?: unknown } | undefined;
+          if (u) onEvent({ type: 'usage', inputTokens: Number(u.input_tokens ?? 0), outputTokens: Number(u.output_tokens ?? 0) });
           done(() => resolve({ answer: lastAnswer || '（Codex 没有返回文字）', sessionId: threadId || input.resumeSessionId, interrupted: input.signal.aborted }));
         }
       };

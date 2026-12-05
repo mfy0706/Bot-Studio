@@ -8,6 +8,43 @@
 
 ---
 
+## v0.2.12 · 2026-12-05 · 用量统计：每个助手花了多少 token、每条接口还剩多少
+
+### 现象（老板需求）
+
+> 需要增加一个功能，记录统计所有助手的使用 token 数据，还有模型剩余多少。
+
+### 改动
+
+- **落库**：`usage_events` 表（`agent_id / agent_name / provider / model / profile_id / thread_id / source / input_tokens / output_tokens / at`）。一轮一条（id = `turn:<turnId>`，重复结算只覆盖不重复计数）；被中断/失败也记，因为 token 已经花出去了。
+- **采集**：
+  - `direct`：原先每轮把「累计值」发出去，宿主累加会多算；改为**只发本轮增量**（`prompt_tokens / completion_tokens`）
+  - `claude-cli / workbuddy / qwenwork`：沿用 `result` 事件里的 `usage`
+  - `codex-app-server`：`turn/completed` 里若有 `usage` 就记
+  - `opencode`：`step-finish` 事件里的 `tokens.input / tokens.output`
+  - 纯文本 CLI（grok/gemini/trae 等）没有用量可拿，**如实不记**，界面写明
+  - 上下文压缩（用模型总结时）单独记一条 `source='compaction'`，同样算进助手与模型
+- **模型剩余**（`usage.balance`）：
+  - 官方余额：按主机名查 DeepSeek `/user/balance`、Moonshot `/users/me/balance`、硅基流动 `/user/info`、OpenRouter `/api/v1/credits`；查不到就明确说查不到
+  - 推算：老板在用量页给每条接口填「总额度（tokens）」，剩余 = 额度 − 本机已用；标签标「推算」，不冒充官方数据
+- **界面**：左侧新增「用量」整页（`UsagePage`）：累计/今天/本月/输入输出四张卡；每条接口的官方余额或推算剩余 + 额度输入；按助手、按模型、最近 14 天柱状图。助手详情（基本页）底部也显示该助手累计用量。
+- **IPC**：`usage.overview` / `usage.balance` / `usage.quota.set`，`METHODS` 白名单同步。
+- **设置**：新增 `usageQuotas: Record<profileId, tokens>`，`SettingsStore.set` 校验（>0 才保留，填 0 = 清掉）。
+
+### 验证
+
+- `npm run typecheck` 通过；`npm test` **59 项全过**（新增 3 项：真实回合落库+聚合、同 turn 覆盖不重复、额度推算）
+- `npm run build` 成功
+- 打包产物 + 真实数据副本跑界面自检：点开「用量」页正常渲染；DeepSeek 接口的官方余额真实查回 `2.5 CNY`（说明余额查询通路可用，不是写死的）
+
+### 未验证 / 已知限制
+
+- mac 真机未验证（本机只有 Windows）
+- Codex / OpenCode 的 usage 字段按公开事件名解析，本机没装这两个 CLI，未做真机报文核对；字段缺失时不会记错数（只是不记）
+- 官方余额只覆盖上面四家；其它 OpenAI 兼容网关（含自建 one-api）查不到，只能按额度推算
+
+---
+
 ## v0.2.11 · 2026-12-05 · mac 退出也要彻底：杀整棵进程树 + 启动必须待命
 
 ### 现象（老板反馈）

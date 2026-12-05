@@ -403,6 +403,8 @@ export interface Settings {
   directProfiles: DirectProfile[];
   /** 当前用哪一条 */
   activeDirectProfile: string;
+  /** 老板给每条接口填的总额度（tokens）；用来算「还剩多少」，不是服务商官方数据 */
+  usageQuotas: Record<string, number>;
 }
 
 /** 一个「内置接口」配置（可以存多个，切着用） */
@@ -459,6 +461,60 @@ export interface ProfileInfo {
   storageBytes: number;
 }
 
+// ===== Token 用量与模型余额 =====
+export interface UsageBucket {
+  inputTokens: number;
+  outputTokens: number;
+  turns: number;
+}
+
+export interface AgentUsageRow extends UsageBucket {
+  agentId: string;
+  agentName: string;
+  provider: string;
+  model: string;
+  lastAt?: string;
+}
+
+export interface ModelUsageRow extends UsageBucket {
+  provider: string;
+  model: string;
+}
+
+export interface DayUsageRow extends UsageBucket {
+  /** YYYY-MM-DD（本机时区） */
+  day: string;
+}
+
+export interface UsageOverview {
+  total: UsageBucket;
+  today: UsageBucket;
+  month: UsageBucket;
+  byAgent: AgentUsageRow[];
+  byModel: ModelUsageRow[];
+  byDay: DayUsageRow[];
+  /** 哪些驱动真的会回报 token（给界面写说明，不骗人） */
+  reportingProviders: string[];
+}
+
+export interface ModelQuotaView {
+  profileId: string;
+  name: string;
+  model: string;
+  /** official = 接口官方余额；manual = 老板自填额度推算；none = 两样都没有 */
+  kind: 'official' | 'manual' | 'none';
+  /** 官方余额的币种（接口返回什么就显示什么） */
+  currency?: string;
+  /** 官方余额 */
+  balance?: number;
+  /** 老板填的总额度（tokens） */
+  limitTokens?: number;
+  /** 本机记录的这一条接口已用（tokens） */
+  usedTokens: number;
+  note?: string;
+  error?: string;
+}
+
 /** 本机模型服务探测结果 */
 export interface LocalModelServer {
   kind: 'ollama' | 'lmstudio' | 'other';
@@ -494,6 +550,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   directProfiles: [],
   activeDirectProfile: '',
+  usageQuotas: {},
 };
 
 // ===== 界面 ↔ 主进程 的调用契约（preload 暴露 window.studio） =====
@@ -570,6 +627,7 @@ export type ApiMethod =
   | 'agents.groups.list' | 'agents.groups.create' | 'agents.groups.rename' | 'agents.groups.delete'
   | 'workflows.list' | 'workflows.get' | 'workflows.create' | 'workflows.save' | 'workflows.delete' | 'workflows.run' | 'workflows.runs'
   | 'workflows.templates' | 'workflows.instantiate'
+  | 'usage.overview' | 'usage.balance' | 'usage.quota.set'
   | 'team.messages';
 
 // ===== 推给界面的事件 =====

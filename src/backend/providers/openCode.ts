@@ -100,6 +100,10 @@ export class OpenCodeProvider implements ProviderAdapter {
             onEvent({ type: 'tool-started', toolCallId: String(part.id ?? part.callID ?? Math.random()), name: String(part.tool ?? part.name ?? ''), summary: JSON.stringify(input).slice(0, 160) });
           } else if (ptype === 'error') {
             onEvent({ type: 'tool-completed', toolCallId: String(part.id ?? ''), ok: false, summary: String(part.error ?? JSON.stringify(part)).slice(0, 160) });
+          } else if (ptype === 'step-finish' || ptype === 'step_finish' || type === 'step_finish') {
+            // OpenCode 的 JSON 事件里带这一步的 tokens；没有就不记，不编
+            const tk = (part.tokens ?? evt.tokens) as { input?: unknown; output?: unknown } | undefined;
+            if (tk) onEvent({ type: 'usage', inputTokens: Number(tk.input ?? 0), outputTokens: Number(tk.output ?? 0) });
           }
         }
       });

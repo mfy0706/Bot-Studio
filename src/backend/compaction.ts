@@ -18,6 +18,8 @@ export interface CompactResult {
   dropped: number;
   kept: number;
   usedModel: boolean;
+  /** 用模型压缩时花掉的 token（没有就是 0，规则式不花钱） */
+  usage?: { inputTokens: number; outputTokens: number };
 }
 
 /** 触发：消息条数；保留：最近条数 */
@@ -58,8 +60,8 @@ function ruleSummary(list: MsgRow[]): string {
   return lines.join('\n');
 }
 
-/** 让模型压；失败返回 null（交给规则式兜底） */
-async function modelSummary(list: MsgRow[], settings: Settings, agentName: string): Promise<string | null> {
+/** 让模型压；失败返回 null（交给规则式兜底）。成功时带回本次用量。 */
+async function modelSummary(list: MsgRow[], settings: Settings, agentName: string): Promise<{ text: string; usage: { inputTokens: number; outputTokens: number } } | null> {
   if (!settings.directBaseUrl || !settings.directApiKey || !settings.directModel) return null;
   const transcript = list
     .map((m) => `${m.author === 'user' ? '用户' : agentName}：${m.text}`)
@@ -85,9 +87,13 @@ async function modelSummary(list: MsgRow[], settings: Settings, agentName: strin
       signal: AbortSignal.timeout(30_000),
     });
     if (!r.ok) return null;
-    const j = (await r.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const j = (await r.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number } };
     const text = j.choices?.[0]?.message?.content?.trim();
-    return text && text.length > 20 ? text : null;
+    if (!text || text.length <= 20) return null;
+    return {
+      text,
+      usage: { inputTokens: Number(j.usage?.prompt_tokens ?? 0), outputTokens: Number(j.usage?.completion_tokens ?? 0) },
+    };
   } catch {
     return null;
   }
@@ -119,7 +125,7 @@ export async function maybeCompact(input: CompactInput): Promise<CompactResult |
   if (!older.length) return null;
 
   const byModel = await modelSummary(older, input.settings, input.agentName);
-  const fresh = byModel ?? ruleSummary(older);
+  const fresh = byModel?.text ?? ruleSummary(older);
   const merged = prev?.summary ? `${prev.summary}\n${fresh}` : fresh;
   const summary = merged.slice(0, SUMMARY_MAX);
 
@@ -135,7 +141,7 @@ export async function maybeCompact(input: CompactInput): Promise<CompactResult |
     new Date().toISOString(),
   );
 
-  return { summary, dropped: older.length, kept: keep.length, usedModel: Boolean(byModel) };
+  return { summary, dropped: older.length, kept: keep.length, usedModel: Boolean(byModel), usage: byModel?.usage };
 }
 
 /** 取已存的摘要（构造历史时用） */

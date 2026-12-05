@@ -740,3 +740,46 @@ test('工作流：助手给的「目标+步骤」能摊成只有可运行节点�
   // 画布里有别的节点（手工画的）就不硬改
   assert.equal(pipelineSpecOf({ ...wf, nodes: [...g.nodes, { id: 'n1', kind: 'note', x: 0, y: 0, fields: { text: 'hi' } }] }), null);
 });
+
+test('用量落库：一轮的 prompt/completion tokens 记到助手与模型上，能被总览聚合', async (t) => {
+  const { studio } = await makeStudio(t, [() => ({ content: '好的' })]);
+  const agent = (await studio.handle('agents.create', [{ name: '记账助手', access: 'workspace' }])) as { id: string; model: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '你好' }]);
+  const d = await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((x) => x.status === 'completed' || x.status === 'failed'), '回合结束');
+  assert.equal(d.status, 'completed', d.error);
+
+  const row = studio.db.get<{ input_tokens: number; output_tokens: number; model: string; provider: string }>(
+    'SELECT input_tokens, output_tokens, model, provider FROM usage_events WHERE agent_id = ?',
+    agent.id,
+  );
+  assert.ok(row, '这一轮应该有用量记录');
+  assert.equal(row!.input_tokens, 10);
+  assert.equal(row!.output_tokens, 5);
+  assert.equal(row!.provider, 'direct');
+  assert.ok(row!.model, '要记下用的哪个模型');
+
+  const ov = (await studio.handle('usage.overview', [14])) as { total: { inputTokens: number; outputTokens: number; turns: number }; byAgent: Array<{ agentId: string }>; byModel: Array<{ model: string }> };
+  assert.equal(ov.total.inputTokens, 10);
+  assert.equal(ov.total.outputTokens, 5);
+  assert.equal(ov.total.turns, 1);
+  assert.equal(ov.byAgent[0]?.agentId, agent.id);
+  assert.equal(ov.byModel[0]?.model, row!.model);
+});
+
+test('同一轮重复结算不重复记用量（按 turn 覆盖）', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const studio = new Studio({ dataDir, legacyBotRoot: path.join(dataDir, 'none') });
+  t.after(async () => {
+    await studio.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await studio.start();
+  const { recordUsage } = await import('./usage.js');
+  const rec = { id: 'turn:dup', agentId: 'a1', agentName: '甲', provider: 'direct', model: 'm', inputTokens: 7, outputTokens: 3 };
+  recordUsage(studio.db, rec);
+  recordUsage(studio.db, { ...rec, inputTokens: 11, outputTokens: 4 });
+  const rows = studio.db.all<{ input_tokens: number; output_tokens: number }>('SELECT input_tokens, output_tokens FROM usage_events');
+  assert.equal(rows.length, 1, '同一个 turn 只能有一条');
+  assert.equal(rows[0].input_tokens, 11);
+  assert.equal(rows[0].output_tokens, 4);
+});

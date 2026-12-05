@@ -163,9 +163,14 @@ export class DirectProvider implements ProviderAdapter {
       input.signal.throwIfAborted();
       const data = await this.#chat(ep, model, messages, tools, input.signal, onEvent);
       if (data.usage) {
-        usage.inputTokens += Number(data.usage.prompt_tokens ?? 0);
-        usage.outputTokens += Number(data.usage.completion_tokens ?? 0);
-        onEvent({ type: 'usage', ...usage });
+        // 每轮只回报这一轮的增量（宿主负责累加），避免多轮时重复计数
+        const delta = {
+          inputTokens: Number(data.usage.prompt_tokens ?? 0),
+          outputTokens: Number(data.usage.completion_tokens ?? 0),
+        };
+        usage.inputTokens += delta.inputTokens;
+        usage.outputTokens += delta.outputTokens;
+        onEvent({ type: 'usage', ...delta });
       }
       const msg = data.choices?.[0]?.message;
       if (!msg) throw new Error('接口返回里没有 choices[0].message');

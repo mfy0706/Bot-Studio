@@ -11,6 +11,7 @@ import { installBrowserAgent, MAX_BROWSER_PAGES, OWNER_PAGE, pickEvictable } fro
 import { ConversationList, type IconKey, type SideSection, type LibraryScope } from './components/ConversationList';
 import { ChannelView } from './components/ChannelView';
 import { QueuePage } from './components/QueuePage';
+import { UsagePage } from './components/UsagePage';
 import { ChannelCreateDialog } from './components/ChannelCreateDialog';
 import { LibraryView } from './components/LibraryView';
 import { ChatView } from './components/ChatView';
@@ -454,7 +455,7 @@ function AppShell() {
     }
   };
   const iconToTab: Partial<Record<IconKey, PanelTab | 'workflow' | 'schedule' | 'plugins' | 'global'>> = { agents: 'agent', channels: 'agent', library: 'agent', workflow: 'workflow', schedule: 'schedule', plugins: 'plugins', routines: 'routines', terminal: 'terminal', global: 'global' };
-  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : view === 'queue' ? 'queue' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
+  const activeIcon: IconKey | null = view === 'settings' ? 'drivers' : view === 'browser' ? 'browser' : view === 'workflow' ? 'workflow' : view === 'schedule' ? 'schedule' : view === 'plugins' ? 'plugins' : view === 'queue' ? 'queue' : view === 'usage' ? 'usage' : panelTab ? ({ queue: 'queue', terminal: 'terminal', routines: 'routines', agent: 'agents', agentSettings: 'agents' } as Record<PanelTab, IconKey>)[panelTab] : null;
   const onIcon = (k: IconKey | null) => {
     if (!k) {
       // 再点一次队列图标：从队列整页退回聊天
@@ -474,6 +475,7 @@ function AppShell() {
     }
     // 队列：整页看所有助手的队列，能自己选人；右侧窄面板还可以单独开某个助手的队列
     if (k === 'queue') { setView('queue'); setPanelTab(null); return; }
+    if (k === 'usage') { setView('usage'); setPanelTab(null); return; }
     const target = iconToTab[k];
     if (!target) return setPanelTab(null);
     if (target === 'workflow') return setView('workflow');
@@ -495,7 +497,7 @@ function AppShell() {
   const showPanel = showChat && panelTab !== null;
   // 工作流 / 插件是整页视图：左侧只留图标条，不显示任务栏
   // 沟通记录页也保留助手列表：老板在上面看完对话，点任意助手就能直接回到聊天
-  const compactLeft = view === 'workflow' || view === 'plugins' || view === 'schedule' || view === 'settings' || view === 'queue';
+  const compactLeft = view === 'workflow' || view === 'plugins' || view === 'schedule' || view === 'settings' || view === 'queue' || view === 'usage';
 
   return (
     <div className="app">
@@ -551,6 +553,8 @@ function AppShell() {
                 onBack={() => setView('chat')}
                 onPause={(id, v) => { void api.call('queue.pause', id, v).then(() => refreshAgents()).catch(err); }}
               />
+            ) : view === 'usage' ? (
+              <UsagePage agents={agents} onBack={() => setView('chat')} />
             ) : view === 'schedule' ? (
               <SchedulePage
                 agents={agents}

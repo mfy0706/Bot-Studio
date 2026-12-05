@@ -9,6 +9,7 @@ import type { MailboxStore } from './mailbox.js';
 import { Attention, type Responder } from './attention.js';
 import type { Bus } from './events.js';
 import { newId, now } from '../shared/utils.js';
+import { recordUsage } from './usage.js';
 
 export interface RuntimeDeps {
   db: Db;
@@ -175,7 +176,19 @@ export class Runtime {
     this.deps.mailbox.setStatus(delivery.id, 'running');
     this.#emitAgents();
 
-    const onEvent = (e: ProviderEvent) => this.#onProviderEvent(agent, turnId, e);
+    // 这一轮的用量与计费归属（内置接口才归到某条 profile 上）
+    const turnUsage = { inputTokens: 0, outputTokens: 0 };
+    const usageModel = agent.model || (agent.provider === 'direct' ? (this.deps.settings?.().directModel ?? '') : '');
+    const usageProfile = agent.provider === 'direct' ? (agent.profileId || this.deps.settings?.().activeDirectProfile || '') : '';
+
+    const onEvent = (e: ProviderEvent) => {
+      // 适配器每回报一次就是一次增量（不同驱动可能多轮/多次），这里累加成这一轮的总量
+      if (e.type === 'usage') {
+        turnUsage.inputTokens += Number(e.inputTokens ?? 0);
+        turnUsage.outputTokens += Number(e.outputTokens ?? 0);
+      }
+      this.#onProviderEvent(agent, turnId, e);
+    };
 
     const host: ProviderHost = {
       deliveryId: delivery.id,
@@ -220,6 +233,20 @@ export class Runtime {
         try {
           const done = await maybeCompact({ db: this.deps.db, threadId, agentName: agent.name, settings: this.deps.settings() });
           if (done) {
+            // 压缩也是真花钱：单独记一条（不算进这一轮的对话用量）
+            if (done.usage) {
+              recordUsage(this.deps.db, {
+                id: `compact:${turnId}`,
+                agentId: agent.id,
+                agentName: agent.name,
+                provider: agent.provider,
+                model: usageModel,
+                profileId: usageProfile,
+                threadId,
+                source: 'compaction',
+                ...done.usage,
+              });
+            }
             this.pushChat(agent.id, {
               kind: 'system',
               text: `上下文已压缩：更早的 ${done.dropped} 条合并成要点（${done.usedModel ? '模型总结' : '规则要点'}），保留最近 ${done.kept} 条原文。`,
@@ -271,6 +298,18 @@ export class Runtime {
         this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'agent', text: `${partialText}\n\n（这条回答被中断，后续按老板的新指令继续）`, replyToMessageId: message.id });
       }
       if (error && status === 'failed') this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'system', text: `错误：${error}` });
+      // 用量落库（被中断/失败也要记：token 已经花出去了）
+      recordUsage(this.deps.db, {
+        id: `turn:${turnId}`,
+        agentId: agent.id,
+        agentName: agent.name,
+        provider: agent.provider,
+        model: usageModel,
+        profileId: usageProfile,
+        threadId,
+        source: 'turn',
+        ...turnUsage,
+      });
     });
     if (status === 'failed') {
       this.pushChat(agent.id, { kind: 'error', turnId, author: 'system', text: error ?? '回合失败' });

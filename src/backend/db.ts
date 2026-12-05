@@ -180,6 +180,24 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
   started_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS workflow_runs_wf ON workflow_runs(workflow_id, started_at DESC);
+
+-- Token 用量：一轮一条（同 turn_id 重写），压缩等旁路调用也记一条
+CREATE TABLE IF NOT EXISTS usage_events (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT,
+  profile_id TEXT,
+  thread_id TEXT,
+  source TEXT NOT NULL DEFAULT 'turn',
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS usage_events_at ON usage_events(at);
+CREATE INDEX IF NOT EXISTS usage_events_agent ON usage_events(agent_id, at);
+CREATE INDEX IF NOT EXISTS usage_events_profile ON usage_events(profile_id);
 `;
 
 export interface EventRow {

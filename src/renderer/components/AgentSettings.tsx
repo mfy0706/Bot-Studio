@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { App as AntApp, Alert, AutoComplete, Button, Form, Input, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
-import type { AccessLevel, AgentConfig, DirectProfile, ProviderId, SkillFile, SkillSummary } from '@shared/types';
+import type { AccessLevel, AgentConfig, DirectProfile, ProviderId, SkillFile, SkillSummary, UsageOverview } from '@shared/types';
 import { SELECTABLE_PROVIDERS } from '@shared/labels';
 import { accessLabel, providerLabel, useT } from '../i18n';
 import { api, errorText } from '../api';
@@ -38,6 +38,22 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
   const [form] = Form.useForm<{ name: string; title?: string; description?: string; instructions?: string; provider: ProviderId; model: string; profileId?: string; access: AccessLevel; additionalFolders: string[]; allowAutomation: boolean }>();
   const [profiles, setProfiles] = useState<DirectProfile[]>([]);
   const [models, setModels] = useState<string[]>([]);
+  /** 这个助手在本机的累计用量（查不到就显示 —，不影响设置） */
+  const [usage, setUsage] = useState<{ inputTokens: number; outputTokens: number; turns: number } | null>(null);
+
+  useEffect(() => {
+    const id = agent?.id;
+    if (!id) return;
+    let alive = true;
+    void api.call<UsageOverview>('usage.overview', 1)
+      .then((o) => {
+        if (!alive) return;
+        const row = o.byAgent.find((x) => x.agentId === id);
+        setUsage(row ? { inputTokens: row.inputTokens, outputTokens: row.outputTokens, turns: row.turns } : { inputTokens: 0, outputTokens: 0, turns: 0 });
+      })
+      .catch(() => { if (alive) setUsage(null); });
+    return () => { alive = false; };
+  }, [agent?.id]);
 
   useEffect(() => {
     void api.call<{ directProfiles: DirectProfile[] }>('settings.get')
@@ -99,7 +115,7 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
       </Form.Item>
       <Form.Item name="additionalFolders" label={t('agent.folders')}><Select mode="tags" placeholder={t('agent.foldersPh')} tokenSeparators={[',', ';', '\n']} /></Form.Item>
       <Form.Item name="allowAutomation" valuePropName="checked" label={t('agent.allowAutomation')} extra={t('agent.allowAutomationHelp')}><Switch /></Form.Item>
-      {agent && <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('agent.workspace')}：{agent.workspacePath}<br />{t('agent.id')}：{agent.id}</Typography.Paragraph>}
+      {agent && <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('agent.workspace')}：{agent.workspacePath}<br />{t('agent.id')}：{agent.id}<br />{t('agent.usage')}：{usage ? `${t('usage.inOut', { input: usage.inputTokens.toLocaleString('zh-CN'), output: usage.outputTokens.toLocaleString('zh-CN'), turns: String(usage.turns) })}` : '—'}</Typography.Paragraph>}
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message={`${t('agent.accessInfo')} `} />
       <Space style={{ display: 'flex', justifyContent: 'space-between' }}>
         {agent ? (

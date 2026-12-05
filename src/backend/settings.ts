@@ -43,6 +43,14 @@ export class SettingsStore {
         .slice(0, 20);
     }
     if (patch.activeDirectProfile !== undefined) next.activeDirectProfile = asOptionalString(patch.activeDirectProfile, 64) ?? '';
+    if (patch.usageQuotas !== undefined && patch.usageQuotas !== null && typeof patch.usageQuotas === 'object' && !Array.isArray(patch.usageQuotas)) {
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(patch.usageQuotas as Record<string, unknown>)) {
+        const n = typeof v === 'number' ? v : Number(v);
+        if (k && Number.isFinite(n) && n > 0) out[String(k).slice(0, 64)] = Math.round(n);
+      }
+      next.usageQuotas = out;
+    }
     if (patch.directBaseUrl !== undefined) next.directBaseUrl = asOptionalString(patch.directBaseUrl, 2_000) ?? '';
     if (patch.directApiKey !== undefined) next.directApiKey = asOptionalString(patch.directApiKey, 2_000) ?? '';
     if (patch.directModel !== undefined) next.directModel = asOptionalString(patch.directModel, 200) ?? '';

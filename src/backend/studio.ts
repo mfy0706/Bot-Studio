@@ -13,6 +13,7 @@ import { Attention, type Responder } from './attention.js';
 import { Policy } from './policy.js';
 import { Bus } from './events.js';
 import { SettingsStore } from './settings.js';
+import { UsageStore } from './usage.js';
 import { DirectProvider } from './providers/direct.js';
 import { ClaudeCliProvider } from './providers/claudeCli.js';
 import { CodexAppServerProvider } from './providers/codexAppServer.js';
@@ -110,6 +111,7 @@ export class Studio {
   readonly db: Db;
   readonly bus = new Bus();
   readonly settings: SettingsStore;
+  readonly usage: UsageStore;
   readonly agents: AgentStore;
   readonly mailbox: MailboxStore;
   readonly attention: Attention;
@@ -151,6 +153,7 @@ export class Studio {
     this.paths = resolvePaths(opts.dataDir);
     this.db = openDb(this.paths.dataDir);
     this.settings = new SettingsStore(this.db);
+    this.usage = new UsageStore(this.db, () => this.settings.get(), (patch) => this.settings.set(patch));
     this.plugins = new Plugins(
       path.resolve(HERE, '..', '..', 'plugins'),
       path.join(this.paths.dataDir, 'plugins'),
@@ -1348,6 +1351,16 @@ export class Studio {
       case 'workflows.instantiate': {
         const tpl = this.plugins.workflowTemplate(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 0);
         return this.workflows.create({ title: tpl.title, nodes: tpl.nodes, edges: tpl.edges });
+      }
+      case 'usage.overview':
+        return this.usage.overview(typeof args[0] === 'number' ? args[0] : 14);
+      case 'usage.balance':
+        return this.usage.balances();
+      case 'usage.quota.set': {
+        const profileId = asString(args[0], 64);
+        const tokens = Number(args[1] ?? 0);
+        this.usage.setQuota(profileId, Number.isFinite(tokens) ? tokens : 0);
+        return this.usage.balances();
       }
       case 'team.messages': {
         // 所有助手之间的沟通：只列 sender 是助手的消息（老板/系统/自动化的不算）
