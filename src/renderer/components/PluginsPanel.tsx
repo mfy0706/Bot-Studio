@@ -5,26 +5,48 @@ import { App as AntApp, Button, Empty, Input, Spin, Switch, Tabs, Tag } from 'an
 import { ArrowLeftOutlined, CloudDownloadOutlined, FolderOpenOutlined, ImportOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { MarketEntry, PluginView } from '@shared/types';
 import { api, errorText } from '../api';
-import { useT } from '../i18n';
+import { getLocale, useT } from '../i18n';
 
 type Kind = 'all' | 'workflow' | 'pipeline' | 'skills' | 'mcp';
 type Source = 'installed' | 'market';
 
 const kindColor = (k: string) => (k === 'pipeline' ? 'orange' : k === 'workflow' ? 'purple' : k === 'mcp' ? 'green' : 'blue');
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const bi = (zh: string, en: string) => (getLocale() === 'zh-CN' ? zh : en);
+
+/** 业务分类口径：与 docs/PLUGIN-ROADMAP.md 一致 */
+const CATEGORY_ORDER = ['game', 'web', 'docs', 'data', 'media', 'auto', 'research', 'ops'];
+const CATEGORY_META: Record<string, { zh: string; en: string }> = {
+  game: { zh: '游戏', en: 'Games' },
+  web: { zh: 'Web 开发', en: 'Web' },
+  docs: { zh: '文档', en: 'Docs' },
+  data: { zh: '数据', en: 'Data' },
+  media: { zh: '内容创作', en: 'Media' },
+  auto: { zh: '自动化', en: 'Automation' },
+  research: { zh: '研究', en: 'Research' },
+  ops: { zh: '协作', en: 'Ops' },
+};
+/** 业务分类的中文/英文名；没写 category 的老插件不显示 */
+const catLabel = (c?: string) => {
+  if (!c) return '';
+  const m = CATEGORY_META[c];
+  return m ? bi(m.zh, m.en) : c;
+};
+const catColor = (c?: string) =>
+  ({ game: 'geekblue', web: 'blue', docs: 'cyan', data: 'gold', media: 'magenta', auto: 'orange', research: 'green', ops: 'lime' } as Record<string, string>)[c ?? ''] ?? 'default';
 
 export function PluginsPanel() {
   const { message } = AntApp.useApp();
   const t = useT();
   const kindLabel = (k: string) => (k === 'pipeline' ? t('plugins.kindPipeline') : k === 'workflow' ? t('plugins.kindWorkflow') : k === 'mcp' ? t('plugins.kindMcp') : t('plugins.kindSkills'));
-  /** 业务分类的中文名；没写 category 的老插件不显示 */
-  const catLabel = (c?: string) => ({ game: '游戏', web: 'Web', docs: '文档', data: '数据', media: '内容', auto: '自动化', research: '研究', ops: '协作' } as Record<string, string>)[c ?? ''] ?? '';
   const [source, setSource] = useState<Source>(() => (new URLSearchParams(location.hash.replace(/^#/, '')).get('tab') === 'market' ? 'market' : 'installed'));
   const [list, setList] = useState<PluginView[] | null>(null);
   const [market, setMarket] = useState<MarketEntry[] | null>(null);
   const [marketErr, setMarketErr] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [kind, setKind] = useState<Kind>('all');
+  /** 业务分类筛选：'all' 或 game / web / docs… */
+  const [cat, setCat] = useState<string>('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [installing, setInstalling] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(() => new URLSearchParams(location.hash.replace(/^#/, '')).get('plugin'));
@@ -144,20 +166,49 @@ export function PluginsPanel() {
   const shownLocal = useMemo(() => {
     return (list ?? []).filter((p) => {
       if (kind !== 'all' && p.kind !== kind) return false;
-      return matches(`${p.name} ${p.id} ${p.description} ${(p.stages ?? []).join(' ')} ${p.skillSummaries.map((s) => s.name).join(' ')}`);
+      if (cat !== 'all' && (p.category ?? '') !== cat) return false;
+      return matches(`${p.name} ${p.id} ${p.description} ${catLabel(p.category)} ${(p.stages ?? []).join(' ')} ${p.skillSummaries.map((s) => s.name).join(' ')}`);
     });
-  }, [list, q, kind]);
+  }, [list, q, kind, cat]);
 
   const shownMarket = useMemo(() => {
     return (market ?? []).filter((p) => {
       if (kind !== 'all' && p.kind !== kind) return false;
-      return matches(`${p.name} ${p.id} ${p.description} ${(p.stages ?? []).join(' ')}`);
+      if (cat !== 'all' && (p.category ?? '') !== cat) return false;
+      return matches(`${p.name} ${p.id} ${p.description} ${catLabel(p.category)} ${(p.stages ?? []).join(' ')}`);
     });
-  }, [market, q, kind]);
+  }, [market, q, kind, cat]);
 
   const current = (list ?? []).find((p) => p.id === openId) ?? null;
   const activePipeline = (list ?? []).find((p) => p.enabled && p.kind === 'pipeline');
   const count = (arr: Array<{ kind: string }> | null, k: Kind) => (arr ?? []).filter((p) => k === 'all' || p.kind === k).length;
+
+  // 业务分类：当前来源里有哪几类、各多少个（跟随上面的形态筛选）
+  const sourceList = source === 'installed' ? list : market;
+  const catCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    let total = 0;
+    for (const p of sourceList ?? []) {
+      if (kind !== 'all' && p.kind !== kind) continue;
+      total += 1;
+      if (p.category) m.set(p.category, (m.get(p.category) ?? 0) + 1);
+    }
+    m.set('__total', total);
+    return m;
+  }, [sourceList, kind]);
+  const cats = useMemo(
+    () =>
+      [...catCounts.keys()]
+        .filter((c) => c !== '__total')
+        .sort((a, b) => {
+          const ia = CATEGORY_ORDER.indexOf(a);
+          const ib = CATEGORY_ORDER.indexOf(b);
+          return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+        }),
+    [catCounts],
+  );
+  /** 当前形态下的插件总数（业务分类"全部"上的数字） */
+  const totalShown = catCounts.get('__total') ?? 0;
 
   return (
     <section className="main plugins-page">
@@ -186,7 +237,7 @@ export function PluginsPanel() {
             <Tabs
               size="small"
               activeKey={source}
-              onChange={(k) => { setSource(k as Source); setQ(''); setKind('all'); }}
+              onChange={(k) => { setSource(k as Source); setQ(''); setKind('all'); setCat('all'); }}
               items={[
                 { key: 'installed', label: `${t('plugins.sourceInstalled')}（${(list ?? []).length}）` },
                 { key: 'market', label: `${t('plugins.sourceMarket')}${market && !marketErr ? `（${market.length}）` : ''}` },
@@ -198,7 +249,11 @@ export function PluginsPanel() {
                 size="small"
                 type="card"
                 activeKey={kind}
-                onChange={(k) => setKind(k as Kind)}
+                onChange={(k) => {
+                  setKind(k as Kind);
+                  // 换形态后当前业务没剩东西就退回"全部业务"，避免看到空列表不知为何
+                  if (cat !== 'all' && !(sourceList ?? []).some((p) => p.kind === k && p.category === cat)) setCat('all');
+                }}
                 items={[
                   { key: 'all', label: `${t('plugins.all')} ${count(source === 'installed' ? list : market, 'all')}` },
                   { key: 'workflow', label: `${t('plugins.kindWorkflow')} ${count(source === 'installed' ? list : market, 'workflow')}` },
@@ -221,6 +276,18 @@ export function PluginsPanel() {
               <Button size="small" type="primary" ghost icon={<ImportOutlined />} loading={busy === '__install'} onClick={() => void installFromFolder()}>
                 {t('plugins.installFolder')}
               </Button>
+            </div>
+
+            {/* 业务分类：市场里按用途分开，不跟"技能包/MCP"这种形态混在一起 */}
+            <div className="plugins-cats">
+              <button className={`plugins-cat ${cat === 'all' ? 'on' : ''}`} onClick={() => setCat('all')}>
+                {bi('全部业务', 'All areas')} <span>{totalShown}</span>
+              </button>
+              {cats.map((c) => (
+                <button key={c} className={`plugins-cat ${cat === c ? 'on' : ''}`} onClick={() => setCat(c)}>
+                  {catLabel(c)} <span>{catCounts.get(c) ?? 0}</span>
+                </button>
+              ))}
             </div>
 
             {source === 'installed' && activePipeline && (
@@ -247,10 +314,10 @@ export function PluginsPanel() {
                         </span>
                       </div>
                       <div className="plugin-tags">
+                        {catLabel(p.category) && <Tag color={catColor(p.category)} bordered={false}>{catLabel(p.category)}</Tag>}
                         <Tag color={kindColor(p.kind)} bordered={false}>
                           {kindLabel(p.kind)}
                         </Tag>
-                        {catLabel(p.category) && <Tag bordered={false}>{catLabel(p.category)}</Tag>}
                         {p.enabled && <Tag color="green" bordered={false}>{t('plugins.enabled')}</Tag>}
                       </div>
                       <p className="plugin-desc">{p.description}</p>
@@ -294,10 +361,10 @@ export function PluginsPanel() {
                       </div>
                     </div>
                     <div className="plugin-tags">
+                      {catLabel(m.category) && <Tag color={catColor(m.category)} bordered={false}>{catLabel(m.category)}</Tag>}
                       <Tag color={kindColor(m.kind)} bordered={false}>
                         {kindLabel(m.kind)}
                       </Tag>
-                      {catLabel(m.category) && <Tag bordered={false}>{catLabel(m.category)}</Tag>}
                       {m.installed && <Tag color="green" bordered={false}>{t('plugins.installedTag')} v{m.installedVersion}</Tag>}
                     </div>
                     <p className="plugin-desc">{m.description}</p>
@@ -355,6 +422,7 @@ function PluginDetail(props: {
             v{p.version} · {p.author || 'Bot Studio'} · {p.source === 'user' ? t('plugins.user') : t('plugins.builtin')} · {p.id}
           </div>
           <div className="plugin-tags">
+            {catLabel(p.category) && <Tag color={catColor(p.category)} bordered={false}>{catLabel(p.category)}</Tag>}
             <Tag color={kindColor(p.kind)} bordered={false}>
               {kindLabel(p.kind)}
             </Tag>

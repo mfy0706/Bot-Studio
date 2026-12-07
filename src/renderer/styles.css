@@ -320,6 +320,13 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .plugins-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .plugins-toolbar .ant-tabs { flex: 1; min-width: 240px; }
 .plugins-toolbar .ant-tabs-nav { margin: 0; }
+/* 业务分类筛选行：跟上面"形态"通道分开，一眼能看出各自解决什么活 */
+.plugins-cats { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 12px; }
+.plugins-cat { border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 14px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.plugins-cat span { color: var(--muted); font-size: 11px; }
+.plugins-cat:hover { background: rgba(255,255,255,.06); }
+.plugins-cat.on { border-color: var(--accent); color: #cbbcff; background: rgba(139,108,246,.12); }
+.plugins-cat.on span { color: #cbbcff; }
 .plugin-card { text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; }
 .plugin-card:hover { border-color: rgba(139,108,246,.4); }
 .plugin-switch { flex: 0 0 auto; }
