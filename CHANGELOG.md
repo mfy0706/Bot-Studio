@@ -31,6 +31,11 @@
 - 移除上一版加在「其他模型服务器」上方的「本机检测」重复区块（功能已并入本地模型这一行）。
 - 验证：`npm run typecheck`、`npm run build`、`npm test`（78 项全过，新增「测试按钮：真发一句话，模型有回答才算通」）。
 
+### 发版（替换 0.3.1 安装包，版本号不变）
+
+- 提交 `9a0e85c` 推上 main；Windows 重打包后替换 Release v0.3.1 的 `.exe` / `.blockmap` / `latest.yml`（08:41）；
+  mac 用 `build-mac` workflow_dispatch（ref=main，sha 9a0e85c）重打后覆盖 dmg/zip/latest-mac.yml（08:47）。
+
 ---
 
 ## 支持本机 Ollama / LM Studio（无密钥接口）· 2026-12-07
