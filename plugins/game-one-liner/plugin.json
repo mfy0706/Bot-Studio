@@ -1,0 +1,16 @@
+{
+  "id": "game-one-liner",
+  "name": "一句话做完整游戏（OpenGame + three.js + Blender）",
+  "description": "一句话需求进来，能出可玩成品的工作规则 + 三条执行路线：① OpenGame 自动生成可玩网页游戏（需本机 OpenGame 与模型 key）；② three.js 起步工程做 3D 网页游戏（附模板）；③ 直接改现有工程。随包带 Blender MCP（需本机 Blender + uvx），用于批量出 .glb 模型；交付前必须过 game-quality-gates 的闸门脚本。",
+  "version": "0.1.0",
+  "color": "#f97316",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-one-liner/SKILL.md"],
+  "mcp": {
+    "command": "uvx",
+    "args": ["blender-mcp"],
+    "env": {}
+  },
+  "stages": ["环境自检", "一句话分诊", "写 5 行方案", "OpenGame/three.js 生成", "Blender 出模型", "接入与联调", "闸门验收", "交付"]
+}

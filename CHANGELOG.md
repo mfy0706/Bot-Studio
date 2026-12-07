@@ -10,6 +10,40 @@
 
 ---
 
+---
+
+## v0.2.19 · 2026-12-07 · 「一句话做完整游戏」组合插件上架市场
+
+### 需求（老板反馈）
+
+抖音上看到 Blender + three.js + OpenGame 一句话出完整游戏，希望把这三样组合成一个插件：有技能、有 MCP、有工作规则，并且放到插件市场里供用户安装。
+
+### 调研结论（核实于 2026-12-07）
+
+- **OpenGame**（leigest519/OpenGame，CUHK MMLab）：3.6k★、Apache-2.0、Node 20+；`opengame -p "一句话" --yolo` 自动写代码、自己跑、自己修，产出可玩网页游戏；要自备 OpenAI 兼容 key（图像/音频另配）。Windows 可用。
+- **VibeGame**（tettethu/VibeGame）：408★、Apache-2.0；要 Python 3.12 + uv + tmux + Claude Code/Codex，Windows 基本跑不通，这次不接。
+- **Phaser 官方 Game Agent**：Phaser 本体 41k★，agent 仓库 10★、MIT；是托管云 MCP（mcp.phaser.io）+ stdio bridge，按 credit 收费，需注册账号，这次不接。
+- 不存在"prompt→成品"的开源有名 MCP；现有 MCP 都是引擎控制类（Godot/Unity/Blender/Unreal）。
+
+### 改动
+
+- **新增组合插件 `game-one-liner`**（kind=skills，随包带 Blender MCP）：
+  - `SKILL.md`：工作规则 + 三条路线分诊（OpenGame 一句话 / three.js 起步工程 / 改现有工程），含"一句话不许直接开写、先回 5 行方案"等 10 条硬规矩、Blender 导出规范、交付清单与汇报话术
+  - `tools/check-env.mjs`：一条命令查 Node / npx / uvx / Blender / OpenGame / 模型 Key / 内存，缺什么给对应退路
+  - `plugin.json` 里带 `mcp`（`uvx blender-mcp`），加入该插件的助手同时拿到 Blender 工具
+- **插件系统支持「技能包 + 随包 MCP」**：`mcpServers()` 不再要求 `kind=mcp`，只要有 `mcp.command` 就启动；对话页「加入插件」对这类插件也打 MCP 标记
+- **插件市场补齐**：用 `scripts/pack-plugin.mjs` 把 15 个插件（工作室流水线、2D/3D、资产、美术、着色器、手感、音频、验收、5 个引擎 MCP、一句话组合包）打进 `server/plugin-market/public`，索引同步更新
+
+### 验证
+
+- `npm run typecheck` 通过；`npm test` 70 项全过
+  - 新增断言：组合插件 kind=skills 但带 MCP，加入助手后 `mcpServers` 能取到它
+- `node plugins/game-one-liner/tools/check-env.mjs` 在本机跑通（如实报出缺 Blender / OpenGame / Key）
+- 市场端到端自检：`node --import tsx scripts/verify-market.ts http://127.0.0.1:8791` → 列出 15 个插件、安装 game-2d-canvas 成功、落盘文件齐全
+- `npm run build` 成功
+
+---
+
 ## v0.2.18 · 2026-12-07 · 回复按 Markdown 渲染；MCP 接入；补齐游戏技能包
 
 ### 需求（老板反馈，附三张截图）

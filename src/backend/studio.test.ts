@@ -430,7 +430,7 @@ test('插件按助手加入：复制进该助手工作区，技能只给加入�
 
 test('内置游戏插件齐全：3D、2D、资产、美术、着色器、手感、音频、验收都能被发现且带技能', async (t) => {
   const { studio } = await makeStudio(t, []);
-  const list = (await studio.handle('plugins.list')) as Array<{ id: string; kind: string; skillSummaries: Array<{ name: string }> }>;
+  const list = (await studio.handle('plugins.list')) as Array<{ id: string; kind: string; skillSummaries: Array<{ name: string }>; mcp?: { command: string } }>;
   for (const id of ['game-3d-three', 'game-2d-canvas', 'game-assets', 'game-art-direction', 'game-shaders-materials', 'game-juice-ui', 'game-audio', 'game-quality-gates']) {
     const p = list.find((x) => x.id === id);
     assert.ok(p, `应有内置插件 ${id}`);
@@ -441,6 +441,20 @@ test('内置游戏插件齐全：3D、2D、资产、美术、着色器、手感�
     assert.ok(p, `应有内置 MCP 插件 ${id}`);
     assert.equal(p!.kind, 'mcp', `${id} 的 kind 应是 mcp`);
   }
+
+  // 组合插件：技能包 + 随包 MCP（kind 不是 mcp，但加入后 server 要生效）
+  const one = list.find((x) => x.id === 'game-one-liner');
+  assert.ok(one, '应有一句话做游戏的组合插件');
+  assert.equal(one!.kind, 'skills');
+  assert.ok((one!.skillSummaries ?? []).length > 0, '组合插件要带工作规则技能');
+  assert.ok(one!.mcp?.command, '组合插件要随包带 MCP');
+
+  const agent = (await studio.handle('agents.create', [{ name: '一句话' }])) as { id: string; workspacePath: string };
+  await studio.handle('plugins.agent.join', [agent.id, 'game-one-liner']);
+  const servers = studio.plugins.mcpServers(agent.workspacePath);
+  assert.equal(servers.length, 1, '加入组合插件后应能取到随包 MCP');
+  assert.equal(servers[0]!.id, 'game-one-liner');
+  assert.equal(servers[0]!.command, one!.mcp!.command);
 });
 
 test('MCP 插件：加入后拉起本地 server，工具并进这一轮并能调通', async (t) => {

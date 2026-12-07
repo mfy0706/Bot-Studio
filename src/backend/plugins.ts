@@ -164,10 +164,13 @@ export class Plugins {
     fs.renameSync(p.path, path.join(trash, `${id}-${Date.now()}`));
   }
 
-  /** 某个助手已加入的 MCP 插件 → stdio server 清单（用于启动并把工具注入给模型） */
+  /**
+   * 某个助手已加入的 MCP 插件 → stdio server 清单（用于启动并把工具注入给模型）。
+   * 不要求 kind=mcp：组合插件（技能包 + 随包 MCP）只要写了 mcp 就要生效。
+   */
   mcpServers(workspacePath: string): Array<{ id: string; name: string; command: string; args: string[]; env: Record<string, string> }> {
     return this.listForAgent(workspacePath)
-      .filter((p) => p.kind === 'mcp' && Boolean(p.mcp?.command))
+      .filter((p) => Boolean(p.mcp?.command))
       .map((p) => ({
         id: p.id,
         name: p.name,
