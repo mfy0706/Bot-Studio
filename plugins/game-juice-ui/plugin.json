@@ -6,6 +6,7 @@
   "color": "#fbbf24",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-juice-ui/SKILL.md"],
   "stages": ["列反馈点", "做输入手感", "做视觉反馈", "做 UI 流程", "量化验收"]
 }

@@ -6,6 +6,7 @@
   "color": "#60a5fa",
   "author": "Bot Studio",
   "kind": "mcp",
+  "category": "web",
   "mcp": {
     "command": "npx",
     "args": ["-y", "chrome-devtools-mcp@latest"],

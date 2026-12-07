@@ -6,6 +6,7 @@
   "color": "#f472b6",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-art-direction/SKILL.md"],
   "stages": ["收参考", "定色板与字体", "定分辨率与构图", "出 UI 组件规范", "三档截图验收"]
 }

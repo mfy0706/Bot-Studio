@@ -6,6 +6,7 @@
   "color": "#f5a63c",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-2d-canvas/SKILL.md"],
   "stages": ["定风格与配色", "找/做精灵图", "手感与相机", "关卡与玩法", "UI 与音效", "性能与验收"]
 }

@@ -119,6 +119,7 @@ function entryFromBundle(buf) {
       version: String(mf.version),
       description: mf.description ?? '',
       kind: mf.kind ?? 'skills',
+      category: mf.category,
       color: mf.color,
       author: mf.author,
       stages: mf.stages ?? [],
@@ -327,8 +328,8 @@ const ADMIN_HTML = `<!doctype html>
 
   <div class="card">
     <table>
-      <thead><tr><th>插件</th><th>版本</th><th>类型</th><th>大小</th><th>更新时间</th><th></th></tr></thead>
-      <tbody id="list"><tr><td colspan="6" class="muted">加载中…</td></tr></tbody>
+      <thead><tr><th>插件</th><th>版本</th><th>类型</th><th>业务</th><th>大小</th><th>更新时间</th><th></th></tr></thead>
+      <tbody id="list"><tr><td colspan="7" class="muted">加载中…</td></tr></tbody>
     </table>
   </div>
 </div>
@@ -354,7 +355,7 @@ const ADMIN_HTML = `<!doctype html>
     if (!d.writable) note('服务器没设 ADMIN_TOKEN：只能下载，不能上传', true);
     var rows = d.plugins.map(function (p) {
       return '<tr><td><b>' + p.name + '</b><br><span class="muted">' + p.id + ' · ' + (p.description || '').slice(0, 60) + '</span></td>' +
-        '<td>' + p.version + '</td><td><span class="tag">' + p.kind + '</span></td><td>' + fmt(p.size) + '</td>' +
+        '<td>' + p.version + '</td><td><span class="tag">' + p.kind + '</span></td><td class="muted">' + (p.category || '—') + '</td><td>' + fmt(p.size) + '</td>' +
         '<td class="muted">' + new Date(p.updatedAt).toLocaleString() + '</td>' +
         '<td><a href="/' + p.download + '" target="_blank" class="muted">下载</a> ' +
         '<button class="danger" data-del="' + p.id + '">删除</button></td></tr>';

@@ -6,6 +6,7 @@
   "color": "#f97316",
   "author": "Bot Studio",
   "kind": "workflow",
+  "category": "game",
   "skills": ["skills/game-studio/SKILL.md"],
   "stages": ["立项澄清", "市场调查", "设计文档", "可玩切片", "完整核心循环", "美术音频", "全量 QA", "商业化方案", "Web 构建", "小游戏包", "发布", "数据回流"],
   "workflows": [
@@ -16,6 +17,7 @@
         {
           "id": "s1",
           "kind": "prompt",
+  "category": "game",
           "x": 80,
           "y": 60,
           "title": "1 立项澄清",
@@ -26,6 +28,7 @@
         {
           "id": "s2",
           "kind": "prompt",
+  "category": "game",
           "x": 340,
           "y": 60,
           "title": "2 市场调查",
@@ -36,6 +39,7 @@
         {
           "id": "s3",
           "kind": "prompt",
+  "category": "game",
           "x": 600,
           "y": 60,
           "title": "3 设计文档",
@@ -46,6 +50,7 @@
         {
           "id": "s4",
           "kind": "prompt",
+  "category": "game",
           "x": 860,
           "y": 60,
           "title": "4 可玩切片",
@@ -56,6 +61,7 @@
         {
           "id": "s5",
           "kind": "prompt",
+  "category": "game",
           "x": 80,
           "y": 240,
           "title": "5 完整核心循环",
@@ -66,6 +72,7 @@
         {
           "id": "s6",
           "kind": "prompt",
+  "category": "game",
           "x": 340,
           "y": 240,
           "title": "6 美术音频",
@@ -76,6 +83,7 @@
         {
           "id": "s7",
           "kind": "prompt",
+  "category": "game",
           "x": 600,
           "y": 240,
           "title": "7 全量 QA",
@@ -86,6 +94,7 @@
         {
           "id": "s8",
           "kind": "prompt",
+  "category": "game",
           "x": 860,
           "y": 240,
           "title": "8 商业化方案",
@@ -96,6 +105,7 @@
         {
           "id": "s9",
           "kind": "prompt",
+  "category": "game",
           "x": 80,
           "y": 420,
           "title": "9 Web 构建",
@@ -106,6 +116,7 @@
         {
           "id": "s10",
           "kind": "prompt",
+  "category": "game",
           "x": 340,
           "y": 420,
           "title": "10 小游戏包",
@@ -116,6 +127,7 @@
         {
           "id": "s11",
           "kind": "prompt",
+  "category": "game",
           "x": 600,
           "y": 420,
           "title": "11 发布",
@@ -126,6 +138,7 @@
         {
           "id": "s12",
           "kind": "prompt",
+  "category": "game",
           "x": 860,
           "y": 420,
           "title": "12 数据回流",
@@ -136,6 +149,7 @@
         {
           "id": "plan",
           "kind": "output",
+  "category": "game",
           "x": 1140,
           "y": 240,
           "title": "整条计划写到文件",

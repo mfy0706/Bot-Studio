@@ -81,6 +81,7 @@ const entry = {
   version: manifest.version,
   description: manifest.description ?? '',
   kind: manifest.kind ?? 'skills',
+  category: manifest.category,
   color: manifest.color,
   author: manifest.author,
   stages: manifest.stages ?? [],

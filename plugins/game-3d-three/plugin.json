@@ -6,6 +6,7 @@
   "color": "#3ec7f4",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-3d-three/SKILL.md"],
   "stages": ["定风格与配色", "找并登记资产", "搭场景与光照", "做玩法与手感", "UI/HUD", "性能与验收"]
 }

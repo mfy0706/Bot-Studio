@@ -6,6 +6,7 @@
   "color": "#7ad86b",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-assets/SKILL.md"],
   "stages": ["列资产清单", "找 CC0 来源", "下载并登记", "命名与目录", "优化体积", "自检并汇报"]
 }

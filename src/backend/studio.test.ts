@@ -442,6 +442,13 @@ test('内置游戏插件齐全：3D、2D、资产、美术、着色器、手感�
     assert.equal(p!.kind, 'mcp', `${id} 的 kind 应是 mcp`);
   }
 
+  // 业务分类必填：市场和管理页按它分组，漏写会让插件在分类里消失
+  const CATS = new Set(['game', 'web', 'docs', 'data', 'media', 'auto', 'research', 'ops']);
+  for (const p of list) {
+    const cat = (p as { category?: string }).category;
+    assert.ok(cat && CATS.has(cat), `内置插件 ${p.id} 需要合法 category，当前=${String(cat)}`);
+  }
+
   // 组合插件：技能包 + 随包 MCP（kind 不是 mcp，但加入后 server 要生效）
   const one = list.find((x) => x.id === 'game-one-liner');
   assert.ok(one, '应有一句话做游戏的组合插件');

@@ -17,6 +17,8 @@ export function PluginsPanel() {
   const { message } = AntApp.useApp();
   const t = useT();
   const kindLabel = (k: string) => (k === 'pipeline' ? t('plugins.kindPipeline') : k === 'workflow' ? t('plugins.kindWorkflow') : k === 'mcp' ? t('plugins.kindMcp') : t('plugins.kindSkills'));
+  /** 业务分类的中文名；没写 category 的老插件不显示 */
+  const catLabel = (c?: string) => ({ game: '游戏', web: 'Web', docs: '文档', data: '数据', media: '内容', auto: '自动化', research: '研究', ops: '协作' } as Record<string, string>)[c ?? ''] ?? '';
   const [source, setSource] = useState<Source>(() => (new URLSearchParams(location.hash.replace(/^#/, '')).get('tab') === 'market' ? 'market' : 'installed'));
   const [list, setList] = useState<PluginView[] | null>(null);
   const [market, setMarket] = useState<MarketEntry[] | null>(null);
@@ -179,6 +181,7 @@ export function PluginsPanel() {
         ) : (
           <div className="plugins-wrap">
             <p className="plugins-sub">{t('plugins.subtitle')}</p>
+            <p className="plugins-sub" style={{ opacity: 0.85 }}>{t('plugins.scopeHint')}</p>
 
             <Tabs
               size="small"
@@ -247,6 +250,7 @@ export function PluginsPanel() {
                         <Tag color={kindColor(p.kind)} bordered={false}>
                           {kindLabel(p.kind)}
                         </Tag>
+                        {catLabel(p.category) && <Tag bordered={false}>{catLabel(p.category)}</Tag>}
                         {p.enabled && <Tag color="green" bordered={false}>{t('plugins.enabled')}</Tag>}
                       </div>
                       <p className="plugin-desc">{p.description}</p>
@@ -293,6 +297,7 @@ export function PluginsPanel() {
                       <Tag color={kindColor(m.kind)} bordered={false}>
                         {kindLabel(m.kind)}
                       </Tag>
+                      {catLabel(m.category) && <Tag bordered={false}>{catLabel(m.category)}</Tag>}
                       {m.installed && <Tag color="green" bordered={false}>{t('plugins.installedTag')} v{m.installedVersion}</Tag>}
                     </div>
                     <p className="plugin-desc">{m.description}</p>

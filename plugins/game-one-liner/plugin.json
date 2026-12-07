@@ -6,6 +6,7 @@
   "color": "#f97316",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-one-liner/SKILL.md"],
   "mcp": {
     "command": "uvx",

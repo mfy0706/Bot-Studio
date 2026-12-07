@@ -6,6 +6,7 @@
   "color": "#38bdf8",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-shaders-materials/SKILL.md"],
   "stages": ["定光照模型", "配 PBR 材质", "加 IBL 与雾", "写着色器", "移动端降级"]
 }

@@ -6,6 +6,7 @@
   "color": "#a78bfa",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-audio/SKILL.md"],
   "stages": ["定音频总线", "取/合成素材", "接事件", "做循环与变异", "验音量与静音"]
 }

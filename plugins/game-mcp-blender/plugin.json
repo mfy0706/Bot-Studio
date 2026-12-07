@@ -6,6 +6,7 @@
   "color": "#fb923c",
   "author": "Bot Studio",
   "kind": "mcp",
+  "category": "game",
   "mcp": {
     "command": "uvx",
     "args": ["blender-mcp"],

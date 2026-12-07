@@ -6,6 +6,7 @@
   "color": "#4ade80",
   "author": "Bot Studio",
   "kind": "skills",
+  "category": "game",
   "skills": ["skills/game-quality-gates/SKILL.md"],
   "stages": ["跑 gate 脚本", "补文档", "压包体", "清占位", "三档设备复验"]
 }

@@ -19,6 +19,8 @@ export interface PluginManifest {
   color?: string;
   author?: string;
   kind: 'skills' | 'pipeline' | 'workflow' | 'mcp';
+  /** 业务分类：game / web / docs / data / media / auto / research / ops（写在 plugin.json） */
+  category?: string;
   /** SKILL.md 相对路径列表（kind=skills） */
   skills?: string[];
   /** 本地 stdio MCP Server（kind=mcp）：加入插件后按助手启动，工具注入给模型 */

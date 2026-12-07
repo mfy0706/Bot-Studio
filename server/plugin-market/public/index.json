@@ -7,6 +7,7 @@
       "version": "0.1.0",
       "description": "做看得过去的 2D 游戏：精灵图与动画帧、视差与相机、手感（输入缓冲/屏震/粒子/缓动）、固定步长与对象池。带单 HTML 起步模板，以及「不许拿矩形圆形当美术」的硬规矩。",
       "kind": "skills",
+      "category": "game",
       "color": "#f5a63c",
       "author": "Bot Studio",
       "stages": [
@@ -20,10 +21,10 @@
       "skills": [
         "game-2d-canvas"
       ],
-      "size": 27648,
-      "sha256": "05cb4318506ae50f166520fc8bd90e46df1ace945da255e491bf2ea82f42f5ee",
+      "size": 27677,
+      "sha256": "36d8ccfd16f6094843a0cfd7e19f2645f33d0bc7dbb393b05d2d58f70947a5b9",
       "download": "game-2d-canvas-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.282Z"
+      "updatedAt": "2026-12-07T03:33:05.987Z"
     },
     {
       "id": "game-3d-three",
@@ -31,6 +32,7 @@
       "version": "0.1.0",
       "description": "做有质感的 3D 游戏：PBR + 环境光 + 阴影 + 后处理 + glTF 资产。带单 HTML 与 Vite 两套起步模板，以及「先选资产、不许方块堆场景」的硬规矩。",
       "kind": "skills",
+      "category": "game",
       "color": "#3ec7f4",
       "author": "Bot Studio",
       "stages": [
@@ -44,10 +46,10 @@
       "skills": [
         "game-3d-three"
       ],
-      "size": 39730,
-      "sha256": "343f36da6a15ce0ad774f571c881fa08ac0ab20564d4b8e4775d8d111d40ff5c",
+      "size": 39759,
+      "sha256": "fbd8297251ece14fe2a543964bcecd1e6965df03039237a063fbf10c43a808a1",
       "download": "game-3d-three-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.361Z"
+      "updatedAt": "2026-12-07T03:33:06.071Z"
     },
     {
       "id": "game-art-direction",
@@ -55,6 +57,7 @@
       "version": "0.1.0",
       "description": "开工前先把视觉定死：参考板、色板、字体、构图与分辨率基准、UI 组件规范，写进 docs/art-direction.md；附「土味自查表」与三档截图验收，避免做出全是色块的半成品。参考 Calinou/awesome-gamedev、ellisonleao/magictools、Kenney、Lospec、Google Fonts。",
       "kind": "skills",
+      "category": "game",
       "color": "#f472b6",
       "author": "Bot Studio",
       "stages": [
@@ -67,10 +70,10 @@
       "skills": [
         "game-art-direction"
       ],
-      "size": 5963,
-      "sha256": "01a93786869bd5c49e2e23b5c7c4a9b50c639039bfe218ecfb9beb634534a48d",
+      "size": 5992,
+      "sha256": "235c37172dc4d4546c191599aff546eb3cde042d80a80745f71ad9bf0058bfbe",
       "download": "game-art-direction-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.435Z"
+      "updatedAt": "2026-12-07T03:33:06.152Z"
     },
     {
       "id": "game-assets",
@@ -78,6 +81,7 @@
       "version": "0.1.0",
       "description": "统一管理游戏素材：CC0 来源清单、命名与目录规范、许可登记、体积/格式检查、glTF 与贴图优化命令，附本地自检脚本，防止「来路不明的素材」进交付。",
       "kind": "skills",
+      "category": "game",
       "color": "#7ad86b",
       "author": "Bot Studio",
       "stages": [
@@ -91,10 +95,10 @@
       "skills": [
         "game-assets"
       ],
-      "size": 10726,
-      "sha256": "e1f8d40fb2cc0f2ad353e12572a5b49078c56ea95843346706dfd561ed983cb4",
+      "size": 10755,
+      "sha256": "10962ea2d127436b281c0f4a868d5beceb3e41dfa397600da42b57c476e33d32",
       "download": "game-assets-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.510Z"
+      "updatedAt": "2026-12-07T03:33:06.236Z"
     },
     {
       "id": "game-audio",
@@ -102,6 +106,7 @@
       "version": "0.1.0",
       "description": "网页游戏的声音方案：WebAudio 音频总线、点击后才解锁、音效变异避免重复感、无缝循环、体积与格式规范、静音与音量持久化；附可直接抄的 bus 实现与合成音效代码。参考 goldfire/howler.js、Tonejs/Tone.js、chr15m/jsfxr、Kenney（CC0）。",
       "kind": "skills",
+      "category": "game",
       "color": "#a78bfa",
       "author": "Bot Studio",
       "stages": [
@@ -114,10 +119,10 @@
       "skills": [
         "game-audio"
       ],
-      "size": 6593,
-      "sha256": "4c74a088497b9de1e0ef163388d2abfa624832742cacf78bf30062c0b9f98160",
+      "size": 6622,
+      "sha256": "158a652455d14d3434d4a454f0122597f85f6ce9d163e8c6f07f6339c8a69954",
       "download": "game-audio-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.590Z"
+      "updatedAt": "2026-12-07T03:33:06.319Z"
     },
     {
       "id": "game-juice-ui",
@@ -125,6 +130,7 @@
       "version": "0.1.0",
       "description": "让操作\"有反馈\"：输入缓冲、coyote time、hitstop、屏震上限、缓动曲线、数字滚动、粒子与音画同步，外加可用的 HUD/按钮/结算页规范。附反例清单与验收口径，避免\"玩法对但像学生作业\"。",
       "kind": "skills",
+      "category": "game",
       "color": "#fbbf24",
       "author": "Bot Studio",
       "stages": [
@@ -137,10 +143,10 @@
       "skills": [
         "game-juice-ui"
       ],
-      "size": 6068,
-      "sha256": "492e8832ce222299c33b45b6ae0a501ec4dadd7fb6c846b04631eb5315215834",
+      "size": 6097,
+      "sha256": "ed304076f2577c91ad206dd155fa0e48dd1c024748c00efcc2a0995aea2653be",
       "download": "game-juice-ui-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.667Z"
+      "updatedAt": "2026-12-07T03:33:06.400Z"
     },
     {
       "id": "game-mcp-blender",
@@ -148,6 +154,7 @@
       "version": "0.1.0",
       "description": "让助手在 Blender 里建模、改材质、摆场景、渲染出图。需要本机装 Blender 4.x、Python uv（uvx），并在 Blender 里启用官方 MCP 插件（Add-on: blender_mcp）后再加入本插件；否则工具会连不上。",
       "kind": "mcp",
+      "category": "game",
       "color": "#fb923c",
       "author": "Bot Studio",
       "stages": [
@@ -157,10 +164,10 @@
         "对话里直接建模"
       ],
       "skills": [],
-      "size": 757,
-      "sha256": "3b3a6c326dc2d1bca108284c50974d68923362f73933feb577a1ab7f895e4899",
+      "size": 786,
+      "sha256": "78d4d484b6f067945259d6674440c1f79b83fb6a11fb72e02718b6424f6965c4",
       "download": "game-mcp-blender-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.739Z"
+      "updatedAt": "2026-12-07T03:33:06.475Z"
     },
     {
       "id": "game-mcp-chrome-devtools",
@@ -168,6 +175,7 @@
       "version": "0.1.0",
       "description": "让助手像调试器一样看网页游戏：抓控制台报错、看网络请求、取性能 trace、截图。需要本机装 Chrome 与 Node 18+（首次调用用 npx 拉取 chrome-devtools-mcp，需联网）。",
       "kind": "mcp",
+      "category": "web",
       "color": "#60a5fa",
       "author": "Bot Studio",
       "stages": [
@@ -177,10 +185,10 @@
         "按证据改代码"
       ],
       "skills": [],
-      "size": 766,
-      "sha256": "5e55a41856c1068cd16971196226e40ae6368adad35ac30267a93f9648502bc9",
+      "size": 794,
+      "sha256": "e6c4eb620b3c8dd410d6b8dc36f4f2d284eff347541fbd42dab54be36bd03e3e",
       "download": "game-mcp-chrome-devtools-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.814Z"
+      "updatedAt": "2026-12-07T03:33:06.562Z"
     },
     {
       "id": "game-mcp-godot",
@@ -188,6 +196,7 @@
       "version": "0.1.0",
       "description": "让助手直接操作 Godot 引擎：建项目/场景、加节点、写脚本、跑工程、读运行时报错。需要本机装 Node 18+ 与 Godot 4（首次调用会用 npx 自动拉取 @coding-solo/godot-mcp，需联网）。",
       "kind": "mcp",
+      "category": "game",
       "color": "#7ad86b",
       "author": "Bot Studio",
       "stages": [
@@ -197,10 +206,10 @@
         "直接改 Godot 工程"
       ],
       "skills": [],
-      "size": 758,
-      "sha256": "24571174077fd64211fae2b4f92e34c31c88caa96f058606d4bb54a13ead0c27",
+      "size": 787,
+      "sha256": "02e862b81fb8c2a5f286e542310ef70c2ad3695c20923f67d49f42934f13bdec",
       "download": "game-mcp-godot-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.888Z"
+      "updatedAt": "2026-12-07T03:33:06.650Z"
     },
     {
       "id": "game-mcp-playwright",
@@ -208,6 +217,7 @@
       "version": "0.1.0",
       "description": "让助手用真浏览器验收网页游戏：点按、键鼠操作、读无障碍树、截图对比。需要 Node 18+（首次调用用 npx 拉取 @playwright/mcp，需联网）；首次跑还要装浏览器内核。",
       "kind": "mcp",
+      "category": "web",
       "color": "#8b6cf6",
       "author": "Bot Studio",
       "stages": [
@@ -217,10 +227,10 @@
         "截图与结论回老板"
       ],
       "skills": [],
-      "size": 767,
-      "sha256": "ef40c746ffd43ff7068576ae89c2ad5aae602206db2904c5f0db013d315f3d04",
+      "size": 795,
+      "sha256": "dcd3e6a9ee09cb7aeeb591d18a2a857d303f42b2bebfd70ee6ddd5f6ad90ce4b",
       "download": "game-mcp-playwright-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:34.965Z"
+      "updatedAt": "2026-12-07T03:33:06.729Z"
     },
     {
       "id": "game-mcp-unity",
@@ -228,6 +238,7 @@
       "version": "0.1.0",
       "description": "让助手直接操作 Unity 编辑器：建/改场景与物件、读写组件、管资产、跑编辑命令。需要本机装 Unity 2021.3+、Python uv（uvx），并在 Unity 工程里装好 MCP for Unity 包后再加入本插件。",
       "kind": "mcp",
+      "category": "game",
       "color": "#4ade80",
       "author": "Bot Studio",
       "stages": [
@@ -237,10 +248,10 @@
         "对话里直接改场景"
       ],
       "skills": [],
-      "size": 812,
-      "sha256": "7e2909fb89c36ee6e8c450ac560765da2aae989d8e99dbe9dd2c6eb25b1920e6",
+      "size": 841,
+      "sha256": "22fad8c031f778c0416ead7d8ecb522ed1f685ed5acccb98dc71e9b19df45dd2",
       "download": "game-mcp-unity-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:35.043Z"
+      "updatedAt": "2026-12-07T03:33:06.810Z"
     },
     {
       "id": "game-one-liner",
@@ -248,6 +259,7 @@
       "version": "0.1.0",
       "description": "一句话需求进来，能出可玩成品的工作规则 + 三条执行路线：① OpenGame 自动生成可玩网页游戏（需本机 OpenGame 与模型 key）；② three.js 起步工程做 3D 网页游戏（附模板）；③ 直接改现有工程。随包带 Blender MCP（需本机 Blender + uvx），用于批量出 .glb 模型；交付前必须过 game-quality-gates 的闸门脚本。",
       "kind": "skills",
+      "category": "game",
       "color": "#f97316",
       "author": "Bot Studio",
       "stages": [
@@ -263,10 +275,10 @@
       "skills": [
         "game-one-liner"
       ],
-      "size": 11971,
-      "sha256": "fe2871d2fcbb1bdc00290f86b868df14797fa3e343902cf2efc3f390a15e93b0",
+      "size": 12000,
+      "sha256": "372cedd2d59b0b27f39dc8e336c1f310398a083b7b872f1414511d61bb131e43",
       "download": "game-one-liner-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:35.133Z"
+      "updatedAt": "2026-12-07T03:33:06.903Z"
     },
     {
       "id": "game-quality-gates",
@@ -274,6 +286,7 @@
       "version": "0.1.0",
       "description": "交付前必须过的一道闸：必交文档、资源许可、包体预算、占位物残留、console 报错与性能指标，全由本地脚本 tools/gate.mjs 检查并给出退出码；附性能预算与三档设备验收口径。参考 GoogleChrome/lighthouse、mrdoob/stats.js、BabylonJS/Spector.js。",
       "kind": "skills",
+      "category": "game",
       "color": "#4ade80",
       "author": "Bot Studio",
       "stages": [
@@ -286,10 +299,10 @@
       "skills": [
         "game-quality-gates"
       ],
-      "size": 10073,
-      "sha256": "98ab4e5e58f47023e3cfb5d2fded17e8f82bd5ddb684b4bc526ecd152be06544",
+      "size": 10102,
+      "sha256": "4b50b37c11bf72714d6817622bc9036ede3a9733c8575bb46f7f8fd5c4aa84c1",
       "download": "game-quality-gates-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:35.216Z"
+      "updatedAt": "2026-12-07T03:33:06.991Z"
     },
     {
       "id": "game-shaders-materials",
@@ -297,6 +310,7 @@
       "version": "0.1.0",
       "description": "把网页 3D 从「灰模打光」做到「有质感」：PBR 参数规范、IBL 与色调映射、阴影与雾、可控后处理、GLSL 噪声与渐变天空、移动端降级。参考 mrdoob/three.js、patriciogonzalezvivo/thebookofshaders、greggman/webgl-fundamentals、KhronosGroup/glTF-Sample-Assets。",
       "kind": "skills",
+      "category": "game",
       "color": "#38bdf8",
       "author": "Bot Studio",
       "stages": [
@@ -309,10 +323,10 @@
       "skills": [
         "game-shaders-materials"
       ],
-      "size": 7653,
-      "sha256": "e97ed6fa522372072edda226b40dd3b877ef8a4b88806bcd9f2ce6683e977287",
+      "size": 7682,
+      "sha256": "1b267b7ad31440eede7bd0644217160569571a8472a570253d23a8e1f2dcfa29",
       "download": "game-shaders-materials-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:35.298Z"
+      "updatedAt": "2026-12-07T03:33:07.077Z"
     },
     {
       "id": "game-studio",
@@ -320,6 +334,7 @@
       "version": "0.2.0",
       "description": "一条从模糊需求到可上架游戏的工作流：立项澄清 → 市场调查 → 设计文档 → 可玩切片 → 完整核心循环 → 美术音频 → 全量 QA → 商业化方案 → Web 构建 → 小游戏包 → 发布 → 数据回流。装上后可在「工作流」页从插件新建，客户可以自己改。",
       "kind": "workflow",
+      "category": "game",
       "color": "#f97316",
       "author": "Bot Studio",
       "stages": [
@@ -339,10 +354,10 @@
       "skills": [
         "game-studio"
       ],
-      "size": 10499,
-      "sha256": "d1b7e67ea66ad3fbf79e02650d49304443fe8ebc6de08445a3cd301948fdb4b8",
+      "size": 10905,
+      "sha256": "acc9c6778a192079987719fb65da0e8fcf26634894da9df961517b4119e436af",
       "download": "game-studio-0.2.0.bundle.json",
-      "updatedAt": "2026-12-07T02:50:35.373Z"
+      "updatedAt": "2026-12-07T03:33:07.155Z"
     }
   ]
 }

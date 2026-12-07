@@ -751,6 +751,8 @@ export interface PluginManifestView {
   color?: string;
   author?: string;
   kind: 'skills' | 'pipeline' | 'workflow' | 'mcp';
+  /** 业务分类（game / web / docs / data / media / auto / research / ops），市场按它分组 */
+  category?: string;
   skills?: string[];
   pipeline?: { entry: string; title: string };
   /** MCP 插件：加入后给该助手启动这个本地 stdio server，把工具注入给模型 */
@@ -796,7 +798,9 @@ export interface MarketPlugin {
   name: string;
   version: string;
   description: string;
-  kind: 'skills' | 'pipeline';
+  kind: 'skills' | 'pipeline' | 'workflow' | 'mcp';
+  /** 业务分类：game / web / docs / data / media / auto / research / ops */
+  category?: string;
   color?: string;
   author?: string;
   stages?: string[];

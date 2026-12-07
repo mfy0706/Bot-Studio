@@ -6,6 +6,7 @@
   "color": "#7ad86b",
   "author": "Bot Studio",
   "kind": "mcp",
+  "category": "game",
   "mcp": {
     "command": "npx",
     "args": ["-y", "@coding-solo/godot-mcp"],

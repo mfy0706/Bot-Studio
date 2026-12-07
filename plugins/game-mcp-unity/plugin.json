@@ -6,6 +6,7 @@
   "color": "#4ade80",
   "author": "Bot Studio",
   "kind": "mcp",
+  "category": "game",
   "mcp": {
     "command": "uvx",
     "args": ["--from", "mcpforunityserver", "mcp-for-unity", "--transport", "stdio"],
