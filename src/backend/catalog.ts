@@ -33,7 +33,24 @@ export class Catalog {
         batch.map(async (id) => {
         const p = this.deps.providers[id];
         if (!p) return null;
-        const row: ProviderStatus = { id: p.id, installed: false, login: 'unknown', models: [] };
+        // 行的 id 必须用登记表里的 id：local 复用 direct 那套驱动，p.id 会报成 direct，界面就找不到这一行
+        const row: ProviderStatus = { id: id as ProviderStatus['id'], installed: false, login: 'unknown', models: [] };
+        if (id === 'local') {
+          // 本机 / 局域网上的 Ollama、LM Studio：扫 11434 / 1234 与已填的其他地址，有模型就算能用；不需要密钥
+          try {
+            const found = await detectLocalServers(s.modelServers ?? []);
+            const up = found.filter((r) => r.reachable && r.models.length > 0);
+            row.installed = up.length > 0;
+            row.reason = up.length ? undefined : '没发现模型服务（确认 Ollama / LM Studio 开着；不在本机就把地址填到「其他模型服务器」或下面这一栏）';
+            row.login = up.length ? 'ok' : 'required';
+            row.loginDetail = up.length ? '不需要密钥' : undefined;
+            row.models = up.flatMap((r) => r.models).map((m) => ({ id: m }));
+            row.modelsReason = up.length ? undefined : '没有可用的模型';
+          } catch (e) {
+            row.reason = `扫描模型服务出错：${(e as Error).message.slice(0, 120)}`;
+          }
+          return row;
+        }
         try {
           const probe = await p.probe();
           row.installed = probe.available;
@@ -74,22 +91,6 @@ export class Catalog {
             } catch (e) {
               row.modelsReason = `模型列表拿不到：${(e as Error).message}`;
             }
-          }
-        }
-        if (id === 'local') {
-          // 本机模型：扫 11434 / 1234 与已填的其他地址，有模型就算能用；不需要密钥
-          try {
-            const found = await detectLocalServers(s.modelServers ?? []);
-            const up = found.filter((r) => r.reachable && r.models.length > 0);
-            row.installed = up.length > 0;
-            row.reason = up.length ? undefined : '没发现本机模型服务（确认 Ollama / LM Studio 开着）';
-            row.login = up.length ? 'ok' : 'required';
-            row.loginDetail = up.length ? '不需要密钥' : undefined;
-            row.models = up.flatMap((r) => r.models).map((m) => ({ id: m }));
-            row.modelsReason = up.length ? undefined : '没有可用的本机模型';
-            row.version = undefined;
-          } catch (e) {
-            row.reason = `扫描本机模型出错：${(e as Error).message.slice(0, 120)}`;
           }
         }
         return row;

@@ -219,6 +219,13 @@ test('服务商选「本地模型」：没存接口时用设置里的模型服�
   assert.equal(d.answer, '走模型服务器地址答的。');
 });
 
+test('服务商目录里 local 这一行的 id 要真的叫 local（它复用了 direct 的驱动，别被带偏）', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const rows = (await studio.handle('providers.catalog', [true])) as Array<{ id: string }>;
+  assert.ok(rows.some((r) => r.id === 'local'), '目录里必须有 id=local 的一行');
+  assert.equal(rows.filter((r) => r.id === 'direct').length, 1, 'direct 只能出现一次');
+});
+
 test('测试按钮：真发一句话，模型有回答才算通', async (t) => {
   const { studio } = await makeStudio(t, [() => ({ content: 'pong' })]);
   const r = (await studio.handle('providers.testModel', [{ provider: 'direct', model: 'fake-model' }])) as { ok: boolean; latencyMs?: number };

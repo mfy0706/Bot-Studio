@@ -198,6 +198,12 @@ function ProvidersTab({ settings, onSaved }: { settings: Settings | null; onSave
     };
   }, [catalog, t, q]);
 
+  /** 改了接口/本地模型后顺带把这一页的探测结果刷新一遍，免得状态还停在"检查中" */
+  const saveAndRefresh = useCallback(() => {
+    onSaved();
+    void load(true);
+  }, [onSaved, load]);
+
   const setDefault = async (id: ProviderId) => {
     try {
       await api.call('settings.set', { defaultProvider: id });
@@ -237,7 +243,7 @@ function ProvidersTab({ settings, onSaved }: { settings: Settings | null; onSave
         {mine.connected.length === 0 ? (
           <div className="muted" style={{ padding: '8px 0' }}>{t('settings.noneConnected')}</div>
         ) : mine.connected.map((s) => (
-          <ProviderRow key={s.id} status={s} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} settings={settings} onSaved={onSaved} />
+          <ProviderRow key={s.id} status={s} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} settings={settings} onSaved={saveAndRefresh} />
         ))}
       </div>
 
@@ -246,7 +252,7 @@ function ProvidersTab({ settings, onSaved }: { settings: Settings | null; onSave
         {mine.others.length === 0 ? (
           <div className="muted" style={{ padding: '8px 0' }}>{q ? t('settings.noMatch') : t('settings.allInstalled')}</div>
         ) : mine.others.map((s) => (
-          <ProviderRow key={s.id} status={s} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} settings={settings} onSaved={onSaved} />
+          <ProviderRow key={s.id} status={s} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} settings={settings} onSaved={saveAndRefresh} />
         ))}
       </div>
 
@@ -330,7 +336,7 @@ function LocalModelConfig({ settings, onSaved }: { settings: Settings | null; on
 
   return (
     <div style={{ marginTop: 10 }}>
-      <p className="field-hint" style={{ marginTop: 0 }}>装在本机的模型服务没有密钥：选一个模型，点「测试」能回话就点「保存为接口」，之后建助手时「服务商」里选「本地模型」就能用。</p>
+      <p className="field-hint" style={{ marginTop: 0 }}>模型服务在这台电脑或同一局域网的另一台都行：地址填 {'http://机器地址:11434/v1'}，选一个模型点「测试」，能回话就点「保存为接口」；之后建助手时「服务商」里选「本地模型」就能用。</p>
       <div className="create-model">
         <Input value={url} onChange={(e) => setUrl(e.target.value)} style={{ width: 280 }} placeholder="http://127.0.0.1:11434/v1" />
         <Button size="small" loading={busy} onClick={() => void scan()}>重新扫描</Button>

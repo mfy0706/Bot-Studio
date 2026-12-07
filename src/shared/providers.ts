@@ -25,7 +25,7 @@ export interface ProviderMeta {
 export const PROVIDERS: ProviderMeta[] = [
   // ===== 国内 / 已验证 =====
   { id: 'direct', name: '内置 agent（OpenAI 兼容接口）', group: 'cn', desc: '任何 OpenAI 兼容的接口：填地址、密钥、模型名即可。', runImplemented: true },
-  { id: 'local', name: '本地模型（Ollama / LM Studio）', group: 'cn', desc: '装在本机的模型服务，不需要密钥；在下面扫描、选模型、测试后即可用。', runImplemented: true },
+  { id: 'local', name: '本地模型（Ollama / LM Studio）', group: 'cn', desc: '模型服务跑在这台电脑或同一局域网的另一台机器上都行，OpenAI 兼容、不需要密钥。', runImplemented: true },
   { id: 'qwenwork', name: '千问办公（内置 Qoder CLI）', cliName: 'qoderclicn', group: 'cn', desc: '千问办公自带的 Qoder CLI，参数与 Claude Code 一致。', login: 'qoderclicn login', runImplemented: true, unusable: 'CLI 能登录，但它连的 Qoder 账号查不到可用模型（和千问办公桌面版的账号不是同一个）' },
   { id: 'workbuddy', name: 'WorkBuddy（内置 CodeBuddy CLI）', cliName: 'codebuddy', group: 'cn', desc: 'WorkBuddy 自带的 CodeBuddy CLI。', login: 'open-app', runImplemented: true, unusable: '这个 CLI 是精简版：没有交互界面、没有 login 命令、Web UI 未构建，登录不了，暂不能当驱动' },
   { id: 'trae', name: 'Trae（需官方 TRAE CLI）', cliName: 'traecli', group: 'cn', desc: 'IDE 自带的 trae-cn 只能编辑，跑 agent 要另装官方 TRAE CLI。', install: 'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://trae.cn/trae-cli/install_v2.ps1 | iex"', login: 'traecli login', runImplemented: true, unusable: '装出来的 traecli 是企业向构建，个人账号登录被拒绝（--from-app 明确不支持）' },
