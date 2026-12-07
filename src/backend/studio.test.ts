@@ -457,6 +457,52 @@ test('内置游戏插件齐全：3D、2D、资产、美术、着色器、手感�
   assert.equal(servers[0]!.command, one!.mcp!.command);
 });
 
+test('插件热加载：从本地文件夹安装，同 id 覆盖旧版与内置，不用重新发版', async (t) => {
+  const { studio } = await makeStudio(t, []);
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-src-'));
+  t.after(() => fs.rmSync(src, { recursive: true, force: true }));
+
+  const write = (version: string, desc: string) => {
+    fs.mkdirSync(path.join(src, 'skills', 'demo'), { recursive: true });
+    fs.writeFileSync(
+      path.join(src, 'plugin.json'),
+      JSON.stringify({ id: 'demo', name: '演示插件', description: desc, version, kind: 'skills', skills: ['skills/demo/SKILL.md'] }),
+    );
+    fs.writeFileSync(path.join(src, 'skills', 'demo', 'SKILL.md'), '---\ndescription: 演示\n---\n\n# 演示\n');
+  };
+
+  write('0.1.0', '第一版');
+  const p1 = (await studio.handle('plugins.install', [src])) as { id: string; version: string };
+  assert.equal(p1.version, '0.1.0');
+  let list = (await studio.handle('plugins.list')) as Array<{ id: string; version: string; source: string }>;
+  assert.ok(list.some((p) => p.id === 'demo' && p.source === 'user'), '应作为用户插件出现');
+
+  // 同 id 再装一次 = 更新，不许报错、不许出现两条
+  write('0.2.0', '第二版');
+  const p2 = (await studio.handle('plugins.install', [src])) as { version: string };
+  assert.equal(p2.version, '0.2.0');
+  list = (await studio.handle('plugins.list')) as Array<{ id: string; version: string; source: string }>;
+  assert.equal(list.filter((p) => p.id === 'demo').length, 1, '覆盖后不该出现两条');
+  assert.equal(list.find((p) => p.id === 'demo')!.version, '0.2.0');
+
+  // 用户版覆盖内置同名插件（改了内置技能也不用重新发版）
+  fs.rmSync(path.join(src, 'skills'), { recursive: true, force: true });
+  fs.writeFileSync(
+    path.join(src, 'plugin.json'),
+    JSON.stringify({ id: 'game-studio', name: '游戏工作室（自改）', description: '覆盖内置', version: '9.9.9', kind: 'workflow' }),
+  );
+  await studio.handle('plugins.install', [src]);
+  const after = (await studio.handle('plugins.list')) as Array<{ id: string; version: string; source: string }>;
+  const gs = after.find((p) => p.id === 'game-studio')!;
+  assert.equal(gs.source, 'user', '同 id 时用户版优先');
+  assert.equal(gs.version, '9.9.9');
+
+  // 目录接口：界面「插件目录」按钮用它打开落盘位置
+  const d = (await studio.handle('plugins.dir')) as { dir: string };
+  assert.ok(d.dir.includes('plugins'), `插件目录不对：${d.dir}`);
+  assert.ok(fs.existsSync(d.dir), '插件目录应已创建');
+});
+
 test('MCP 插件：加入后拉起本地 server，工具并进这一轮并能调通', async (t) => {
   const serverFile = path.join(os.tmpdir(), `fake-mcp-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`);
   fs.writeFileSync(serverFile, [

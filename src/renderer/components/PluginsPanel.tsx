@@ -2,7 +2,7 @@
 // 布局：页签 + 搜索 + 卡片网格 + 列表⇄详情。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { App as AntApp, Button, Empty, Input, Spin, Switch, Tabs, Tag } from 'antd';
-import { ArrowLeftOutlined, CloudDownloadOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, CloudDownloadOutlined, FolderOpenOutlined, ImportOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import type { MarketEntry, PluginView } from '@shared/types';
 import { api, errorText } from '../api';
 import { useT } from '../i18n';
@@ -74,6 +74,32 @@ export function PluginsPanel() {
       setList(await api.call<PluginView[]>('plugins.reload'));
       if (source === 'market') await loadMarket();
       message.success(t('plugins.reload'));
+    } catch (e) {
+      message.error(errorText(e));
+    }
+  };
+
+  /** 从本地文件夹安装（同 id 会覆盖旧版）：加插件不用重新打包发版 */
+  const installFromFolder = async () => {
+    const dir = await api.pickFolder();
+    if (!dir) return;
+    setBusy('__install');
+    try {
+      const p = await api.call<PluginView>('plugins.install', dir);
+      await load();
+      message.success(`${p.name} v${p.version} ${t('plugins.installedTag')}`);
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** 打开用户插件目录：把插件文件夹直接丢进去也生效（重启后加载） */
+  const openFolder = async () => {
+    try {
+      const r = await api.call<{ dir: string }>('plugins.dir');
+      await api.openPath(r.dir);
     } catch (e) {
       message.error(errorText(e));
     }
@@ -184,8 +210,14 @@ export function PluginsPanel() {
                 placeholder={t('plugins.search')}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
-                style={{ width: 220 }}
+                style={{ width: 200 }}
               />
+              <Button size="small" icon={<FolderOpenOutlined />} onClick={() => void openFolder()} title={t('plugins.openFolderHint')}>
+                {t('plugins.openFolder')}
+              </Button>
+              <Button size="small" type="primary" ghost icon={<ImportOutlined />} loading={busy === '__install'} onClick={() => void installFromFolder()}>
+                {t('plugins.installFolder')}
+              </Button>
             </div>
 
             {source === 'installed' && activePipeline && (

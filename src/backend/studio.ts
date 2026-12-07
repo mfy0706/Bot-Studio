@@ -98,6 +98,9 @@ function appVersion(): string {
 const defaultLegacyBotRoot = (here: string) => path.resolve(here, '..', '..', '..');
 /** 内置插件目录：开发时在 studio/plugins；打包后在 app.asar.unpacked（真实文件，才能整份复制进工作区） */
 function builtinPluginsRoot(here: string): string {
+  // BOT_BUILTIN_PLUGINS 指到源码插件目录：开发时改插件点「刷新」就生效，不用重新打包
+  const env = process.env.BOT_BUILTIN_PLUGINS?.trim();
+  if (env) return path.resolve(env);
   const p = path.resolve(here, '..', '..', 'plugins');
   const marker = `${path.sep}app.asar${path.sep}`;
   return p.includes(marker) ? p.replace(marker, `${path.sep}app.asar.unpacked${path.sep}`) : p;
@@ -1400,6 +1403,16 @@ export class Studio {
         this.bus.emit({ type: 'plugins-changed', plugins: list });
         return p;
       }
+      /** 从本地文件夹安装（更新同 id 也行）：加插件不用重新打包发版 */
+      case 'plugins.install': {
+        const p = this.plugins.install(asString(args[0], 2_000));
+        const list = this.plugins.list();
+        this.bus.emit({ type: 'plugins-changed', plugins: list });
+        this.log(`[插件] 已从本地安装 ${p.id} v${p.version}`);
+        return p;
+      }
+      case 'plugins.dir':
+        return { dir: path.join(this.paths.dataDir, 'plugins') };
       case 'templates.list':
         return this.templates.list();
       case 'templates.save':

@@ -672,6 +672,8 @@ export const API_METHODS = [
   'plugins.agent.remove',
   'plugins.market.list',
   'plugins.market.install',
+  'plugins.install',
+  'plugins.dir',
   'templates.list',
   'templates.save',
   'templates.remove',

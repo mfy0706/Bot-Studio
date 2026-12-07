@@ -227,16 +227,28 @@ export class Plugins {
     return m;
   }
 
-  /** 把一个目录安装为用户插件（复制 plugin.json 与引用到的文件；已存在同名则报错） */
+  /**
+   * 把一个目录安装为用户插件（整份复制；同 id 已装则把旧的挪进 .trash，可回滚）。
+   * 用户插件目录优先于内置：改了技能/清单直接重装就生效，不用重新发版。
+   */
   install(fromDir: string): PluginView {
     const src = path.resolve(fromDir);
-    const mf = JSON.parse(fs.readFileSync(path.join(src, 'plugin.json'), 'utf8')) as PluginManifest;
+    const mfFile = path.join(src, 'plugin.json');
+    if (!fs.existsSync(mfFile)) throw new Error('这个文件夹里没有 plugin.json（要选插件目录本身）');
+    const mf = JSON.parse(fs.readFileSync(mfFile, 'utf8')) as PluginManifest;
+    if (!mf.id || !/^[\w.-]+$/.test(mf.id)) throw new Error(`plugin.json 的 id 不合法：${mf.id ?? '空'}`);
+    if (!mf.name) throw new Error('plugin.json 缺少 name');
     const dest = path.join(this.userRoot, mf.id);
-    if (fs.existsSync(dest)) throw new Error(`已安装同 id 的插件：${mf.id}`);
+    if (fs.existsSync(dest)) {
+      const trash = path.join(this.userRoot, '.trash');
+      fs.mkdirSync(trash, { recursive: true });
+      fs.renameSync(dest, path.join(trash, `${mf.id}-${Date.now()}`));
+    }
     fs.mkdirSync(dest, { recursive: true });
-    fs.cpSync(src, dest, { recursive: true, filter: (s) => !/node_modules|\.git/.test(s) });
+    fs.cpSync(src, dest, { recursive: true, filter: (s) => !/node_modules|[\\/]\.git([\\/]|$)/.test(s) });
+    this.forget(mf.id);
     const p = this.get(mf.id);
-    if (!p) throw new Error('安装后找不到插件');
+    if (!p) throw new Error('安装后找不到插件（清单可能损坏）');
     return p;
   }
 }
