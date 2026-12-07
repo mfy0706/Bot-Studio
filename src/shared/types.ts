@@ -645,6 +645,7 @@ export const API_METHODS = [
   'providers.catalog',
   'providers.action',
   'providers.testDirect',
+  'providers.testModel',
   'localModels.detect',
   'profile.get',
   'customAssistants.run',

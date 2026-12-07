@@ -38,6 +38,7 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
   const [loadingModels, setLoadingModels] = useState(false);
   const [profiles, setProfiles] = useState<DirectProfile[]>([]);
   const [profileId, setProfileId] = useState('');
+  const [testing, setTesting] = useState(false);
   const [profileModels, setProfileModels] = useState<string[] | null>(null);
 
   // 助手可以绑不同的接口：先拿接口清单，再按所选接口列模型
@@ -103,6 +104,26 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
     setInstructions(tpl.instructions ?? '');
     if (tpl.color) setColor(tpl.color);
     if (tpl.access) setAccess(tpl.access);
+  };
+
+  /** 建之前先试一句：能回答才算这个模型真能用（命令行驱动只报安装/启动探测结果） */
+  const testModel = async () => {
+    if (!model.trim()) return message.warning(t('create.testNeedModel'));
+    setTesting(true);
+    try {
+      const r = await api.call<{ ok: boolean; error?: string; latencyMs?: number; note?: string }>('providers.testModel', {
+        provider,
+        profileId: provider === 'direct' ? profileId : undefined,
+        model: model.trim(),
+      });
+      if (r.ok) message.success(`${t('create.testOk')}${r.latencyMs ? `（${r.latencyMs} ms）` : ''}`);
+      else message.error(r.error ?? t('create.testFail'));
+      if (r.note) message.info(r.note);
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setTesting(false);
+    }
   };
 
   const create = async () => {
@@ -207,6 +228,7 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
                   style={{ flex: 1 }}
                   placeholder={loadingModels ? t('create.modelLoading') : (modelHint || t('create.modelPlaceholder'))}
                 />
+                <Button loading={testing} disabled={!model.trim()} onClick={() => void testModel()}>{t('create.test')}</Button>
               </div>
             </Form.Item>
 

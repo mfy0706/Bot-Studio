@@ -1232,6 +1232,42 @@ export class Studio {
           return { ok: false, error: `连不上：${(e as Error).message.slice(0, 160)}` };
         }
       }
+      case 'providers.testModel': {
+        // 真的用这个模型跑一句话：能回答才算通（只测连通与模型名，不做工具调用）
+        const a = (args[0] ?? {}) as { provider?: unknown; profileId?: unknown; baseUrl?: unknown; apiKey?: unknown; model?: unknown };
+        const provider = asOptionalString(a.provider, 40) || 'direct';
+        const model = (asOptionalString(a.model, 200) ?? '').trim();
+        if (!model) throw new Error('先选一个模型');
+        if (provider !== 'direct') {
+          // 命令行驱动没法做"无副作用的一句话测试"：只如实报安装/启动探测结果
+          const p = this.runtime.providers[provider as ProviderId];
+          if (!p) throw new Error('没有这个服务商');
+          const probe = await p.probe();
+          return { ok: probe.available, error: probe.available ? undefined : probe.reason, note: '命令行驱动只测了安装/能否启动；真正跑通请在对话里发一句试试' };
+        }
+        const s = this.settings.get();
+        const pid = asOptionalString(a.profileId, 64) ?? '';
+        const prof = pid ? s.directProfiles.find((x) => x.id === pid) : undefined;
+        const baseUrl = (asOptionalString(a.baseUrl, 2_000) || prof?.baseUrl || s.directBaseUrl || '').replace(/\/+$/, '');
+        const apiKey = asOptionalString(a.apiKey, 2_000) || prof?.apiKey || s.directApiKey || '';
+        if (!baseUrl) throw new Error('先填接口地址（本机 Ollama 是 http://127.0.0.1:11434/v1）');
+        if (!/^https?:\/\//i.test(baseUrl)) throw new Error('接口地址要以 http:// 或 https:// 开头');
+        const started = Date.now();
+        const r = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8, stream: false }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        const latencyMs = Date.now() - started;
+        if (!r.ok) {
+          const body = await r.text().catch(() => '');
+          return { ok: false, latencyMs, error: `模型接口返回 HTTP ${r.status}${body ? `：${body.slice(0, 200)}` : ''}` };
+        }
+        const j = (await r.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        if (!j.choices?.length) return { ok: false, latencyMs, error: '接口有响应但没返回任何回答（多半是模型名不对）' };
+        return { ok: true, latencyMs, sample: (j.choices[0]?.message?.content ?? '').slice(0, 80) };
+      }
       case 'providers.catalog': {
         const cat = { ...this.runtime.providers } as unknown as Record<string, import('./catalogTypes.js').CatalogEntry>;
         // Codex 的 status 在没装时会去起进程；只在探测为"已安装"时调用，Catalog 内部已按 probe 结果判断

@@ -178,6 +178,16 @@ test('本机接口（Ollama / LM Studio）没有密钥也能用：列模型、�
   assert.equal(d.answer, '本机模型答的。');
 });
 
+test('测试按钮：真发一句话，模型有回答才算通', async (t) => {
+  const { studio } = await makeStudio(t, [() => ({ content: 'pong' })]);
+  const r = (await studio.handle('providers.testModel', [{ provider: 'direct', model: 'fake-model' }])) as { ok: boolean; latencyMs?: number };
+  assert.equal(r.ok, true, '模型回了话就算通');
+  assert.ok((r.latencyMs ?? -1) >= 0);
+
+  // 模型名留空要明确拒绝，不能假装测过
+  await assert.rejects(() => studio.handle('providers.testModel', [{ provider: 'direct', model: '' }]), /先选一个模型/);
+});
+
 test('工具调用真落地：写文件在工作区内自动放行，回答落库，证据可查', async (t) => {
   const { studio, model } = await makeStudio(t, [
     () => toolCall('write_file', { path: 'notes/hello.txt', content: 'hi from test' }),

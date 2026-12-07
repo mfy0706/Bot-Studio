@@ -7,7 +7,7 @@ import {
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CheckCircleFilled, ClockCircleOutlined, CloudDownloadOutlined,
   InfoCircleOutlined, RobotOutlined, SettingOutlined, TeamOutlined, ThunderboltOutlined,
 } from '@ant-design/icons';
-import type { AcpAgent, AgentView, CustomAssistant, LocalModelServer, ProviderId, ProviderStatus, Settings } from '@shared/types';
+import type { AcpAgent, AgentView, CustomAssistant, DirectProfile, LocalModelServer, ProviderId, ProviderStatus, Settings } from '@shared/types';
 import { PROVIDER_LABELS } from '@shared/labels';
 import { PROVIDERS, providerMeta } from '@shared/providers';
 import { APP_VERSION } from '../version';
@@ -242,7 +242,9 @@ function ProvidersTab({ settings, onSaved }: { settings: Settings | null; onSave
       </div>
 
       <div className="settings-section">
-        <div className="settings-section-head"><span>{t('settings.otherProviders')}</span><span className="muted" style={{ fontSize: 12 }}>{mine.others.length}</span></div>
+        <div className="settings-section-head"><span>{t('settings.otherProviders')}</span><span className="muted" style={{ fontSize: 12 }}>{mine.others.length + 1}</span></div>
+        {/* 本机模型服务也是"其他服务商"之一：不用密钥，选模型→测试→存成接口 */}
+        <LocalModelRow settings={settings} onSaved={onSaved} />
         {mine.others.length === 0 ? (
           <div className="muted" style={{ padding: '8px 0' }}>{q ? t('settings.noMatch') : t('settings.allInstalled')}</div>
         ) : mine.others.map((s) => (
@@ -254,6 +256,119 @@ function ProvidersTab({ settings, onSaved }: { settings: Settings | null; onSave
 
       <Extras settings={settings} onSaved={onSaved} />
       <CustomSection settings={settings} onSaved={onSaved} />
+    </div>
+  );
+}
+
+/** 本机模型服务（Ollama / LM Studio）：没有密钥；选模型 → 测试 → 保存为接口 */
+function LocalModelRow({ settings, onSaved }: { settings: Settings | null; onSaved: () => void }) {
+  const { message } = AntApp.useApp();
+  const [servers, setServers] = useState<LocalModelServer[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [url, setUrl] = useState('http://127.0.0.1:11434/v1');
+  const [model, setModel] = useState('');
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const scan = useCallback(async () => {
+    setBusy(true);
+    try {
+      const rows = await api.call<LocalModelServer[]>('localModels.detect');
+      setServers(rows);
+      const first = rows.find((r) => r.reachable && r.models.length > 0);
+      if (first) {
+        setUrl((cur) => (rows.some((r) => r.reachable && r.models.length > 0 && r.url === cur) ? cur : first.url));
+        setModel((cur) => (cur && first.models.includes(cur) ? cur : first.models[0]!));
+      }
+    } catch (e) {
+      message.error(errorText(e));
+      setServers([]);
+    } finally {
+      setBusy(false);
+    }
+  }, [message]);
+
+  // 打开设置页就顺手扫一次，省得老板再点
+  useEffect(() => {
+    void scan();
+  }, [scan]);
+
+  const trim = (u: string) => u.replace(/\/+$/, '');
+  const current = (servers ?? []).find((r) => trim(r.url) === trim(url));
+  const models = current?.models ?? [];
+  const reachable = (servers ?? []).filter((r) => r.reachable);
+  const saved = (settings?.directProfiles ?? []).find((p) => trim(p.baseUrl) === trim(url));
+  const state = servers === null ? '扫描中…' : reachable.length ? `已发现 ${reachable.length} 个本机服务` : '没发现（确认 Ollama / LM Studio 开着）';
+
+  const test = async () => {
+    if (!model) return message.warning('先选一个模型');
+    setTesting(true);
+    try {
+      const r = await api.call<{ ok: boolean; error?: string; latencyMs?: number }>('providers.testModel', { baseUrl: url.trim(), apiKey: '', model });
+      if (r.ok) message.success(`这个模型能用${r.latencyMs ? `（${r.latencyMs} ms）` : ''}`);
+      else message.error(r.error ?? '没测通');
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const save = async () => {
+    if (!model) return message.warning('先选一个模型');
+    setSaving(true);
+    try {
+      const name = url.includes('11434') ? 'Ollama（本机）' : url.includes('1234') ? 'LM Studio（本机）' : `本地模型（${url}）`;
+      const list = await api.call<DirectProfile[]>('profiles.save', { id: saved?.id, name, baseUrl: url.trim(), apiKey: '', model });
+      const hit = (list ?? []).find((p) => p.id === saved?.id) ?? (list ?? []).find((p) => trim(p.baseUrl) === trim(url));
+      if (hit) await api.call('profiles.activate', hit.id);
+      await api.call('settings.set', { defaultProvider: 'direct', defaultModel: model });
+      onSaved();
+      message.success('已存成接口，并切成当前接口');
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className={`provider-row ${open ? 'open' : ''}`}>
+      <button className="provider-head" onClick={() => setOpen(!open)}>
+        <span className={`provider-icon ${reachable.length ? 'on' : ''}`}>{reachable.length ? <CheckCircleFilled /> : <CloudDownloadOutlined />}</span>
+        <span className="provider-text">
+          <span className="provider-name">本地模型（Ollama / LM Studio）</span>
+          <span className="provider-state">{state}</span>
+        </span>
+        <span className="provider-chevron">{open ? '⌄' : '›'}</span>
+      </button>
+      {open && (
+        <div className="provider-detail">
+          <p className="field-hint" style={{ marginTop: 0 }}>装在本机的模型服务没有密钥：选一个模型，点「测试」能回话就点「保存为接口」，之后建助手时就能选到它。</p>
+          <div className="create-model">
+            <Input value={url} onChange={(e) => setUrl(e.target.value)} style={{ width: 280 }} placeholder="http://127.0.0.1:11434/v1" />
+            <Button size="small" loading={busy} onClick={() => void scan()}>重新扫描</Button>
+          </div>
+          <div className="create-model" style={{ marginTop: 8 }}>
+            <Select
+              size="small"
+              value={model || undefined}
+              onChange={(v) => setModel(v)}
+              options={models.map((m) => ({ value: m, label: m }))}
+              style={{ minWidth: 240 }}
+              placeholder={busy ? '扫描中…' : models.length ? '选一个模型' : '这个地址没扫到模型'}
+            />
+            <Button size="small" loading={testing} disabled={!model} onClick={() => void test()}>测试</Button>
+            <Button size="small" type="primary" loading={saving} disabled={!model} onClick={() => void save()}>保存为接口</Button>
+          </div>
+          {(servers ?? []).length > 0 && (
+            <div className="field-hint" style={{ marginTop: 6 }}>
+              {(servers ?? []).map((r) => `${r.kind === 'ollama' ? 'Ollama' : r.kind === 'lmstudio' ? 'LM Studio' : r.url}：${r.reachable ? `${r.models.length} 个模型` : (r.error ?? '连不上')}`).join('　·　')}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -380,12 +495,10 @@ function CustomSection({ settings, onSaved }: { settings: Settings | null; onSav
   );
 }
 
-/** 本地检测 / 其他模型服务器地址 / 助手的其他文件夹 */
+/** 其他模型服务器地址 / 助手的其他文件夹 */
 function Extras({ settings, onSaved }: { settings: Settings | null; onSaved: () => void }) {
   const { message } = AntApp.useApp();
   const t = useT();
-  const [scanning, setScanning] = useState(false);
-  const [found, setFound] = useState<LocalModelServer[] | null>(null);
   const [newServer, setNewServer] = useState('');
   const [newFolder, setNewFolder] = useState('');
 
@@ -399,48 +512,11 @@ function Extras({ settings, onSaved }: { settings: Settings | null; onSaved: () 
     }
   };
 
-  const scan = async () => {
-    setScanning(true);
-    try {
-      setFound(await api.call<LocalModelServer[]>('localModels.detect'));
-    } catch (e) {
-      message.error(errorText(e));
-    } finally {
-      setScanning(false);
-    }
-  };
-
   const servers = settings?.modelServers ?? [];
   const folders = settings?.agentFolders ?? [];
 
   return (
     <>
-      <div className="settings-section">
-        <div className="settings-section-head">
-          <span>{t('settings.localDetect')}</span>
-          <Switch size="small" checked={settings?.localDetection ?? true} onChange={(v) => void save({ localDetection: v })} />
-        </div>
-        <div className="settings-row">
-          <div>
-            <div className="settings-row-title">{t('settings.localDetectTitle')}</div>
-            <div className="settings-row-desc">{t('settings.localDetectDesc')}</div>
-          </div>
-          <Button size="small" loading={scanning} onClick={() => void scan()}>{t('settings.scan')}</Button>
-        </div>
-        {found && (
-          <div className="local-list">
-            {found.map((x) => (
-              <div key={x.url} className="local-row">
-                <Tag color={x.reachable ? 'success' : undefined}>{x.reachable ? t('settings.reachable') : t('settings.unreachable')}</Tag>
-                <span className="local-name">{x.kind === 'ollama' ? 'Ollama' : x.kind === 'lmstudio' ? 'LM Studio' : x.url}</span>
-                <span className="muted">{x.reachable ? `${x.models.length} ${t('settings.modelsCount')}` : (x.error ?? '')}</span>
-              </div>
-            ))}
-            {found.every((x) => !x.reachable) && <div className="field-hint">{t('settings.noLocalServer')}</div>}
-          </div>
-        )}
-      </div>
-
       <div className="settings-section">
         <div className="settings-section-head"><span>{t('settings.modelServers')}</span></div>
         <div className="settings-row">
@@ -570,14 +646,12 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
   const [key, setKey] = useState(current?.apiKey ?? '');
   const [model, setModel] = useState(current?.model ?? '');
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [adding, setAdding] = useState(false);
   const [nName, setNName] = useState('');
   const [nUrl, setNUrl] = useState('');
   const [nKey, setNKey] = useState('');
   const [nModel, setNModel] = useState('');
-  /** 本机模型服务（Ollama / LM Studio）探到的模型清单：点一下就能选进"模型" */
-  const [localModels, setLocalModels] = useState<string[] | null>(null);
-  const [probing, setProbing] = useState(false);
 
   useEffect(() => {
     setBaseUrl(current?.baseUrl ?? '');
@@ -595,6 +669,20 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
       message.error(errorText(e));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const test = async () => {
+    if (!model.trim()) return message.warning('先填模型 ID 再测');
+    setTesting(true);
+    try {
+      const r = await api.call<{ ok: boolean; error?: string; latencyMs?: number }>('providers.testModel', { baseUrl: baseUrl.trim(), apiKey: key.trim(), model: model.trim() });
+      if (r.ok) message.success(`这个模型能用${r.latencyMs ? `（${r.latencyMs} ms）` : ''}`);
+      else message.error(r.error ?? '没测通');
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setTesting(false);
     }
   };
 
@@ -633,31 +721,6 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
     }
   };
 
-  /** 一键用本机服务：Ollama / LM Studio 没有密钥，填地址后直接问它有哪些模型 */
-  const useLocalServer = async (url: string) => {
-    setBaseUrl(url);
-    setKey('');
-    setModel('');
-    setLocalModels(null);
-    setProbing(true);
-    try {
-      const r = await api.call<{ ok: boolean; models?: string[]; error?: string }>('providers.testDirect', { baseUrl: url, apiKey: '' });
-      const models = r.models ?? [];
-      setLocalModels(models);
-      if (!r.ok) {
-        message.warning(r.error ?? '连不上这个地址');
-        return;
-      }
-      if (models.length) setModel(models[0]!);
-      message.success(`连上了，${models.length} 个模型`);
-    } catch (e) {
-      setLocalModels([]);
-      message.error(errorText(e));
-    } finally {
-      setProbing(false);
-    }
-  };
-
   return (
     <div className="direct-config">
       {profiles.length > 0 && (
@@ -680,26 +743,14 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
       )}
 
       <div className="field-label" style={{ marginTop: 10 }}>{current ? `编辑「${current.name}」` : '填一个接口'}</div>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
-        <span className="field-hint" style={{ margin: 0 }}>本机模型（不需要密钥）：</span>
-        <Button size="small" loading={probing} onClick={() => void useLocalServer('http://127.0.0.1:11434/v1')}>Ollama（11434）</Button>
-        <Button size="small" loading={probing} onClick={() => void useLocalServer('http://127.0.0.1:1234/v1')}>LM Studio（1234）</Button>
-      </div>
-      <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="接口地址，以 http 开头（例如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1）" />
+      <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="接口地址，以 http 开头（例如 https://api.deepseek.com/v1）" />
       <label className="field-label" style={{ marginTop: 8 }}>{t('settings.apiKey')}</label>
       <Input.Password value={key} onChange={(e) => setKey(e.target.value)} placeholder="线上服务填密钥；本机 Ollama / LM Studio 留空即可" />
       <label className="field-label" style={{ marginTop: 8 }}>{t('settings.defaultModel')}</label>
-      <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="填模型 ID，比如 deepseek-chat 或 qwen3:8b" />
-      {localModels && localModels.length > 0 && (
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-          {localModels.slice(0, 16).map((m) => (
-            <Tag key={m} color={m === model ? 'purple' : undefined} style={{ cursor: 'pointer' }} onClick={() => setModel(m)}>{m}</Tag>
-          ))}
-        </div>
-      )}
-      {localModels && localModels.length === 0 && <div className="field-hint">这个地址没返回模型，确认服务开着、地址是不是 …/v1 结尾。</div>}
-      <div style={{ marginTop: 10 }}>
+      <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="填模型 ID，比如 deepseek-chat" />
+      <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
         <Button size="small" type="primary" loading={saving} onClick={() => void saveCurrent()}>{t('settings.save')}</Button>
+        <Button size="small" loading={testing} disabled={!model.trim() || !baseUrl.trim()} onClick={() => void test()}>测试</Button>
       </div>
 
       {!adding ? (
