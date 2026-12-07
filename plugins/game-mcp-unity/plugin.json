@@ -1,0 +1,15 @@
+{
+  "id": "game-mcp-unity",
+  "name": "Unity MCP（CoplayDev）",
+  "description": "让助手直接操作 Unity 编辑器：建/改场景与物件、读写组件、管资产、跑编辑命令。需要本机装 Unity 2021.3+、Python uv（uvx），并在 Unity 工程里装好 MCP for Unity 包后再加入本插件。",
+  "version": "0.1.0",
+  "color": "#4ade80",
+  "author": "Bot Studio",
+  "kind": "mcp",
+  "mcp": {
+    "command": "uvx",
+    "args": ["--from", "mcpforunityserver", "mcp-for-unity", "--transport", "stdio"],
+    "env": {}
+  },
+  "stages": ["装 Unity + uv", "工程里装 MCP for Unity", "加入插件", "对话里直接改场景"]
+}

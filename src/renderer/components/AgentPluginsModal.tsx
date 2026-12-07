@@ -91,6 +91,7 @@ export function AgentPluginsModal({ agentId, agentName, open, onClose }: Props) 
                 <div className="agent-plugin-main">
                   <div className="agent-plugin-name">
                     {p.name}
+                    {p.kind === 'mcp' && <Tag color="green" bordered={false}>MCP</Tag>}
                     {p.joined && <Tag color="green" bordered={false}>{t('plugins.joinedTag')}</Tag>}
                   </div>
                   <div className="agent-plugin-desc">{p.description}</div>

@@ -56,6 +56,11 @@ export interface DirectDeps {
   addToTask?: (input: { task: string; agent: string }) => { name: string; members: string[] };
   /** 列出现有任务 */
   listTasks?: () => Array<{ name: string; lead: string; members: string[] }>;
+  /** MCP：按助手取工具清单、调用工具（插件里声明的本地 server） */
+  mcp?: {
+    tools: (agentId: string) => Promise<Array<{ server: string; name: string; description?: string; inputSchema: Record<string, unknown> }>>;
+    call: (agentId: string, server: string, tool: string, args: Record<string, unknown>) => Promise<string>;
+  };
   /** 工作流：重复性固定的活（日报、巡检、批量整理）交给它，助手自己建、自己跑 */
   workflows?: {
     list: () => Array<{ id: string; title: string; steps: number; editable: boolean }>;
@@ -159,7 +164,24 @@ export class DirectProvider implements ProviderAdapter {
     messages.push({ role: 'user', content: this.#userContent(input, this.deps.knowledge?.promptBlock(input.agent) ?? '') });
 
     const browserReady = Boolean(this.deps.browser?.()?.available());
-    const tools = this.#toolSpecs().filter((t) => browserReady || !t.function.name.startsWith('browser_'));
+    // 助手加入的 MCP 插件：把它们的工具并进这一轮的工具表（名字统一加 mcp_ 前缀）
+    const mcpTools = this.deps.mcp ? await this.deps.mcp.tools(input.agent.id) : [];
+    const mcpMap = new Map<string, { server: string; tool: string }>();
+    const mcpSpecs = mcpTools.map((t) => {
+      const base = `mcp_${t.server}_${t.name}`.replace(/[^\w-]/g, '_').slice(0, 64);
+      let name = base;
+      for (let i = 2; mcpMap.has(name); i++) name = `${base.slice(0, 60)}_${i}`;
+      mcpMap.set(name, { server: t.server, tool: t.name });
+      return {
+        type: 'function',
+        function: {
+          name,
+          description: t.description ? `[${t.server}] ${t.description}` : `MCP 工具 ${t.server}/${t.name}`,
+          parameters: t.inputSchema,
+        },
+      };
+    });
+    const tools = [...this.#toolSpecs(), ...mcpSpecs].filter((t) => browserReady || !t.function.name.startsWith('browser_'));
     const final: string[] = [];
     let usage = { inputTokens: 0, outputTokens: 0 };
 
@@ -185,7 +207,7 @@ export class DirectProvider implements ProviderAdapter {
 
       messages.push({ role: 'assistant', content: content || null, tool_calls: calls.map((c, i) => normalizeToolCall(c, i)) });
       for (const c of calls) {
-        const result = await this.#runTool(input, host, onEvent, policy, c);
+        const result = await this.#runTool(input, host, onEvent, policy, c, mcpMap);
         messages.push({ role: 'tool', tool_call_id: c.id, content: result });
       }
       if (input.signal.aborted) break;
@@ -873,7 +895,7 @@ export class DirectProvider implements ProviderAdapter {
     };
   }
 
-  async #runTool(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void, policy: Policy, c: ToolCall): Promise<string> {
+  async #runTool(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void, policy: Policy, c: ToolCall, mcpMap: Map<string, { server: string; tool: string }>): Promise<string> {
     let args: Record<string, unknown> = {};
     try {
       args = c.function?.arguments ? (JSON.parse(c.function.arguments) as Record<string, unknown>) : {};
@@ -886,7 +908,7 @@ export class DirectProvider implements ProviderAdapter {
     let ok = true;
     let result: string;
     try {
-      result = await this.#dispatch(input, host, policy, c.function?.name ?? '', args, summary);
+      result = await this.#dispatch(input, host, policy, c.function?.name ?? '', args, summary, mcpMap);
     } catch (e) {
       ok = false;
       result = `错误：${(e as Error).message}`;
@@ -973,11 +995,11 @@ export class DirectProvider implements ProviderAdapter {
       case 'browser_eval':
         return `在页面执行脚本：${String(args.code).slice(0, 80)}`;
       default:
-        return name;
+        return name.startsWith('mcp_') ? `MCP：${name.slice(4)}` : name;
     }
   }
 
-  async #dispatch(input: TurnInput, host: ProviderHost, policy: Policy, name: string, args: Record<string, unknown>, summary: string): Promise<string> {
+  async #dispatch(input: TurnInput, host: ProviderHost, policy: Policy, name: string, args: Record<string, unknown>, summary: string, mcpMap?: Map<string, { server: string; tool: string }>): Promise<string> {
     const cwd = input.agent.workspacePath;
     switch (name) {
       case 'read_file': {
@@ -1398,8 +1420,14 @@ export class DirectProvider implements ProviderAdapter {
         const t = await host.spawnThread(String(args.title ?? '子任务'), String(args.first_message ?? ''));
         return `已开子任务线程 ${t.threadId}，它会排在你当前这轮结束后执行`;
       }
-      default:
+      default: {
+        const m = mcpMap?.get(name);
+        if (m && this.deps.mcp) {
+          const out = await this.deps.mcp.call(input.agent.id, m.server, m.tool, args);
+          return out.length > 12_000 ? `${out.slice(0, 6_000)}\n…（中间省略）…\n${out.slice(-6_000)}` : out;
+        }
         return `未知工具：${name}`;
+      }
     }
   }
 

@@ -1,0 +1,15 @@
+{
+  "id": "game-mcp-chrome-devtools",
+  "name": "Chrome DevTools MCP（官方）",
+  "description": "让助手像调试器一样看网页游戏：抓控制台报错、看网络请求、取性能 trace、截图。需要本机装 Chrome 与 Node 18+（首次调用用 npx 拉取 chrome-devtools-mcp，需联网）。",
+  "version": "0.1.0",
+  "color": "#60a5fa",
+  "author": "Bot Studio",
+  "kind": "mcp",
+  "mcp": {
+    "command": "npx",
+    "args": ["-y", "chrome-devtools-mcp@latest"],
+    "env": {}
+  },
+  "stages": ["加入插件", "自动拉起 server", "抓报错/性能", "按证据改代码"]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "game-audio",
+  "name": "游戏音频（音效与音乐）",
+  "description": "网页游戏的声音方案：WebAudio 音频总线、点击后才解锁、音效变异避免重复感、无缝循环、体积与格式规范、静音与音量持久化；附可直接抄的 bus 实现与合成音效代码。参考 goldfire/howler.js、Tonejs/Tone.js、chr15m/jsfxr、Kenney（CC0）。",
+  "version": "0.1.0",
+  "color": "#a78bfa",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-audio/SKILL.md"],
+  "stages": ["定音频总线", "取/合成素材", "接事件", "做循环与变异", "验音量与静音"]
+}

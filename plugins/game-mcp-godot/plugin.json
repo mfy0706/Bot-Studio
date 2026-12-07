@@ -1,0 +1,15 @@
+{
+  "id": "game-mcp-godot",
+  "name": "Godot MCP（Coding-Solo）",
+  "description": "让助手直接操作 Godot 引擎：建项目/场景、加节点、写脚本、跑工程、读运行时报错。需要本机装 Node 18+ 与 Godot 4（首次调用会用 npx 自动拉取 @coding-solo/godot-mcp，需联网）。",
+  "version": "0.1.0",
+  "color": "#7ad86b",
+  "author": "Bot Studio",
+  "kind": "mcp",
+  "mcp": {
+    "command": "npx",
+    "args": ["-y", "@coding-solo/godot-mcp"],
+    "env": {}
+  },
+  "stages": ["加入插件", "自动拉起 server", "工具注入模型", "直接改 Godot 工程"]
+}

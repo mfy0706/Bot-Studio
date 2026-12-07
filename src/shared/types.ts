@@ -748,9 +748,11 @@ export interface PluginManifestView {
   version: string;
   color?: string;
   author?: string;
-  kind: 'skills' | 'pipeline' | 'workflow';
+  kind: 'skills' | 'pipeline' | 'workflow' | 'mcp';
   skills?: string[];
   pipeline?: { entry: string; title: string };
+  /** MCP 插件：加入后给该助手启动这个本地 stdio server，把工具注入给模型 */
+  mcp?: { command: string; args?: string[]; env?: Record<string, string> };
   /** 工作流插件提供的图（启用后可在工作流页"从插件新建"） */
   workflows?: WorkflowTemplate[];
   stages?: string[];

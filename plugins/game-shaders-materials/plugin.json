@@ -1,0 +1,11 @@
+{
+  "id": "game-shaders-materials",
+  "name": "材质与着色器（three.js / WebGL）",
+  "description": "把网页 3D 从「灰模打光」做到「有质感」：PBR 参数规范、IBL 与色调映射、阴影与雾、可控后处理、GLSL 噪声与渐变天空、移动端降级。参考 mrdoob/three.js、patriciogonzalezvivo/thebookofshaders、greggman/webgl-fundamentals、KhronosGroup/glTF-Sample-Assets。",
+  "version": "0.1.0",
+  "color": "#38bdf8",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-shaders-materials/SKILL.md"],
+  "stages": ["定光照模型", "配 PBR 材质", "加 IBL 与雾", "写着色器", "移动端降级"]
+}

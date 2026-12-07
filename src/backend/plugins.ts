@@ -18,9 +18,11 @@ export interface PluginManifest {
   /** 展示用 */
   color?: string;
   author?: string;
-  kind: 'skills' | 'pipeline' | 'workflow';
+  kind: 'skills' | 'pipeline' | 'workflow' | 'mcp';
   /** SKILL.md 相对路径列表（kind=skills） */
   skills?: string[];
+  /** 本地 stdio MCP Server（kind=mcp）：加入插件后按助手启动，工具注入给模型 */
+  mcp?: { command: string; args?: string[]; env?: Record<string, string> };
   /** 流水线入口模块相对路径，导出 { run, status, continue, drill }（kind=pipeline） */
   pipeline?: { entry: string; title: string };
   /** 工作流图（kind=workflow）：启用后可在工作流页"从插件新建" */
@@ -160,6 +162,19 @@ export class Plugins {
     const trash = path.join(this.agentPluginsDir(workspacePath), '.removed');
     fs.mkdirSync(trash, { recursive: true });
     fs.renameSync(p.path, path.join(trash, `${id}-${Date.now()}`));
+  }
+
+  /** 某个助手已加入的 MCP 插件 → stdio server 清单（用于启动并把工具注入给模型） */
+  mcpServers(workspacePath: string): Array<{ id: string; name: string; command: string; args: string[]; env: Record<string, string> }> {
+    return this.listForAgent(workspacePath)
+      .filter((p) => p.kind === 'mcp' && Boolean(p.mcp?.command))
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        command: p.mcp!.command,
+        args: p.mcp!.args ?? [],
+        env: p.mcp!.env ?? {},
+      }));
   }
 
   /** 某个助手可用的插件技能：工作区副本优先，其次全局启用的插件 */

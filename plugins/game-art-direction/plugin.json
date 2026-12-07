@@ -1,0 +1,11 @@
+{
+  "id": "game-art-direction",
+  "name": "游戏美术方向（Art Bible）",
+  "description": "开工前先把视觉定死：参考板、色板、字体、构图与分辨率基准、UI 组件规范，写进 docs/art-direction.md；附「土味自查表」与三档截图验收，避免做出全是色块的半成品。参考 Calinou/awesome-gamedev、ellisonleao/magictools、Kenney、Lospec、Google Fonts。",
+  "version": "0.1.0",
+  "color": "#f472b6",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-art-direction/SKILL.md"],
+  "stages": ["收参考", "定色板与字体", "定分辨率与构图", "出 UI 组件规范", "三档截图验收"]
+}

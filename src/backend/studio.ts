@@ -35,6 +35,7 @@ import { Plugins, type PipelineModule } from './plugins.js';
 import { PluginMarket } from './pluginMarket.js';
 import { loadOrchestrator, type OrchestratorLike, type PipelineReport } from './pipelineBridge.js';
 import { resolvePaths, type StudioPaths } from './paths.js';
+import { McpHost } from './mcpHost.js';
 import { PlainCliProvider } from './providers/plainCli.js';
 import { setExtraPaths } from './providers/pathEnv.js';
 import { findWorkBuddy, findQwenWorkCli } from './providers/detect.js';
@@ -126,6 +127,8 @@ export class Studio {
   readonly automation: AutomationServer;
   readonly knowledge = new Knowledge();
   readonly kb = new KnowledgeBase((ws) => KnowledgeBase.defaultFile(ws));
+  /** 助手加入的 MCP 插件：按 (助手, 插件) 管进程，工具注入给内置模型 */
+  readonly mcp = new McpHost((s) => this.log(s));
   readonly claude = new ClaudeCliProvider((agentId) => this.#mcpConfigFor(agentId));
   readonly codex = new CodexAppServerProvider();
   readonly opencode = new OpenCodeProvider();
@@ -223,6 +226,16 @@ export class Studio {
         createTask: (input) => this.createTaskForAgent(input),
         addToTask: (input) => this.addAgentToTask(input),
         listTasks: () => this.listTasksForAgents(),
+        // MCP：只启动老板亲手「加入插件」后落到这个助手工作区的 server
+        mcp: {
+          tools: (agentId) => {
+            const a = this.agents.get(agentId);
+            if (!a) return Promise.resolve([]);
+            const servers = this.plugins.mcpServers(a.workspacePath).map((s) => ({ ...s, cwd: a.workspacePath }));
+            return this.mcp.toolsFor(agentId, servers);
+          },
+          call: (agentId, server, tool, args) => this.mcp.call(agentId, server, tool, args),
+        },
         // 工作流：助手把「固定步骤、要反复做」的活做成能跑的画布
         workflows: {
           list: () => this.workflows.list().map((w) => ({ id: w.id, title: w.title, steps: w.nodes.length, editable: pipelineSpecOf(w) !== null })),
@@ -447,25 +460,37 @@ export class Studio {
   }
 
   /**
-   * 某个 CLI 助手该用的 MCP 配置：每个助手一份，env 里带 STUDIO_AGENT_ID，
-   * 这样它点开的网页落在它自己那一页，不会和别的助手抢同一个浏览器。
+   * 某个 CLI 助手该用的 MCP 配置：每个助手一份。
+   * env 里带 STUDIO_AGENT_ID，这样它点开的网页落在它自己那一页；
+   * 同时把该助手「加入插件」里的 MCP server 一起并进去，CLI 助手也能用。
    */
   #mcpConfigFor(agentId?: string): string | null {
     if (!agentId) return this.mcpConfigPath;
-    const hit = this.mcpConfigByAgent.get(agentId);
-    if (hit && fs.existsSync(hit)) return hit;
-    if (!this.mcpConfigPath) return null;
+    const agent = this.agents.get(agentId);
+    const extra = agent ? this.plugins.mcpServers(agent.workspacePath) : [];
+    let raw: { mcpServers?: Record<string, Record<string, unknown>> } = {};
+    if (this.mcpConfigPath) {
+      try {
+        raw = JSON.parse(fs.readFileSync(this.mcpConfigPath, 'utf8')) as typeof raw;
+      } catch {
+        raw = {};
+      }
+    }
+    const servers: Record<string, Record<string, unknown>> = { ...(raw.mcpServers ?? {}) };
+    const srv = servers.studio_browser;
+    if (srv) servers.studio_browser = { ...srv, env: { ...((srv.env as Record<string, string> | undefined) ?? {}), STUDIO_AGENT_ID: agentId } };
+    for (const m of extra) {
+      servers[`plugin_${m.id}`] = { command: m.command, args: m.args, env: m.env, cwd: agent!.workspacePath };
+    }
+    if (!Object.keys(servers).length) return null;
+    const body = JSON.stringify({ ...raw, mcpServers: servers }, null, 2);
+    const file = path.join(this.paths.dataDir, `browser-mcp-${agentId.replace(/[^\w-]/g, '_')}.json`);
     try {
-      const raw = JSON.parse(fs.readFileSync(this.mcpConfigPath, 'utf8')) as { mcpServers?: Record<string, { env?: Record<string, string> }> };
-      const srv = raw.mcpServers?.studio_browser;
-      if (!srv) return this.mcpConfigPath;
-      srv.env = { ...(srv.env ?? {}), STUDIO_AGENT_ID: agentId };
-      const file = path.join(this.paths.dataDir, `browser-mcp-${agentId.replace(/[^\w-]/g, '_')}.json`);
-      fs.writeFileSync(file, JSON.stringify(raw, null, 2), { mode: 0o600 });
+      if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== body) fs.writeFileSync(file, body, { mode: 0o600 });
       this.mcpConfigByAgent.set(agentId, file);
       return file;
     } catch (e) {
-      this.log(`[浏览器] 按助手写 MCP 配置失败，退回公共配置：${(e as Error).message}`);
+      this.log(`[MCP] 按助手写 MCP 配置失败，退回公共配置：${(e as Error).message}`);
       return this.mcpConfigPath;
     }
   }
@@ -546,7 +571,8 @@ export class Studio {
     } catch (e) {
       this.log(`[退出] 停助手时出错：${(e as Error).message}`);
     }
-    // 3) 按进程树杀干净：CLI 助手、终端命令、脚本通道都可能留下孙进程
+    // 3) 先关 MCP server（是我们自己起的子进程），再按进程树杀干净：CLI 助手、终端命令、脚本通道都可能留下孙进程
+    this.mcp.closeAll();
     const killed = killAllTrees();
     if (killed) this.log(`[退出] 已清理 ${killed} 个子进程树`);
     // 4) 关自动化接口与数据库
@@ -978,6 +1004,7 @@ export class Studio {
         const id = asString(args[0], 200);
         if (this.runtime.isRunning(id)) this.runtime.interrupt(id);
         for (const r of this.routines.list(id)) this.routines.delete(r.id);
+        this.mcp.closeAgent(id);
         this.agents.delete(id);
         this.channels.prune();
         this.#emitAgents();

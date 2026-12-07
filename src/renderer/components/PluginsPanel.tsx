@@ -7,16 +7,16 @@ import type { MarketEntry, PluginView } from '@shared/types';
 import { api, errorText } from '../api';
 import { useT } from '../i18n';
 
-type Kind = 'all' | 'workflow' | 'pipeline' | 'skills';
+type Kind = 'all' | 'workflow' | 'pipeline' | 'skills' | 'mcp';
 type Source = 'installed' | 'market';
 
-const kindColor = (k: string) => (k === 'pipeline' ? 'orange' : k === 'workflow' ? 'purple' : 'blue');
+const kindColor = (k: string) => (k === 'pipeline' ? 'orange' : k === 'workflow' ? 'purple' : k === 'mcp' ? 'green' : 'blue');
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 export function PluginsPanel() {
   const { message } = AntApp.useApp();
   const t = useT();
-  const kindLabel = (k: string) => (k === 'pipeline' ? t('plugins.kindPipeline') : k === 'workflow' ? t('plugins.kindWorkflow') : t('plugins.kindSkills'));
+  const kindLabel = (k: string) => (k === 'pipeline' ? t('plugins.kindPipeline') : k === 'workflow' ? t('plugins.kindWorkflow') : k === 'mcp' ? t('plugins.kindMcp') : t('plugins.kindSkills'));
   const [source, setSource] = useState<Source>(() => (new URLSearchParams(location.hash.replace(/^#/, '')).get('tab') === 'market' ? 'market' : 'installed'));
   const [list, setList] = useState<PluginView[] | null>(null);
   const [market, setMarket] = useState<MarketEntry[] | null>(null);
@@ -174,6 +174,7 @@ export function PluginsPanel() {
                   { key: 'all', label: `${t('plugins.all')} ${count(source === 'installed' ? list : market, 'all')}` },
                   { key: 'workflow', label: `${t('plugins.kindWorkflow')} ${count(source === 'installed' ? list : market, 'workflow')}` },
                   { key: 'skills', label: `${t('plugins.kindSkills')} ${count(source === 'installed' ? list : market, 'skills')}` },
+                  { key: 'mcp', label: `${t('plugins.kindMcp')} ${count(source === 'installed' ? list : market, 'mcp')}` },
                 ]}
               />
               <Input
@@ -306,7 +307,7 @@ function PluginDetail(props: {
 }) {
   const t = useT();
   const p = props.plugin;
-  const kindLabel = (k: string) => (k === 'pipeline' ? t('plugins.kindPipeline') : k === 'workflow' ? t('plugins.kindWorkflow') : t('plugins.kindSkills'));
+  const kindLabel = (k: string) => (k === 'pipeline' ? t('plugins.kindPipeline') : k === 'workflow' ? t('plugins.kindWorkflow') : k === 'mcp' ? t('plugins.kindMcp') : t('plugins.kindSkills'));
   return (
     <div className="plugins-wrap detail">
       <header className="plugin-hero">

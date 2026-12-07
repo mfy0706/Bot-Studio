@@ -1,0 +1,15 @@
+{
+  "id": "game-mcp-blender",
+  "name": "Blender MCP（ahujasid）",
+  "description": "让助手在 Blender 里建模、改材质、摆场景、渲染出图。需要本机装 Blender 4.x、Python uv（uvx），并在 Blender 里启用官方 MCP 插件（Add-on: blender_mcp）后再加入本插件；否则工具会连不上。",
+  "version": "0.1.0",
+  "color": "#fb923c",
+  "author": "Bot Studio",
+  "kind": "mcp",
+  "mcp": {
+    "command": "uvx",
+    "args": ["blender-mcp"],
+    "env": {}
+  },
+  "stages": ["装 Blender + uv", "启用 blender_mcp 插件", "加入插件", "对话里直接建模"]
+}

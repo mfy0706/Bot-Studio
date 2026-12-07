@@ -1,0 +1,15 @@
+{
+  "id": "game-mcp-playwright",
+  "name": "Playwright MCP（microsoft）",
+  "description": "让助手用真浏览器验收网页游戏：点按、键鼠操作、读无障碍树、截图对比。需要 Node 18+（首次调用用 npx 拉取 @playwright/mcp，需联网）；首次跑还要装浏览器内核。",
+  "version": "0.1.0",
+  "color": "#8b6cf6",
+  "author": "Bot Studio",
+  "kind": "mcp",
+  "mcp": {
+    "command": "npx",
+    "args": ["-y", "@playwright/mcp@latest"],
+    "env": {}
+  },
+  "stages": ["加入插件", "自动拉起 server", "按验收标准点一遍", "截图与结论回老板"]
+}

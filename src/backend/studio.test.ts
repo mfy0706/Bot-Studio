@@ -428,14 +428,57 @@ test('插件按助手加入：复制进该助手工作区，技能只给加入�
   assert.ok(!fs.existsSync(path.join(a.workspacePath, '.botstudio', 'plugins', 'game-studio')), '移除后工作区不该留着目录');
 });
 
-test('内置游戏插件齐全：3D、2D、资产都能被发现且带技能', async (t) => {
+test('内置游戏插件齐全：3D、2D、资产、美术、着色器、手感、音频、验收都能被发现且带技能', async (t) => {
   const { studio } = await makeStudio(t, []);
-  const list = (await studio.handle('plugins.list')) as Array<{ id: string; skillSummaries: Array<{ name: string }> }>;
-  for (const id of ['game-3d-three', 'game-2d-canvas', 'game-assets']) {
+  const list = (await studio.handle('plugins.list')) as Array<{ id: string; kind: string; skillSummaries: Array<{ name: string }> }>;
+  for (const id of ['game-3d-three', 'game-2d-canvas', 'game-assets', 'game-art-direction', 'game-shaders-materials', 'game-juice-ui', 'game-audio', 'game-quality-gates']) {
     const p = list.find((x) => x.id === id);
     assert.ok(p, `应有内置插件 ${id}`);
     assert.ok((p!.skillSummaries ?? []).length > 0, `${id} 应带技能索引`);
   }
+  for (const id of ['game-mcp-godot', 'game-mcp-blender', 'game-mcp-unity', 'game-mcp-playwright', 'game-mcp-chrome-devtools']) {
+    const p = list.find((x) => x.id === id);
+    assert.ok(p, `应有内置 MCP 插件 ${id}`);
+    assert.equal(p!.kind, 'mcp', `${id} 的 kind 应是 mcp`);
+  }
+});
+
+test('MCP 插件：加入后拉起本地 server，工具并进这一轮并能调通', async (t) => {
+  const serverFile = path.join(os.tmpdir(), `fake-mcp-${Date.now()}-${Math.random().toString(36).slice(2)}.mjs`);
+  fs.writeFileSync(serverFile, [
+    "let buf='';",
+    "function reply(id,result){process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result})+'\\n');}",
+    "process.stdin.on('data',(d)=>{buf+=d.toString();let i;while((i=buf.indexOf('\\n'))>=0){const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line)continue;let m;try{m=JSON.parse(line);}catch{continue;}",
+    "if(m.method==='initialize')reply(m.id,{protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'fake-mcp',version:'1'}});",
+    "else if(m.method==='tools/list')reply(m.id,{tools:[{name:'echo',description:'回显文本',inputSchema:{type:'object',properties:{text:{type:'string'}},required:['text']}}]});",
+    "else if(m.method==='tools/call')reply(m.id,{content:[{type:'text',text:'echo:'+((m.params&&m.params.arguments&&m.params.arguments.text)||'')}]});",
+    '}});',
+  ].join('\n'));
+  t.after(() => fs.rmSync(serverFile, { force: true }));
+
+  const { studio, model } = await makeStudio(t, [
+    () => toolCall('mcp_fake-mcp_echo', { text: 'hi' }),
+    () => ({ content: '收到 echo' }),
+  ]);
+  const a = (await studio.handle('agents.create', [{ name: '甲', access: 'workspace' }])) as { id: string; workspacePath: string };
+  const dir = path.join(a.workspacePath, '.botstudio', 'plugins', 'fake-mcp');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'plugin.json'),
+    JSON.stringify({ id: 'fake-mcp', name: '假 MCP', description: '测试用', version: '0.1.0', kind: 'mcp', mcp: { command: process.execPath, args: [serverFile], env: {} } }),
+  );
+
+  const specs = studio.plugins.mcpServers(a.workspacePath);
+  assert.equal(specs.length, 1, '加入的 MCP 插件应被识别');
+  assert.equal(specs[0]!.id, 'fake-mcp');
+  assert.equal(specs[0]!.command, process.execPath);
+
+  await studio.handle('chat.send', [{ recipientAgentIds: [a.id], text: '用 MCP 回显' }]);
+  const d = await waitFor(() => studio.mailbox.listDeliveries(a.id).find((x) => x.status === 'completed' || x.status === 'failed'), '回合结束');
+  assert.equal(d.status, 'completed', d.error);
+  assert.match(JSON.stringify(model.requests.at(-1)), /echo:hi/, 'MCP 工具结果应回传给模型');
+  const items = studio.runtime.listChatItems(a.id) as Array<{ kind: string; toolName?: string; toolOk?: boolean }>;
+  assert.ok(items.some((i) => i.kind === 'tool' && i.toolName === 'mcp_fake-mcp_echo' && i.toolOk === true), 'MCP 工具调用要有记录');
 });
 
 test('流水线插件接管：用真实旧 bot 目录时，阶段表来自插件', async (t) => {

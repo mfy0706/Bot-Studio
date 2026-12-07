@@ -2,14 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown, Empty, Input, Tooltip } from 'antd';
 import {
   SendOutlined, StopOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined,
-  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined,
+  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined, CopyOutlined,
 } from '@ant-design/icons';
 import type { AccessLevel, AgentView, ChatItem, PendingItem } from '@shared/types';
 import { accessLabel, providerLabel, useT } from '../i18n';
 import { api, errorText } from '../api';
 import { PendingCard } from './PendingCard';
 import { AgentPluginsModal } from './AgentPluginsModal';
-import { MermaidCard } from './MermaidCard';
+import { Markdown } from './Markdown';
 import { Avatar } from './ConversationList';
 
 interface Props {
@@ -29,24 +29,7 @@ interface Props {
   onDraft: (text: string) => void;
 }
 
-type Block = { kind: 'text'; text: string } | { kind: 'code'; lang: string; text: string } | { kind: 'mermaid'; text: string };
 type Draft = { path: string; name: string; dataUrl?: string };
-
-/** 把正文按 ``` 围栏切块：mermaid 单独渲染成卡片，其余代码块灰底 */
-function splitBlocks(src: string): Block[] {
-  const out: Block[] = [];
-  const re = /```(\w*)\r?\n([\s\S]*?)```/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(src))) {
-    if (m.index > last) out.push({ kind: 'text', text: src.slice(last, m.index) });
-    const lang = m[1].toLowerCase();
-    out.push(lang === 'mermaid' ? { kind: 'mermaid', text: m[2] } : { kind: 'code', lang, text: m[2] });
-    last = m.index + m[0].length;
-  }
-  if (last < src.length) out.push({ kind: 'text', text: src.slice(last) });
-  return out;
-}
 
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
@@ -57,6 +40,7 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [dragging, setDragging] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const scroll = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -84,6 +68,16 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
   const canSend = Boolean(draft.trim()) || drafts.length > 0;
 
   if (!agent) return <div className="main"><div className="chat-head" /><div className="chat-scroll"><Empty className="center-empty" description={t('app.select')} /></div><div className="composer" /></div>;
+
+  const copy = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(id);
+      setTimeout(() => setCopied((cur) => (cur === id ? null : cur)), 1500);
+    } catch {
+      // 剪贴板不可用就算了，不影响对话
+    }
+  };
 
   const addFiles = async (paths: string[]) => {
     if (!paths.length) return;
@@ -176,8 +170,15 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
                 <span>{new Date(it.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
               </div>
               <div className={`msg-body ${streaming ? 'streaming' : ''}`}>
-                {splitBlocks(it.text ?? '').map((b, i) => b.kind === 'text' ? <span key={i}>{b.text}</span> : b.kind === 'code' ? <pre key={i} className="code">{b.text}</pre> : <MermaidCard key={i} code={b.text} />)}
+                {mine || it.author === 'system' ? <span className="plain">{it.text ?? ''}</span> : <Markdown text={it.text ?? ''} />}
               </div>
+              {!mine && it.author !== 'system' && !streaming && Boolean(it.text?.trim()) && (
+                <div className="msg-actions">
+                  <Tooltip title={t('chat.copy')}>
+                    <button className="act-btn" onClick={() => void copy(it.id, it.text ?? '')}>{copied === it.id ? <CheckOutlined /> : <CopyOutlined />}</button>
+                  </Tooltip>
+                </div>
+              )}
               {it.attachments && it.attachments.length > 0 && <AttachmentRow items={it.attachments.map((a) => ({ path: a.relativePath, name: a.name, size: a.size }))} />}
               {steps.length > 0 && <Steps steps={steps} live={streaming} />}
             </div>

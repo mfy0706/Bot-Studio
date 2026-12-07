@@ -1,0 +1,11 @@
+{
+  "id": "game-quality-gates",
+  "name": "交付验收闸门（Quality Gates）",
+  "description": "交付前必须过的一道闸：必交文档、资源许可、包体预算、占位物残留、console 报错与性能指标，全由本地脚本 tools/gate.mjs 检查并给出退出码；附性能预算与三档设备验收口径。参考 GoogleChrome/lighthouse、mrdoob/stats.js、BabylonJS/Spector.js。",
+  "version": "0.1.0",
+  "color": "#4ade80",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-quality-gates/SKILL.md"],
+  "stages": ["跑 gate 脚本", "补文档", "压包体", "清占位", "三档设备复验"]
+}

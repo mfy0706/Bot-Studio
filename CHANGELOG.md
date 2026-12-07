@@ -8,6 +8,37 @@
 
 ---
 
+---
+
+## v0.2.18 · 2026-12-07 · 回复按 Markdown 渲染；MCP 接入；补齐游戏技能包
+
+### 需求（老板反馈，附三张截图）
+
+1. 对话页的回复把 `**加粗**`、反引号、`-` 列表原样显示出来，排版乱；希望像 Trae 那样正常渲染。
+2. 游戏开发技能包太少，要求用 GitHub 上有名气的开源资源，做到「能做出完整游戏」的程度。
+3. 增加游戏开发相关的 MCP，同样要有名气的。
+
+### 改动
+
+- **回复渲染**：新增 `Markdown.tsx`（react-markdown + remark-gfm），标题/列表/表格/引用/链接正常排版；代码块带语言标签与复制按钮，mermaid 走原有卡片；链接新窗口打开。回复下方加「复制这条回复」动作条（悬停显现）。用户自己的消息保持纯文本 `pre-wrap`，不解析。
+- **MCP 接入（新 kind=mcp 插件）**：
+  - `backend/mcpHost.ts`：按 (助手, 插件) 启动本地 stdio MCP server，走 JSON-RPC（initialize → tools/list → tools/call），调用超时、进程登记与退出清理；Windows 上自动补 `.cmd`
+  - 内置模型（direct）把 MCP 工具以 `mcp_<插件>_<工具>` 名字并进当轮工具表，调用结果超 12000 字截头尾
+  - CLI 助手（claude/workbuddy/qwenwork）的 MCP 配置按助手生成，把加入的 MCP server 与浏览器 server 一起写进同一份文件
+  - 插件被移除/助手被删/程序退出时关掉对应进程（`closeAgent` / `closeAll`）
+- **新增 5 个 MCP 插件**（都只需在本机已有对应环境后「加入插件」）：Godot（@coding-solo/godot-mcp）、Blender（uvx blender-mcp）、Unity（CoplayDev mcp-for-unity）、Playwright（@playwright/mcp）、Chrome DevTools（chrome-devtools-mcp）
+- **新增 5 个游戏技能包**：美术方向（Art Bible）、材质与着色器、手感与 UI（Juice）、音频、交付验收闸门（带 `tools/gate.mjs` 本地脚本）；内容引用 three.js、howler.js、Tone.js、jsfxr、lighthouse、stats.js、thebookofshaders、webgl-fundamentals 等有名仓库，并标注许可与「只参考思路」的边界
+- 插件页增加「MCP 服务」分类与标签；对话页「加入插件」弹窗给 MCP 插件打 MCP 标记
+
+### 验证
+
+- `npm run typecheck` 通过；`npm test` 全过
+  - 新增：内置游戏插件齐全（8 个技能包 + 5 个 MCP）
+  - 新增：MCP 插件加入后能拉起本地 server，工具并进这一轮并被真实调用（工具结果回传模型、调用记录落库）
+- `npm run build` 成功
+
+---
+
 ## v0.2.17 · 2026-12-06 · 结束对话只影响本人；清掉成员已删的旧任务
 
 ### 现象（老板反馈）

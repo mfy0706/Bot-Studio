@@ -1,0 +1,11 @@
+{
+  "id": "game-juice-ui",
+  "name": "手感与游戏 UI（Juice）",
+  "description": "让操作\"有反馈\"：输入缓冲、coyote time、hitstop、屏震上限、缓动曲线、数字滚动、粒子与音画同步，外加可用的 HUD/按钮/结算页规范。附反例清单与验收口径，避免\"玩法对但像学生作业\"。",
+  "version": "0.1.0",
+  "color": "#fbbf24",
+  "author": "Bot Studio",
+  "kind": "skills",
+  "skills": ["skills/game-juice-ui/SKILL.md"],
+  "stages": ["列反馈点", "做输入手感", "做视觉反馈", "做 UI 流程", "量化验收"]
+}
