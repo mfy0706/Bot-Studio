@@ -29,6 +29,16 @@
 - 打包卫生：清掉 `dist/` 下过期的市场副本（`botstudio-market-server.zip/.tar.gz`、`dist/market-server/`），
   避免安装包夹带已删除插件的旧市场内容（这些是构建产物，不在 git 里）。
 
+### 插件资产撤出 GitHub（同日，不发版）
+
+- 删除 GitHub 上的预发布 `plugins`（16 个插件包资产，任何人可公开下载）。
+- `server/plugin-market/public/`（14 个 bundle + index.json）移出版本库并加入 `.gitignore`；
+  本地文件保留，仍可部署到市场服务器。
+- `scripts/publish-market.mjs` 的 `--upload` 改为 scp 到 `root@43.139.206.9:/root/botstudio-market/public`，
+  不再上传 GitHub，也不再需要 GitHub token。
+- **仍未处理（等老板决策）**：`plugins/` 下 14 个插件的源文件仍在公开仓库，并且会被打进公开发布的安装包；
+  git 历史与已发布的安装包里也仍有插件内容。
+
 ### 验证
 
 - `npm run typecheck` 通过；`npm test` 76 项全过。
