@@ -49,8 +49,8 @@ export function OnboardingWizard({ onDone, onSkip }: { onDone: (agent: AgentConf
   };
 
   const check = async () => {
-    if (!baseUrl.trim() || !apiKey.trim()) {
-      setCheckMsg({ ok: false, text: '地址和密钥都要填' });
+    if (!baseUrl.trim()) {
+      setCheckMsg({ ok: false, text: '先填接口地址（本机 Ollama 是 http://127.0.0.1:11434/v1）' });
       return;
     }
     setChecking(true);
@@ -60,7 +60,7 @@ export function OnboardingWizard({ onDone, onSkip }: { onDone: (agent: AgentConf
       if (r.ok && r.models?.length) {
         setModels(r.models);
         setModel(r.models[0]);
-        setCheckMsg({ ok: true, text: `连上了，这个账号能用 ${r.models.length} 个模型` });
+        setCheckMsg({ ok: true, text: `连上了，能用 ${r.models.length} 个模型` });
       } else {
         setCheckMsg({ ok: false, text: r.error ?? '没连上，但也没给原因' });
       }
@@ -140,7 +140,7 @@ export function OnboardingWizard({ onDone, onSkip }: { onDone: (agent: AgentConf
             <label className="onboard-label">
               密钥 {preset.keyFrom && <span className="onboard-hint">（在 {preset.keyFrom} 里创建）</span>}
             </label>
-            <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="粘到这里" prefix={<KeyOutlined />} />
+            <Input.Password value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="粘到这里；本机 Ollama / LM Studio 留空" prefix={<KeyOutlined />} />
 
             <div className="onboard-actions">
               <Button onClick={() => void check()} loading={checking} icon={checking ? <LoadingOutlined /> : undefined}>检查一下能不能用</Button>

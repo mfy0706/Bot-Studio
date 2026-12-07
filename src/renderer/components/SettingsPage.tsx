@@ -575,6 +575,9 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
   const [nUrl, setNUrl] = useState('');
   const [nKey, setNKey] = useState('');
   const [nModel, setNModel] = useState('');
+  /** 本机模型服务（Ollama / LM Studio）探到的模型清单：点一下就能选进"模型" */
+  const [localModels, setLocalModels] = useState<string[] | null>(null);
+  const [probing, setProbing] = useState(false);
 
   useEffect(() => {
     setBaseUrl(current?.baseUrl ?? '');
@@ -630,6 +633,31 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
     }
   };
 
+  /** 一键用本机服务：Ollama / LM Studio 没有密钥，填地址后直接问它有哪些模型 */
+  const useLocalServer = async (url: string) => {
+    setBaseUrl(url);
+    setKey('');
+    setModel('');
+    setLocalModels(null);
+    setProbing(true);
+    try {
+      const r = await api.call<{ ok: boolean; models?: string[]; error?: string }>('providers.testDirect', { baseUrl: url, apiKey: '' });
+      const models = r.models ?? [];
+      setLocalModels(models);
+      if (!r.ok) {
+        message.warning(r.error ?? '连不上这个地址');
+        return;
+      }
+      if (models.length) setModel(models[0]!);
+      message.success(`连上了，${models.length} 个模型`);
+    } catch (e) {
+      setLocalModels([]);
+      message.error(errorText(e));
+    } finally {
+      setProbing(false);
+    }
+  };
+
   return (
     <div className="direct-config">
       {profiles.length > 0 && (
@@ -652,11 +680,24 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
       )}
 
       <div className="field-label" style={{ marginTop: 10 }}>{current ? `编辑「${current.name}」` : '填一个接口'}</div>
-      <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="接口地址，以 http 开头（例如 https://api.deepseek.com/v1）" />
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+        <span className="field-hint" style={{ margin: 0 }}>本机模型（不需要密钥）：</span>
+        <Button size="small" loading={probing} onClick={() => void useLocalServer('http://127.0.0.1:11434/v1')}>Ollama（11434）</Button>
+        <Button size="small" loading={probing} onClick={() => void useLocalServer('http://127.0.0.1:1234/v1')}>LM Studio（1234）</Button>
+      </div>
+      <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="接口地址，以 http 开头（例如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1）" />
       <label className="field-label" style={{ marginTop: 8 }}>{t('settings.apiKey')}</label>
-      <Input.Password value={key} onChange={(e) => setKey(e.target.value)} />
+      <Input.Password value={key} onChange={(e) => setKey(e.target.value)} placeholder="线上服务填密钥；本机 Ollama / LM Studio 留空即可" />
       <label className="field-label" style={{ marginTop: 8 }}>{t('settings.defaultModel')}</label>
-      <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="填模型 ID，比如 deepseek-chat" />
+      <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="填模型 ID，比如 deepseek-chat 或 qwen3:8b" />
+      {localModels && localModels.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+          {localModels.slice(0, 16).map((m) => (
+            <Tag key={m} color={m === model ? 'purple' : undefined} style={{ cursor: 'pointer' }} onClick={() => setModel(m)}>{m}</Tag>
+          ))}
+        </div>
+      )}
+      {localModels && localModels.length === 0 && <div className="field-hint">这个地址没返回模型，确认服务开着、地址是不是 …/v1 结尾。</div>}
       <div style={{ marginTop: 10 }}>
         <Button size="small" type="primary" loading={saving} onClick={() => void saveCurrent()}>{t('settings.save')}</Button>
       </div>

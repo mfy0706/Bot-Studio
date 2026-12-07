@@ -10,6 +10,32 @@
 
 ---
 
+## 支持本机 Ollama / LM Studio（无密钥接口）· 2026-12-07
+
+### 需求
+
+- 老板反馈：Ollama 装好后没有 API key，Bot Studio 用不了，要求支持。
+
+### 改动
+
+- 后端：新增 `src/backend/openaiCompat.ts` 的 `authHeaders()` —— **只有填了密钥才发 `Authorization`**，
+  没填就不发这个头（以前硬拼 `Bearer ` 空串，本机服务会 401/被当成配错）。
+- 去掉"必须有密钥"的硬判断，改成只需「地址 + 模型」：
+  - `providers/direct.ts`：`probe()` 与 `runTurn()` 不再要求 `directApiKey`；请求头走 `authHeaders()`。
+  - `catalog.ts`：内置接口的"已配置"只看地址与模型；登录状态显示「本机接口（无密钥）」。
+  - `studio.ts`：工作流 LLM 节点、`providers.testDirect`、`profiles.models` 同样放行空密钥。
+  - `compaction.ts`（上下文压缩）与 `usage.ts`（余额）跟着改：无密钥时不做官方余额查询，如实说明"本机接口没有官方余额"。
+  - `main/index.ts`：headless 状态里的 `brainConfigured` 改为看地址+模型；`renderer/App.tsx` 首屏判断同步。
+- 界面：
+  - 设置 → 服务商 → 内置 agent（OpenAI 兼容接口）里加了两个一键按钮 **Ollama（11434）** / **LM Studio（1234）**：
+    点一下自动填地址、清空密钥，并把这个服务上的模型列出来，点模型名就填进「模型」。
+  - 密钥框提示「线上服务填密钥；本机 Ollama / LM Studio 留空即可」；全局设置弹窗与首次向导的密钥框同样提示留空。
+  - 首次向导不再强制要求密钥（只校验地址），本机用户也能走完引导。
+- 测试：新增「本机接口（Ollama / LM Studio）没有密钥也能用：列模型、跑一轮都通」，
+  `npm test` 77 项全过；`npm run typecheck` / `npm run build` 通过。**未验证**：真机 Ollama（这台开发机没装 Ollama，用假的 OpenAI 兼容服务覆盖了同一路径）。
+
+---
+
 ## 插件页「市场」补上业务分类筛选 · 2026-12-07
 
 ### 需求

@@ -53,7 +53,7 @@ export function GlobalSettings({ open, onClose, settings, onSaved }: Props) {
                     <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('settings.brainHelp')}</Typography.Paragraph>
                     <Form.Item name="directBaseUrl" label={t('settings.baseUrl')}><Input placeholder="https://api.example.com/v1" /></Form.Item>
                     <Space style={{ display: 'flex' }} align="start">
-                      <Form.Item name="directApiKey" label={t('settings.apiKey')} style={{ width: 420 }}><Input.Password /></Form.Item>
+                      <Form.Item name="directApiKey" label={t('settings.apiKey')} style={{ width: 420 }}><Input.Password placeholder="本机 Ollama / LM Studio 留空即可" /></Form.Item>
                       <Form.Item name="directModel" label={t('settings.defaultModel')} style={{ width: 220 }}><Input /></Form.Item>
                     </Space>
                     <Space style={{ display: 'flex' }} align="start">

@@ -5,6 +5,7 @@
 //   3. 摘要只保留可验证的信息（结论、数字、路径、待办），不要寒暄。
 import type { Db } from './db.js';
 import type { Settings } from '../shared/types.js';
+import { authHeaders } from './openaiCompat.js';
 
 export interface CompactInput {
   db: Db;
@@ -62,7 +63,7 @@ function ruleSummary(list: MsgRow[]): string {
 
 /** 让模型压；失败返回 null（交给规则式兜底）。成功时带回本次用量。 */
 async function modelSummary(list: MsgRow[], settings: Settings, agentName: string): Promise<{ text: string; usage: { inputTokens: number; outputTokens: number } } | null> {
-  if (!settings.directBaseUrl || !settings.directApiKey || !settings.directModel) return null;
+  if (!settings.directBaseUrl || !settings.directModel) return null;
   const transcript = list
     .map((m) => `${m.author === 'user' ? '用户' : agentName}：${m.text}`)
     .join('\n')
@@ -70,7 +71,7 @@ async function modelSummary(list: MsgRow[], settings: Settings, agentName: strin
   try {
     const r = await fetch(`${settings.directBaseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${settings.directApiKey}` },
+      headers: { 'content-type': 'application/json', ...authHeaders(settings.directApiKey) },
       body: JSON.stringify({
         model: settings.directModel,
         temperature: 0,

@@ -154,6 +154,30 @@ test('没配大脑时：投递失败并给出明确原因，不编造回答', as
   assert.ok(msgs.some((m) => m.author === 'system' && /未配置/.test(m.text)), '错误要记进对话');
 });
 
+test('本机接口（Ollama / LM Studio）没有密钥也能用：列模型、跑一轮都通', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const legacyBotRoot = path.join(dataDir, 'no-legacy');
+  const model = await fakeModel([() => ({ content: '本机模型答的。' })]);
+  const studio = new Studio({ dataDir, legacyBotRoot });
+  t.after(async () => {
+    await studio.close();
+    await model.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await studio.start();
+  // 和真实 Ollama 一样：有地址、有模型，但没有密钥
+  await studio.handle('settings.set', [{ directBaseUrl: model.baseUrl, directApiKey: '', directModel: 'fake-model' }]);
+
+  const models = (await studio.handle('profiles.models')) as string[];
+  assert.deepEqual(models, ['fake'], '没密钥也要能列出模型');
+
+  const agent = (await studio.handle('agents.create', [{ name: '本机助手' }])) as { id: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '你好' }]);
+  const d = await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((x) => x.status === 'completed' || x.status === 'failed'), '回合结束');
+  assert.equal(d.status, 'completed', d.error);
+  assert.equal(d.answer, '本机模型答的。');
+});
+
 test('工具调用真落地：写文件在工作区内自动放行，回答落库，证据可查', async (t) => {
   const { studio, model } = await makeStudio(t, [
     () => toolCall('write_file', { path: 'notes/hello.txt', content: 'hi from test' }),

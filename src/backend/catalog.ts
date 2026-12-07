@@ -3,6 +3,7 @@ import type { ProviderStatus } from '../shared/types.js';
 import type { Settings } from '../shared/types.js';
 import type { CatalogEntry } from './catalogTypes.js';
 import { PROVIDER_ORDER } from '../shared/providers.js';
+import { authHeaders } from './openaiCompat.js';
 
 export interface CatalogDeps {
   settings: () => Settings;
@@ -58,14 +59,14 @@ export class Catalog {
           row.reason = `探测出错：${(e as Error).message.slice(0, 160)}`;
         }
         if (id === 'direct') {
-          const configured = Boolean(s.directBaseUrl && s.directApiKey && s.directModel);
+          const configured = Boolean(s.directBaseUrl && s.directModel);
           row.installed = configured;
-          row.reason = configured ? undefined : '未配置接口地址 / 密钥 / 模型';
+          row.reason = configured ? undefined : '未配置接口地址 / 模型（本机 Ollama 这类服务不用密钥）';
           row.login = configured ? 'ok' : 'required';
-          row.loginDetail = configured ? '已配置密钥' : undefined;
+          row.loginDetail = configured ? (s.directApiKey ? '已配置密钥' : '本机接口（无密钥）') : undefined;
           if (configured) {
             try {
-              const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, { headers: { Authorization: `Bearer ${s.directApiKey}` }, signal: AbortSignal.timeout(8_000) });
+              const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, { headers: authHeaders(s.directApiKey), signal: AbortSignal.timeout(8_000) });
               if (!r.ok) throw new Error(`HTTP ${r.status}`);
               const j = (await r.json()) as { data?: Array<{ id: string }> };
               row.models = (j.data ?? []).map((m) => ({ id: m.id, isDefault: m.id === s.directModel }));

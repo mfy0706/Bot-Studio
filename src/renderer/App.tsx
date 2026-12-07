@@ -597,7 +597,7 @@ function AppShell() {
                 </section>
               )
             ) : editing === 'new' || agents.length === 0 ? (
-              settings?.onboarded || agents.length > 0 || settings?.directApiKey ? (
+              settings?.onboarded || agents.length > 0 || settings?.directBaseUrl ? (
                 <CreateAgentView
                   templates={templates}
                   defaults={{ provider: settings?.defaultProvider ?? 'direct', model: settings?.defaultModel ?? '' }}

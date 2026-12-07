@@ -504,7 +504,7 @@ async function bootstrap() {
         const pv = v as { outcome: string; stages?: unknown[]; error?: string };
         return { outcome: pv.outcome, stages: pv.stages?.length ?? 0, error: pv.error };
       }).catch((e) => ({ error: (e as Error).message })),
-      brainConfigured: Boolean(s.directBaseUrl && s.directApiKey && s.directModel),
+      brainConfigured: Boolean(s.directBaseUrl && s.directModel),
     }, null, 2));
     await studio.close();
     studio = null;

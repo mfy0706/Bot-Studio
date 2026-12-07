@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { track } from '../procs.js';
 import type { ApprovalKind, ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 import { Policy } from '../policy.js';
+import { authHeaders } from '../openaiCompat.js';
 import { githubSearch, fetchReadableText } from '../webTools.js';
 import { AGENT_DIR } from '../knowledge.js';
 import type { Settings } from '../../shared/types.js';
@@ -119,12 +120,12 @@ export class DirectProvider implements ProviderAdapter {
 
   async probe(): Promise<{ available: boolean; reason?: string }> {
     const s = this.deps.settings();
-    if (!s.directBaseUrl || !s.directApiKey || !s.directModel) {
-      return { available: false, reason: '未配置内置 agent 的接口地址 / 密钥 / 模型（设置里填 OpenAI 兼容接口）' };
+    if (!s.directBaseUrl || !s.directModel) {
+      return { available: false, reason: '未配置内置 agent 的接口地址 / 模型（设置里填 OpenAI 兼容接口；本机 Ollama 这类服务不用密钥）' };
     }
     try {
       const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, {
-        headers: { Authorization: `Bearer ${s.directApiKey}` },
+        headers: authHeaders(s.directApiKey),
         signal: AbortSignal.timeout(8_000),
       });
       if (!r.ok) return { available: false, reason: `接口返回 HTTP ${r.status}` };
@@ -138,8 +139,8 @@ export class DirectProvider implements ProviderAdapter {
     const s = this.deps.settings();
     const model = input.agent.model || s.directModel;
     const ep = this.#endpoint(s, input.agent);
-    if (!ep.baseUrl || !ep.apiKey || !model) {
-      throw new Error('内置 agent 未配置：请在设置里填接口地址、密钥与模型');
+    if (!ep.baseUrl || !model) {
+      throw new Error('内置 agent 未配置：请在设置里填接口地址与模型（本机 Ollama 这类服务不用密钥）');
     }
     const policy = new Policy(input.agent, this.deps.sharedRoot, () => this.deps.getAgent?.(input.agent.id)?.access);
     const sys = this.#systemPrompt(input);
@@ -798,7 +799,7 @@ export class DirectProvider implements ProviderAdapter {
   ) {
     const r = await fetch(`${ep.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ep.apiKey}` },
+      headers: { 'Content-Type': 'application/json', ...authHeaders(ep.apiKey) },
       body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', stream: true }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
     });

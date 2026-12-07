@@ -22,6 +22,7 @@ import { WorkBuddyProvider } from './providers/workbuddy.js';
 import { QwenWorkProvider } from './providers/qwenwork.js';
 import { TraeProvider } from './providers/trae.js';
 import { Catalog } from './catalog.js';
+import { authHeaders } from './openaiCompat.js';
 import { Runtime } from './runtime.js';
 import { Transfers } from './transfers.js';
 import { AutomationServer } from './automation.js';
@@ -322,7 +323,7 @@ export class Studio {
       db: this.db,
       complete: async ({ prompt, system, model, temperature, signal }) => {
         const s = this.settings.get();
-        if (!s.directBaseUrl || !s.directApiKey) throw new Error('内置模型未配置：请在设置里填接口地址与密钥');
+        if (!s.directBaseUrl) throw new Error('内置模型未配置：请在设置里填接口地址（本机 Ollama 这类服务不用密钥）');
         const useModel = model || s.directModel;
         if (!useModel) throw new Error('内置模型未配置：请在设置里选一个模型');
         const ac = new AbortController();
@@ -336,7 +337,7 @@ export class Studio {
           const res = await fetch(`${s.directBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
             method: 'POST',
             signal: ac.signal,
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.directApiKey}` },
+            headers: { 'Content-Type': 'application/json', ...authHeaders(s.directApiKey) },
             body: JSON.stringify({
               model: useModel,
               messages,
@@ -1216,7 +1217,7 @@ export class Studio {
         if (!/^https?:\/\//i.test(baseUrl)) throw new Error('接口地址要以 http:// 或 https:// 开头');
         try {
           const r = await fetch(`${baseUrl}/models`, {
-            headers: { Authorization: `Bearer ${apiKey}` },
+            headers: authHeaders(apiKey),
             signal: AbortSignal.timeout(10_000),
           });
           if (!r.ok) {
@@ -1280,8 +1281,8 @@ export class Studio {
         const p = id ? s.directProfiles.find((x) => x.id === id) : undefined;
         const baseUrl = (p?.baseUrl || s.directBaseUrl || '').replace(/\/$/, '');
         const apiKey = p?.apiKey || s.directApiKey;
-        if (!baseUrl || !apiKey) throw new Error('这条接口还没填地址或密钥');
-        const r = await fetch(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000) });
+        if (!baseUrl) throw new Error('这条接口还没填地址');
+        const r = await fetch(`${baseUrl}/models`, { headers: authHeaders(apiKey), signal: AbortSignal.timeout(15_000) });
         if (!r.ok) throw new Error(`接口返回 HTTP ${r.status}`);
         const j = (await r.json()) as { data?: Array<{ id?: string }> };
         return (j.data ?? []).map((m) => String(m.id ?? '')).filter(Boolean);

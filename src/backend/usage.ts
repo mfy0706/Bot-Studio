@@ -140,7 +140,13 @@ export class UsageStore {
           usedTokens,
           limitTokens: limit && limit > 0 ? limit : undefined,
         };
-        if (!p.baseUrl || !p.apiKey) return base.limitTokens ? { ...base, kind: 'manual' } : { ...base, note: '这条接口还没填地址或密钥' };
+        if (!p.baseUrl) return base.limitTokens ? { ...base, kind: 'manual' } : { ...base, note: '这条接口还没填地址' };
+        // 本机接口（Ollama / LM Studio）没有密钥，也就没有官方余额可查
+        if (!p.apiKey) {
+          return base.limitTokens
+            ? { ...base, kind: 'manual' }
+            : { ...base, kind: 'none', note: '本机接口没有官方余额，可以填「总额度」按本机用量推算' };
+        }
         const official = await queryOfficialBalance(p.baseUrl, p.apiKey);
         if (official.balance !== undefined) {
           return { ...base, kind: 'official', currency: official.currency, balance: official.balance, note: official.note };
