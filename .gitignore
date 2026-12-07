@@ -25,3 +25,6 @@ Thumbs.db
 .vscode/
 # 插件包只放服务器，不进公开仓库
 /server/plugin-market/public/
+
+# 新插件（含付费插件）只放这里：本机开发 + 发布到市场服务器，绝不进 git
+/paid-plugins/

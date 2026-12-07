@@ -16,6 +16,17 @@
 
 ---
 
+## 0.1 插件分发红线（2026-12-07 起）
+
+- **现有 14 个内置插件**：保留在公开仓库与安装包里，历史不动。
+- **新插件（含付费插件）**：只放 `studio/paid-plugins/<id>/`（已 gitignore），**绝不进 git，也不打进安装包**；
+  用 `node scripts/publish-market.mjs --upload` 打包并传到市场服务器 `43.139.206.9:/root/botstudio-market/public`。
+- 客户一律走市场安装（默认市场地址就是这台服务器），装到本机后再「加入」给某个助手。
+- `npm run check:plugins` 会拦住误放进 `plugins/` 的新插件；mac 构建前也会跑这一步。
+- 插件包目录 `server/plugin-market/public/` 同样已 gitignore，只作为本机打包/部署中转。
+
+---
+
 ## 1. 分类口径
 
 ### 1.1 业务域（`category`，必填）

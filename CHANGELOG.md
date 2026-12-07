@@ -39,6 +39,15 @@
 - **仍未处理（等老板决策）**：`plugins/` 下 14 个插件的源文件仍在公开仓库，并且会被打进公开发布的安装包；
   git 历史与已发布的安装包里也仍有插件内容。
 
+### 插件分发规则（2026-12-07 起，老板决定）
+
+- 现有 14 个内置插件保留（含安装包内置），历史不清理。
+- 新插件（含付费插件）只放 `paid-plugins/<id>/`（已 gitignore），**不进 git、不打进安装包**；
+  发布只走 `node scripts/publish-market.mjs --upload`，scp 到市场服务器。
+- 新增 `scripts/check-plugin-policy.mjs` + `npm run check:plugins`：误把新插件放回 `plugins/` 会直接失败；
+  mac 构建前也会跑这一步（老 tag 没有脚本时自动跳过）。
+- `publish-market.mjs` 同时扫描 `plugins/` 与 `paid-plugins/`，同一 id 出现两次直接报错。
+
 ### 验证
 
 - `npm run typecheck` 通过；`npm test` 76 项全过。

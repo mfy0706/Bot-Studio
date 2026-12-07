@@ -12,6 +12,7 @@
     "build": "npm run build:node && npm run build:renderer",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "node --import tsx --test \"src/backend/**/*.test.ts\"",
+    "check:plugins": "node scripts/check-plugin-policy.mjs",
     "start": "npm run build && electron .",
     "headless": "npm run build:node && electron . --headless",
     "dev": "node scripts/dev.mjs",

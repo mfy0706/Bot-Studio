@@ -34,6 +34,11 @@ jobs:
       - name: Install deps
         run: npm ci
 
+      # 新插件只能走市场服务器，不能进公开仓库/安装包（老 tag 没有这个脚本时跳过）
+      - name: Check plugin distribution policy
+        run: |
+          if [ -f scripts/check-plugin-policy.mjs ]; then node scripts/check-plugin-policy.mjs; else echo "skip (old tag)"; fi
+
       - name: Build app (main + renderer)
         run: npm run build
 

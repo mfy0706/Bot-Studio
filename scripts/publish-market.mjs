@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// 一键发布插件市场：把 studio/plugins 下所有插件打包成扁平 bundle，更新 index.json，
-// 再上传到自己的市场服务器（默认 root@43.139.206.9:/root/botstudio-market/public）。
-// 注意：插件包不进公开 git 仓库 —— server/plugin-market/public 已加入 .gitignore。
+// 一键发布插件市场：打包 plugins/（历史内置）与 paid-plugins/（新插件，已 gitignore）里的所有插件，
+// 更新 index.json，再上传到自己的市场服务器（默认 root@43.139.206.9:/root/botstudio-market/public）。
+// 注意：新插件只放 paid-plugins/，不进公开仓库，也不打进安装包。
 //
 // 用法：
 //   node scripts/publish-market.mjs              # 只打包到 server/plugin-market/public
@@ -31,11 +31,32 @@ function run(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...opts }).trim();
 }
 
-// 1) 打包：所有含 plugin.json 的目录
-const dirs = fs
-  .readdirSync(PLUGINS, { withFileTypes: true })
-  .filter((d) => d.isDirectory() && fs.existsSync(path.join(PLUGINS, d.name, 'plugin.json')))
-  .map((d) => path.join(PLUGINS, d.name));
+// 1) 打包：plugins/（历史内置）+ paid-plugins/（新插件，已在 .gitignore 里）
+const PLUGIN_ROOTS = [PLUGINS, ...(process.env.PLUGIN_DIRS ? process.env.PLUGIN_DIRS.split(path.delimiter) : [path.join(STUDIO, 'paid-plugins')])];
+const dirs = [];
+for (const root of PLUGIN_ROOTS) {
+  if (!root || !fs.existsSync(root)) continue;
+  for (const d of fs.readdirSync(root, { withFileTypes: true })) {
+    if (d.isDirectory() && fs.existsSync(path.join(root, d.name, 'plugin.json'))) dirs.push(path.join(root, d.name));
+  }
+}
+
+// 同一个 id 出现两次会互相覆盖，直接拦下来
+const seenIds = new Map();
+for (const d of dirs) {
+  let id = path.basename(d);
+  try {
+    id = JSON.parse(fs.readFileSync(path.join(d, 'plugin.json'), 'utf8')).id || id;
+  } catch {
+    console.error(`  FAIL ${d}：plugin.json 解析失败`);
+    process.exit(1);
+  }
+  if (seenIds.has(id)) {
+    console.error(`  FAIL 插件 id 重复：${id}\n    ${seenIds.get(id)}\n    ${d}`);
+    process.exit(1);
+  }
+  seenIds.set(id, d);
+}
 
 console.log(`\n=== 打包 ${dirs.length} 个插件 ===`);
 for (const d of dirs) {
