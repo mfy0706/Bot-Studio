@@ -22,7 +22,7 @@ import { WorkBuddyProvider } from './providers/workbuddy.js';
 import { QwenWorkProvider } from './providers/qwenwork.js';
 import { TraeProvider } from './providers/trae.js';
 import { Catalog } from './catalog.js';
-import { authHeaders } from './openaiCompat.js';
+import { authHeaders, isLocalEndpoint } from './openaiCompat.js';
 import { Runtime } from './runtime.js';
 import { Transfers } from './transfers.js';
 import { AutomationServer } from './automation.js';
@@ -208,8 +208,7 @@ export class Studio {
       PROVIDERS.filter((p) => p.plain).map((p) => [p.id, new PlainCliProvider({ id: p.id, displayName: p.name, ...p.plain! })]),
     ) as Partial<Record<ProviderId, ProviderAdapter>>;
 
-    const providers = {
-      direct: new DirectProvider({
+    const directProvider = new DirectProvider({
         settings: () => this.settings.get(),
         sharedRoot: this.paths.sharedRoot,
         resolveAgent: (id) => this.#resolveAgent(id),
@@ -275,7 +274,12 @@ export class Studio {
             };
           },
         },
-      }),
+      });
+
+    const providers = {
+      direct: directProvider,
+      // 本机 Ollama / LM Studio 跟内置接口是同一套逻辑：地址与模型来自助手绑定的接口
+      local: directProvider,
       'claude-cli': this.claude,
       'codex-app-server': this.codex,
       opencode: this.opencode,
@@ -1238,7 +1242,7 @@ export class Studio {
         const provider = asOptionalString(a.provider, 40) || 'direct';
         const model = (asOptionalString(a.model, 200) ?? '').trim();
         if (!model) throw new Error('先选一个模型');
-        if (provider !== 'direct') {
+        if (provider !== 'direct' && provider !== 'local') {
           // 命令行驱动没法做"无副作用的一句话测试"：只如实报安装/启动探测结果
           const p = this.runtime.providers[provider as ProviderId];
           if (!p) throw new Error('没有这个服务商');
@@ -1248,8 +1252,9 @@ export class Studio {
         const s = this.settings.get();
         const pid = asOptionalString(a.profileId, 64) ?? '';
         const prof = pid ? s.directProfiles.find((x) => x.id === pid) : undefined;
-        const baseUrl = (asOptionalString(a.baseUrl, 2_000) || prof?.baseUrl || s.directBaseUrl || '').replace(/\/+$/, '');
-        const apiKey = asOptionalString(a.apiKey, 2_000) || prof?.apiKey || s.directApiKey || '';
+        const localProf = provider === 'local' ? (prof ?? s.directProfiles.find((x) => isLocalEndpoint(x.baseUrl))) : prof;
+        const baseUrl = (asOptionalString(a.baseUrl, 2_000) || localProf?.baseUrl || (provider === 'local' ? 'http://127.0.0.1:11434/v1' : s.directBaseUrl) || '').replace(/\/+$/, '');
+        const apiKey = asOptionalString(a.apiKey, 2_000) || localProf?.apiKey || (provider === 'local' ? '' : s.directApiKey) || '';
         if (!baseUrl) throw new Error('先填接口地址（本机 Ollama 是 http://127.0.0.1:11434/v1）');
         if (!/^https?:\/\//i.test(baseUrl)) throw new Error('接口地址要以 http:// 或 https:// 开头');
         const started = Date.now();

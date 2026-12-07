@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { track } from '../procs.js';
 import type { ApprovalKind, ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 import { Policy } from '../policy.js';
-import { authHeaders } from '../openaiCompat.js';
+import { authHeaders, isLocalEndpoint } from '../openaiCompat.js';
 import { githubSearch, fetchReadableText } from '../webTools.js';
 import { AGENT_DIR } from '../knowledge.js';
 import type { Settings } from '../../shared/types.js';
@@ -785,6 +785,12 @@ export class DirectProvider implements ProviderAdapter {
     if (pid) {
       const p = (s.directProfiles ?? []).find((x) => x.id === pid);
       if (p?.baseUrl) return { baseUrl: p.baseUrl.replace(/\/$/, ''), apiKey: p.apiKey || s.directApiKey };
+    }
+    if (agent.provider === 'local') {
+      // 本机模型：优先用存过的本机接口；都没存过就默认 Ollama 的地址（密钥为空）
+      const local = (s.directProfiles ?? []).find((x) => isLocalEndpoint(x.baseUrl));
+      if (local?.baseUrl) return { baseUrl: local.baseUrl.replace(/\/$/, ''), apiKey: local.apiKey };
+      return { baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '' };
     }
     return { baseUrl: (s.directBaseUrl || '').replace(/\/$/, ''), apiKey: s.directApiKey };
   }

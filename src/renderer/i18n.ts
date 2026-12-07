@@ -1417,8 +1417,8 @@ export const ACCESS_I18N: Record<Locale, Record<string, string>> = {
   en: { workspace: 'Workspace only', ask: 'Ask first', full: 'Full access' },
 };
 export const PROVIDER_I18N: Record<Locale, Record<string, string>> = {
-  'zh-CN': { direct: '内置 agent（OpenAI 兼容接口）', 'claude-cli': 'Claude Code 命令行', 'codex-app-server': 'Codex App Server', opencode: 'OpenCode 命令行', workbuddy: 'WorkBuddy（内置 CodeBuddy CLI）', qwenwork: '千问办公（内置 Qoder CLI）', trae: 'Trae（需官方 TRAE CLI）' },
-  en: { direct: 'Built-in agent (OpenAI-compatible API)', 'claude-cli': 'Claude Code CLI', 'codex-app-server': 'Codex App Server', opencode: 'OpenCode CLI', workbuddy: 'WorkBuddy (built-in CodeBuddy CLI)', qwenwork: 'QwenWork (built-in Qoder CLI)', trae: 'Trae (needs official TRAE CLI)' },
+  'zh-CN': { direct: '内置 agent（OpenAI 兼容接口）', local: '本地模型（Ollama / LM Studio）', 'claude-cli': 'Claude Code 命令行', 'codex-app-server': 'Codex App Server', opencode: 'OpenCode 命令行', workbuddy: 'WorkBuddy（内置 CodeBuddy CLI）', qwenwork: '千问办公（内置 Qoder CLI）', trae: 'Trae（需官方 TRAE CLI）' },
+  en: { direct: 'Built-in agent (OpenAI-compatible API)', local: 'Local models (Ollama / LM Studio)', 'claude-cli': 'Claude Code CLI', 'codex-app-server': 'Codex App Server', opencode: 'OpenCode CLI', workbuddy: 'WorkBuddy (built-in CodeBuddy CLI)', qwenwork: 'QwenWork (built-in Qoder CLI)', trae: 'Trae (needs official TRAE CLI)' },
 };
 export const accessLabel = (k: string) => ACCESS_I18N[current][k] ?? k;
 export const providerLabel = (k: string) => PROVIDER_I18N[current][k] ?? k;

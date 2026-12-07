@@ -51,8 +51,19 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
       .catch(() => setProfiles([]));
   }, []);
 
+  const isLocalBase = (u?: string) => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?/i.test(u ?? '');
+  /** 选「本地模型」时只用本机那几条接口 */
+  const shownProfiles = provider === 'local' ? profiles.filter((p) => isLocalBase(p.baseUrl)) : profiles;
+
+  // 选「本地模型」时自动绑到保存过的本机接口；没有也能用（后端默认走 11434）
   useEffect(() => {
-    if (provider !== 'direct' || !profileId) { setProfileModels(null); return; }
+    if (provider !== 'local') return;
+    const local = profiles.find((p) => isLocalBase(p.baseUrl));
+    setProfileId((cur) => (cur && profiles.some((p) => p.id === cur && isLocalBase(p.baseUrl)) ? cur : (local?.id ?? '')));
+  }, [provider, profiles]);
+
+  useEffect(() => {
+    if ((provider !== 'direct' && provider !== 'local') || !profileId) { setProfileModels(null); return; }
     let alive = true;
     setProfileModels(null);
     void api.call<string[]>('profiles.models', profileId)
@@ -67,7 +78,7 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
   }, [provider, profileId, profiles]);
 
   const selectedProvider = catalog?.find((p) => p.id === provider);
-  const modelOptions = (provider === 'direct' && profileModels
+  const modelOptions = ((provider === 'direct' || provider === 'local') && profileModels
     ? profileModels.map((id) => ({ value: id, label: id }))
     : (selectedProvider?.models ?? []).map((m) => ({
         value: m.id,
@@ -210,11 +221,11 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
                   popupMatchSelectWidth={false}
                   style={{ width: 200 }}
                 />
-                {provider === 'direct' && profiles.length > 0 && (
+                {(provider === 'direct' || provider === 'local') && shownProfiles.length > 0 && (
                   <Select
                     value={profileId}
                     onChange={(v) => setProfileId(v)}
-                    options={profiles.map((p) => ({ value: p.id, label: p.name }))}
+                    options={shownProfiles.map((p) => ({ value: p.id, label: p.name }))}
                     popupMatchSelectWidth={false}
                     style={{ width: 180 }}
                     placeholder={t('create.profile')}

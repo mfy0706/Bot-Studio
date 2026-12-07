@@ -3,6 +3,8 @@
 
 export type ProviderId =
   | 'direct'
+  /** 本机模型服务（Ollama / LM Studio）：OpenAI 兼容、没有密钥；模型与地址取自保存的本机接口 */
+  | 'local'
   | 'claude-cli'
   | 'codex-app-server'
   | 'opencode'

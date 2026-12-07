@@ -7,3 +7,14 @@ export function authHeaders(apiKey?: string): Record<string, string> {
   const key = (apiKey ?? '').trim();
   return key ? { Authorization: `Bearer ${key}` } : {};
 }
+
+/** 是不是本机地址（Ollama / LM Studio 这类服务都在本机回环上） */
+export function isLocalEndpoint(baseUrl?: string): boolean {
+  if (!baseUrl) return false;
+  try {
+    const h = new URL(baseUrl).hostname;
+    return h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0' || h === '[::1]' || h === '::1';
+  } catch {
+    return false;
+  }
+}

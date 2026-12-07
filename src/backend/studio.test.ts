@@ -178,6 +178,27 @@ test('本机接口（Ollama / LM Studio）没有密钥也能用：列模型、�
   assert.equal(d.answer, '本机模型答的。');
 });
 
+test('服务商选「本地模型」：自动认保存过的本机接口，无密钥也能跑一轮', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const legacyBotRoot = path.join(dataDir, 'no-legacy');
+  const model = await fakeModel([() => ({ content: '本机模型答的。' })]);
+  const studio = new Studio({ dataDir, legacyBotRoot });
+  t.after(async () => {
+    await studio.close();
+    await model.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await studio.start();
+  // 老板在「其他服务商 → 本地模型」里存了一条本机接口
+  await studio.handle('profiles.save', [{ name: 'Ollama（本机）', baseUrl: model.baseUrl, apiKey: '', model: 'fake-model' }]);
+  // 建助手时服务商选 local，不手动指定接口
+  const agent = (await studio.handle('agents.create', [{ name: '本机助手', provider: 'local', model: 'fake-model' }])) as { id: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '你好' }]);
+  const d = await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((x) => x.status === 'completed' || x.status === 'failed'), '回合结束');
+  assert.equal(d.status, 'completed', d.error);
+  assert.equal(d.answer, '本机模型答的。');
+});
+
 test('测试按钮：真发一句话，模型有回答才算通', async (t) => {
   const { studio } = await makeStudio(t, [() => ({ content: 'pong' })]);
   const r = (await studio.handle('providers.testModel', [{ provider: 'direct', model: 'fake-model' }])) as { ok: boolean; latencyMs?: number };

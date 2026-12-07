@@ -4,6 +4,7 @@ import type { Settings } from '../shared/types.js';
 import type { CatalogEntry } from './catalogTypes.js';
 import { PROVIDER_ORDER } from '../shared/providers.js';
 import { authHeaders } from './openaiCompat.js';
+import { detectLocalServers } from './localModels.js';
 
 export interface CatalogDeps {
   settings: () => Settings;
@@ -73,6 +74,22 @@ export class Catalog {
             } catch (e) {
               row.modelsReason = `模型列表拿不到：${(e as Error).message}`;
             }
+          }
+        }
+        if (id === 'local') {
+          // 本机模型：扫 11434 / 1234 与已填的其他地址，有模型就算能用；不需要密钥
+          try {
+            const found = await detectLocalServers(s.modelServers ?? []);
+            const up = found.filter((r) => r.reachable && r.models.length > 0);
+            row.installed = up.length > 0;
+            row.reason = up.length ? undefined : '没发现本机模型服务（确认 Ollama / LM Studio 开着）';
+            row.login = up.length ? 'ok' : 'required';
+            row.loginDetail = up.length ? '不需要密钥' : undefined;
+            row.models = up.flatMap((r) => r.models).map((m) => ({ id: m }));
+            row.modelsReason = up.length ? undefined : '没有可用的本机模型';
+            row.version = undefined;
+          } catch (e) {
+            row.reason = `扫描本机模型出错：${(e as Error).message.slice(0, 120)}`;
           }
         }
         return row;
