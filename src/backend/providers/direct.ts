@@ -787,9 +787,16 @@ export class DirectProvider implements ProviderAdapter {
       if (p?.baseUrl) return { baseUrl: p.baseUrl.replace(/\/$/, ''), apiKey: p.apiKey || s.directApiKey };
     }
     if (agent.provider === 'local') {
-      // 本机模型：优先用存过的本机接口；都没存过就默认 Ollama 的地址（密钥为空）
-      const local = (s.directProfiles ?? []).find((x) => isLocalEndpoint(x.baseUrl));
-      if (local?.baseUrl) return { baseUrl: local.baseUrl.replace(/\/$/, ''), apiKey: local.apiKey };
+      // 本地模型：接口 → 地址像本机/局域网的接口 → 设置里填过的模型服务器 → Ollama 默认地址
+      const model = agent.model;
+      const all = s.directProfiles ?? [];
+      const pick =
+        all.find((x) => isLocalEndpoint(x.baseUrl) && model && x.model === model) ??
+        all.find((x) => isLocalEndpoint(x.baseUrl)) ??
+        null;
+      if (pick?.baseUrl) return { baseUrl: pick.baseUrl.replace(/\/$/, ''), apiKey: pick.apiKey };
+      const extra = (s.modelServers ?? []).find((u) => u.trim());
+      if (extra) return { baseUrl: extra.trim().replace(/\/$/, ''), apiKey: '' };
       return { baseUrl: 'http://127.0.0.1:11434/v1', apiKey: '' };
     }
     return { baseUrl: (s.directBaseUrl || '').replace(/\/$/, ''), apiKey: s.directApiKey };
@@ -803,12 +810,22 @@ export class DirectProvider implements ProviderAdapter {
     signal: AbortSignal,
     onEvent: (e: ProviderEvent) => void,
   ) {
-    const r = await fetch(`${ep.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders(ep.apiKey) },
-      body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', stream: true }),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
-    });
+    let r: Response;
+    try {
+      r = await fetch(`${ep.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders(ep.apiKey) },
+        body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', stream: true }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
+      });
+    } catch (e) {
+      // fetch 自己失败（没开服务 / 地址不对 / 网络不通）：说清打的是哪个地址，别只丢一句 fetch failed
+      const reason = (e as Error).message;
+      throw new Error(
+        `连不上模型接口 ${ep.baseUrl}（${reason}）。` +
+          `如果这是本机 / 局域网的 Ollama，先确认它开着，并在 设置 → 服务商 → 本地模型 里把地址填对、点「测试」能通。`,
+      );
+    }
     if (!r.ok) {
       const text = await r.text().catch(() => '');
       // 模型名和接口对不上时，把接口真正支持的模型名翻成一句人能看懂的话

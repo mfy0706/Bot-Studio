@@ -8,13 +8,24 @@ export function authHeaders(apiKey?: string): Record<string, string> {
   return key ? { Authorization: `Bearer ${key}` } : {};
 }
 
-/** 是不是本机地址（Ollama / LM Studio 这类服务都在本机回环上） */
+/** 是不是"自己这边"的模型服务：本机回环，或局域网私有地址（Ollama 常跑在另一台机器上） */
 export function isLocalEndpoint(baseUrl?: string): boolean {
   if (!baseUrl) return false;
+  let host = '';
   try {
-    const h = new URL(baseUrl).hostname;
-    return h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0' || h === '[::1]' || h === '::1';
+    host = new URL(baseUrl).hostname;
   } catch {
     return false;
   }
+  if (host === 'localhost' || host === '0.0.0.0' || host === '[::1]' || host === '::1') return true;
+  if (/^127\./.test(host)) return true;
+  // 局域网私有段：10.x / 172.16-31.x / 192.168.x
+  if (/^10\./.test(host)) return true;
+  if (/^192\.168\./.test(host)) return true;
+  const m = /^172\.(\d+)\./.exec(host);
+  if (m) {
+    const second = Number(m[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
 }

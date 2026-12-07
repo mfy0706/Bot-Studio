@@ -349,7 +349,9 @@ function LocalModelConfig({ settings, onSaved }: { settings: Settings | null; on
       </div>
       {(servers ?? []).length > 0 && (
         <div className="field-hint" style={{ marginTop: 6 }}>
-          {(servers ?? []).map((r) => `${r.kind === 'ollama' ? 'Ollama' : r.kind === 'lmstudio' ? 'LM Studio' : r.url}：${r.reachable ? `${r.models.length} 个模型` : (r.error ?? '连不上')}`).join('　·　')}
+          {(servers ?? []).filter((r) => r.reachable).length === 0
+            ? '没连上任何模型服务：确认 Ollama / LM Studio 开着，地址一般以 /v1 结尾（局域网也行，例如 http://192.168.1.9:11434/v1）。'
+            : (servers ?? []).filter((r) => r.reachable).map((r) => `${r.kind === 'ollama' ? 'Ollama' : r.kind === 'lmstudio' ? 'LM Studio' : r.url}：${r.models.length} 个模型`).join('　·　')}
         </div>
       )}
     </div>

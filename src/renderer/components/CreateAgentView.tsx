@@ -51,7 +51,16 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
       .catch(() => setProfiles([]));
   }, []);
 
-  const isLocalBase = (u?: string) => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?/i.test(u ?? '');
+  /** 本机/局域网的模型服务（Ollama 常跑在另一台机器上，192.168.x 也算） */
+  const isLocalBase = (u?: string) => {
+    if (!u) return false;
+    try {
+      const h = new URL(u).hostname;
+      return h === 'localhost' || h === '0.0.0.0' || h === '[::1]' || h === '::1' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+    } catch {
+      return false;
+    }
+  };
   /** 选「本地模型」时只用本机那几条接口 */
   const shownProfiles = provider === 'local' ? profiles.filter((p) => isLocalBase(p.baseUrl)) : profiles;
 

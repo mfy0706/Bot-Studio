@@ -199,6 +199,26 @@ test('服务商选「本地模型」：自动认保存过的本机接口，无�
   assert.equal(d.answer, '本机模型答的。');
 });
 
+test('服务商选「本地模型」：没存接口时用设置里的模型服务器地址（局域网 Ollama 这种）', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-studio-test-'));
+  const legacyBotRoot = path.join(dataDir, 'no-legacy');
+  const model = await fakeModel([() => ({ content: '走模型服务器地址答的。' })]);
+  const studio = new Studio({ dataDir, legacyBotRoot });
+  t.after(async () => {
+    await studio.close();
+    await model.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  await studio.start();
+  // 老板只在「其他模型服务器」里填了地址，没有单独存接口
+  await studio.handle('settings.set', [{ modelServers: [model.baseUrl] }]);
+  const agent = (await studio.handle('agents.create', [{ name: '本机助手', provider: 'local', model: 'fake-model' }])) as { id: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '你好' }]);
+  const d = await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((x) => x.status === 'completed' || x.status === 'failed'), '回合结束');
+  assert.equal(d.status, 'completed', d.error);
+  assert.equal(d.answer, '走模型服务器地址答的。');
+});
+
 test('测试按钮：真发一句话，模型有回答才算通', async (t) => {
   const { studio } = await makeStudio(t, [() => ({ content: 'pong' })]);
   const r = (await studio.handle('providers.testModel', [{ provider: 'direct', model: 'fake-model' }])) as { ok: boolean; latencyMs?: number };

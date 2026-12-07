@@ -1252,18 +1252,30 @@ export class Studio {
         const s = this.settings.get();
         const pid = asOptionalString(a.profileId, 64) ?? '';
         const prof = pid ? s.directProfiles.find((x) => x.id === pid) : undefined;
-        const localProf = provider === 'local' ? (prof ?? s.directProfiles.find((x) => isLocalEndpoint(x.baseUrl))) : prof;
+        const allProf = s.directProfiles ?? [];
+        const localProf =
+          provider === 'local'
+            ? (prof ??
+              allProf.find((x) => isLocalEndpoint(x.baseUrl) && model && x.model === model) ??
+              allProf.find((x) => isLocalEndpoint(x.baseUrl)) ??
+              (s.modelServers ?? []).map((u) => ({ baseUrl: u, apiKey: '', model: '', id: '', name: '' }))[0])
+            : prof;
         const baseUrl = (asOptionalString(a.baseUrl, 2_000) || localProf?.baseUrl || (provider === 'local' ? 'http://127.0.0.1:11434/v1' : s.directBaseUrl) || '').replace(/\/+$/, '');
         const apiKey = asOptionalString(a.apiKey, 2_000) || localProf?.apiKey || (provider === 'local' ? '' : s.directApiKey) || '';
         if (!baseUrl) throw new Error('先填接口地址（本机 Ollama 是 http://127.0.0.1:11434/v1）');
         if (!/^https?:\/\//i.test(baseUrl)) throw new Error('接口地址要以 http:// 或 https:// 开头');
         const started = Date.now();
-        const r = await fetch(`${baseUrl}/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) },
-          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8, stream: false }),
-          signal: AbortSignal.timeout(30_000),
-        });
+        let r: Response;
+        try {
+          r = await fetch(`${baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) },
+            body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8, stream: false }),
+            signal: AbortSignal.timeout(30_000),
+          });
+        } catch (e) {
+          return { ok: false, error: `连不上 ${baseUrl}（${(e as Error).message}）。确认服务开着、地址对不对（Ollama 一般以 /v1 结尾）。` };
+        }
         const latencyMs = Date.now() - started;
         if (!r.ok) {
           const body = await r.text().catch(() => '');
