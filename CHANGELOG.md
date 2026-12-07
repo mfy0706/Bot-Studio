@@ -28,6 +28,14 @@
 - `src/renderer/styles.css`：新增 `.plugins-cats` / `.plugins-cat` 样式（胶囊按钮、选中高亮）。
 - 验证：`npm run typecheck`、`npm run build`、`npm test`（76 项全过）。**未验证**：真机界面观感（等老板看一眼）。
 
+### 发版（替换 0.3.0 安装包，版本号不变）
+
+- 提交 `078950a` 推上 main；Windows 重打包（`npx electron-builder --win --publish never`，
+  需 `BOT_UPDATE_URL=https://github.com/mfy0706/Bot-Studio/releases/latest/download`）。
+- 资产名按 GitHub 规则把空格换成点（`Bot.Studio-0.3.0-x64.exe`），`latest.yml` 同步改名后上传，
+  替换了 Release v0.3.0 的 `Bot.Studio-0.3.0-x64.exe` / `.blockmap` / `latest.yml`。
+- mac（dmg/zip/latest-mac.yml）用 `build-mac` workflow_dispatch（ref=main，sha 078950a）重打后覆盖。
+
 ---
 
 ## v0.3.0 修订 · 2026-12-07 · 移除测试用的「游戏工作室」插件（同日替换 0.3.0 安装包）
