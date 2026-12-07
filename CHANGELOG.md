@@ -10,6 +10,35 @@
 
 ---
 
+## v0.3.0 修订 · 2026-12-07 · 移除测试用的「游戏工作室」插件（同日替换 0.3.0 安装包）
+
+### 需求
+
+- 老板反馈：插件页里的「游戏工作室」是之前测试用的，有些问题，要求删除。
+
+### 改动
+
+- 删除内置插件 `plugins/game-studio`（`pipeline.mjs` / `plugin.json` / `SKILL.md`），插件页与工作流页的「从插件新建」不再出现它。
+- 默认启用列表清空（`enabledPlugins: []`）：不再默认启用任何内置插件，避免默认值指向已删除的插件。
+- 「游戏制作人」助手模板不再引用 `game-studio:game-studio` 技能，改为自包含的立项/阶段流程。
+- 测试：插件通用用例改用 `game-2d-canvas`；工作流模板用例改为在临时数据目录造一个 fixture 插件，
+  仍覆盖「插件提供模板 → 一键新建 → 跑到写文件 → 停用后消失」全链路。
+- 插件市场：`server/plugin-market/public/index.json` 移除该条目并删掉 `game-studio-0.2.0.bundle.json`；
+  已同步到线上市场 `43.139.206.9:8787`（旧包移到服务器 `/root/botstudio-market/backup/`，线上已 404）。
+- 文档：`docs/PLUGIN-ROADMAP.md` 现状改为 14 个插件，工作流类型不再有内置示例。
+
+### 验证
+
+- `npm run typecheck` 通过；`npm test` 76 项全过。
+- 线上市场 `GET /index.json` 返回 14 个插件，无 `game-studio`；它的 bundle 地址返回 404。
+
+### 回滚
+
+- 代码未提交前：`git checkout -- src docs`，并从 `.backup/20261207-*-workflow-dify-before/` 取回插件文件；
+- 市场：服务器 `/root/botstudio-market/backup/game-studio-0.2.0.bundle.json` 与备份目录里的 index.json。
+
+---
+
 ## v0.3.0 · 2026-12-07 · 工作流重做：对齐 Dify 的节点模型与执行引擎
 
 ### 需求
@@ -44,6 +73,7 @@
   - 调试面板：按起点变量填输入 → 运行 → 逐节点显示状态（含实时进度事件）、输入快照、输出、端口、耗时、失败原因；
     可回看历史运行。
 - **插件模板**：`game-studio` 的 12 阶段工作流迁移到新模型（12 个模板节点 + 1 个变量聚合 + 1 个结束节点写 `games/plan.md`）。
+  （同日修订：该插件已按要求整体删除，见上一节；工作流模板能力仍在，由插件自带。）
 - **助手工具**：`create_workflow` / `update_workflow` 摊出来的画布改为「开始 → 各步 LLM → 结束」，
   `pipelineSpecOf` 仍能还原成步骤文案（自动拼进去的上下文会剥掉）。
 
@@ -52,7 +82,8 @@
 - `npx tsc -p tsconfig.node.json --noEmit` 通过；`tsc -p tsconfig.renderer.json --noEmit` 通过。
 - `npm test` 76 项全部通过。新增 `workflowEngine.test.ts` 5 项：分支裁剪与 skipped、变量渲染、必填输入、
   代码沙箱（无 process/require、eval/Function 被禁、死循环超时）、`continue` 策略、有环、人工确认、知识检索。
-- 端到端：模板→结束真写文件；LLM 节点真调模型；game-studio 模板 14 节点跑完并写出 `games/plan.md`。
+- 端到端：模板→结束真写文件；LLM 节点真调模型；插件模板链路跑完并写出文件
+  （首版用 game-studio 验证；修订后改用临时 fixture 插件，链路不变）。
 - `npm run build` 通过（后端 tsc + 前端 vite）。
 - **未验证**：Electron 里的人工点测（节点库/拖线/调试面板的实际观感）。需要打开应用手动过一遍。
 
@@ -60,7 +91,7 @@
 
 本次改动尚未提交到 git。回滚：在 `studio/` 下 `git checkout -- src plugins`，
 或按文件从 git HEAD 取回：`src/shared/types.ts`、`src/backend/{workflows,db,studio,studio.test}.ts`、
-`src/renderer/{components/WorkflowPage.tsx,styles.css}`、`plugins/game-studio/plugin.json`；
+`src/renderer/{components/WorkflowPage.tsx,styles.css}`；
 再删掉新增的 `src/backend/workflow/` 与 `src/backend/workflowEngine.test.ts`。
 
 ### 没做

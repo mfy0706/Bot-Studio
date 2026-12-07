@@ -540,7 +540,7 @@ export const DEFAULT_SETTINGS: Settings = {
   automationEnabled: false,
   automationPort: 47321,
   legacyBotRoot: '',
-  enabledPlugins: ['game-studio'],
+  enabledPlugins: [],
   pluginMarketUrl: '',
   desktopNotifications: true,
   notificationPreview: true,

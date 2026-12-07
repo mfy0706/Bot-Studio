@@ -36,7 +36,7 @@
 | kind | 是什么 | 例子 |
 | --- | --- | --- |
 | `skills` | 技能包：SKILL.md 写死规范 + 可抄的代码/脚本 | `game-assets` |
-| `workflow` | 工作流：固定步骤的流水线，可一键跑 | `game-studio` |
+| `workflow` | 工作流：固定步骤的流水线，可一键跑 | 插件自带的工作流模板 |
 | `mcp` | MCP Server：给模型接一个外部工具（本地进程） | `game-mcp-godot` |
 | `pipeline` | 旧式流水线模块（逐步被 workflow 取代） | 历史插件 |
 
@@ -44,11 +44,11 @@
 
 ---
 
-## 2. 现状（v0.2.22，共 15 个）
+## 2. 现状（v0.3.1，共 14 个）
 
 | 业务 | skills | workflow | mcp | 合计 |
 | --- | --- | --- | --- | --- |
-| game | 8（2d-canvas、3d-three、assets、art-direction、shaders-materials、juice-ui、audio、quality-gates、one-liner） | 1（game-studio） | 3（godot、blender、unity） | 13 |
+| game | 8（2d-canvas、3d-three、assets、art-direction、shaders-materials、juice-ui、audio、quality-gates、one-liner） | — | 3（godot、blender、unity） | 12 |
 | web | — | — | 2（playwright、chrome-devtools） | 2 |
 
 其余业务域为空。

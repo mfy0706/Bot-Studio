@@ -378,30 +378,29 @@ test('终端：老板在工作区直接执行命令并拿到输出', async (t) =
   assert.ok(r.output.includes(agent.workspacePath), '命令应在该队友的工作区执行');
 });
 
-test('插件：能列出、启停真实生效；游戏工作室是可安装的工作流插件', async (t) => {
+test('插件：能列出、启停真实生效；内置插件带技能索引', async (t) => {
   const { studio } = await makeStudio(t, []);
-  const list = (await studio.handle('plugins.list')) as Array<{ id: string; name: string; kind: string; enabled: boolean; skillSummaries: Array<{ name: string }>; workflows?: unknown[] }>;
-  const game = list.find((p) => p.id === 'game-studio');
-  assert.ok(game, '应能发现内置 game-studio 插件');
-  assert.equal(game!.kind, 'workflow', '游戏工作室以工作流插件形式提供');
-  assert.equal(game!.enabled, true, '默认启用');
-  assert.ok((game!.skillSummaries ?? []).length > 0, '插件应带技能索引');
-  assert.ok((game!.workflows ?? []).length > 0, '插件应带工作流模板');
+  const list = (await studio.handle('plugins.list')) as Array<{ id: string; name: string; kind: string; enabled: boolean; skillSummaries: Array<{ name: string }> }>;
+  const p = list.find((x) => x.id === 'game-2d-canvas');
+  assert.ok(p, '应能发现内置 game-2d-canvas 插件');
+  assert.equal(p!.kind, 'skills', '2D 插件以技能包形式提供');
+  assert.equal(p!.enabled, false, '没有默认启用的内置插件');
+  assert.ok((p!.skillSummaries ?? []).length > 0, '插件应带技能索引');
 
   // 没有 pipeline 插件时回退旧桥接；桥接目录不存在 → 必须如实报错，不能显示"未开始"糊过去
   const st = (await studio.handle('pipeline.status')) as { outcome: string; error?: string };
   assert.equal(st.outcome, 'error');
   assert.match(st.error ?? '', /找不到旧 bot 的编排器/);
 
-  // 停用 → 设置真的变了
-  await studio.handle('plugins.set', ['game-studio', false]);
+  // 启用 → 设置真的变了
+  await studio.handle('plugins.set', ['game-2d-canvas', true]);
   const s = (await studio.handle('settings.get')) as { enabledPlugins: string[] };
-  assert.ok(!s.enabledPlugins.includes('game-studio'), '停用要真正写进设置');
+  assert.ok(s.enabledPlugins.includes('game-2d-canvas'), '启用要真正写进设置');
 
-  // 重新启用 → 恢复
-  await studio.handle('plugins.set', ['game-studio', true]);
+  // 停用 → 恢复
+  await studio.handle('plugins.set', ['game-2d-canvas', false]);
   const s2 = (await studio.handle('settings.get')) as { enabledPlugins: string[] };
-  assert.ok(s2.enabledPlugins.includes('game-studio'));
+  assert.ok(!s2.enabledPlugins.includes('game-2d-canvas'));
 });
 
 test('插件按助手加入：复制进该助手工作区，技能只给加入过的助手', async (t) => {
@@ -412,20 +411,20 @@ test('插件按助手加入：复制进该助手工作区，技能只给加入�
   const before = (await studio.handle('plugins.agent.list', [a.id])) as { joined: unknown[] };
   assert.equal(before.joined.length, 0, '新助手默认没加入任何插件');
 
-  await studio.handle('plugins.agent.join', [a.id, 'game-studio']);
-  assert.ok(fs.existsSync(path.join(a.workspacePath, '.botstudio', 'plugins', 'game-studio', 'plugin.json')), '插件应复制进助手工作区的 .botstudio/plugins');
+  await studio.handle('plugins.agent.join', [a.id, 'game-2d-canvas']);
+  assert.ok(fs.existsSync(path.join(a.workspacePath, '.botstudio', 'plugins', 'game-2d-canvas', 'plugin.json')), '插件应复制进助手工作区的 .botstudio/plugins');
   const after = (await studio.handle('plugins.agent.list', [a.id])) as { available: Array<{ id: string; joined: boolean }> };
-  assert.equal(after.available.find((p) => p.id === 'game-studio')!.joined, true);
+  assert.equal(after.available.find((p) => p.id === 'game-2d-canvas')!.joined, true);
 
   type Cfg = Parameters<typeof studio.knowledge.pluginSkills>[0];
   const cfg = (await studio.handle('agents.list')) as Array<Cfg & { id: string }>;
   const skillsOf = (id: string) => studio.knowledge.pluginSkills(cfg.find((x) => x.id === id)!).map((s) => `${s.plugin}:${s.name}`);
-  assert.ok(skillsOf(a.id).includes('game-studio:game-studio'), '加入的助手应看到插件技能');
-  assert.ok(!skillsOf(b.id).some((r) => r.startsWith('game-studio:')), '没加入的助手不该看到插件技能');
+  assert.ok(skillsOf(a.id).includes('game-2d-canvas:game-2d-canvas'), '加入的助手应看到插件技能');
+  assert.ok(!skillsOf(b.id).some((r) => r.startsWith('game-2d-canvas:')), '没加入的助手不该看到插件技能');
 
-  await studio.handle('plugins.agent.remove', [a.id, 'game-studio']);
+  await studio.handle('plugins.agent.remove', [a.id, 'game-2d-canvas']);
   assert.equal(((await studio.handle('plugins.agent.list', [a.id])) as { joined: unknown[] }).joined.length, 0);
-  assert.ok(!fs.existsSync(path.join(a.workspacePath, '.botstudio', 'plugins', 'game-studio')), '移除后工作区不该留着目录');
+  assert.ok(!fs.existsSync(path.join(a.workspacePath, '.botstudio', 'plugins', 'game-2d-canvas')), '移除后工作区不该留着目录');
 });
 
 test('内置游戏插件齐全：3D、2D、资产、美术、着色器、手感、音频、验收都能被发现且带技能', async (t) => {
@@ -496,11 +495,11 @@ test('插件热加载：从本地文件夹安装，同 id 覆盖旧版与内置�
   fs.rmSync(path.join(src, 'skills'), { recursive: true, force: true });
   fs.writeFileSync(
     path.join(src, 'plugin.json'),
-    JSON.stringify({ id: 'game-studio', name: '游戏工作室（自改）', description: '覆盖内置', version: '9.9.9', kind: 'workflow' }),
+    JSON.stringify({ id: 'game-2d-canvas', name: '2D 游戏（自改）', description: '覆盖内置', version: '9.9.9', kind: 'skills' }),
   );
   await studio.handle('plugins.install', [src]);
   const after = (await studio.handle('plugins.list')) as Array<{ id: string; version: string; source: string }>;
-  const gs = after.find((p) => p.id === 'game-studio')!;
+  const gs = after.find((p) => p.id === 'game-2d-canvas')!;
   assert.equal(gs.source, 'user', '同 id 时用户版优先');
   assert.equal(gs.version, '9.9.9');
 
@@ -835,28 +834,57 @@ test('删除对话：主对话不许删；新建的对话能删（消息一起�
   assert.equal(left[0].id, main.id);
 });
 
-test('工作流插件：game-studio 提供模板，客户可一键新建并运行到写文件', async (t) => {
+test('工作流插件：插件能提供模板，客户可一键新建并运行到写文件', async (t) => {
   const { studio, dataDir } = await makeStudio(t, []);
-  const tpls = (await studio.handle('workflows.templates')) as Array<{ pluginId: string; index: number; title: string; nodeCount: number }>;
-  const game = tpls.find((x) => x.pluginId === 'game-studio');
-  assert.ok(game, '启用后应能看到 game-studio 提供的工作流模板');
-  assert.equal(game!.nodeCount, 14, '12 个阶段 + 1 个汇总 + 1 个结束节点');
+  // 造一个用户插件：一个「模板 → 结束（写文件）」的工作流
+  const dir = path.join(dataDir, 'plugins', 'demo-flow');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'plugin.json'),
+    JSON.stringify({
+      id: 'demo-flow',
+      name: '演示工作流',
+      description: '测试用',
+      version: '0.1.0',
+      kind: 'workflow',
+      category: 'auto',
+      workflows: [{
+        title: '写一份计划',
+        description: '两步：生成文案 → 写文件',
+        nodes: [
+          { id: 't1', kind: 'template', x: 0, y: 0, title: '阶段 1 · 立项澄清', data: { template: '阶段 1 · 立项澄清' } },
+          { id: 'end', kind: 'end', x: 240, y: 0, title: '写文件', data: { endOutputs: [{ name: 'plan', value: '{{#t1.text#}}' }], path: 'demo/plan.md' } },
+        ],
+        edges: [{ id: 'e1', from: 't1', to: 'end' }],
+      }],
+    }),
+  );
 
-  const wf = (await studio.handle('workflows.instantiate', ['game-studio', game!.index])) as { id: string; nodes: unknown[]; edges: unknown[] };
-  assert.equal(wf.nodes.length, 14);
-  assert.equal(wf.edges.length, 13);
+  // 没启用时不该出现在模板清单里
+  let tpls = (await studio.handle('workflows.templates')) as Array<{ pluginId: string; index: number; title: string; nodeCount: number }>;
+  assert.ok(!tpls.some((x) => x.pluginId === 'demo-flow'), '未启用的插件不该出现');
+
+  await studio.handle('plugins.set', ['demo-flow', true]);
+  tpls = (await studio.handle('workflows.templates')) as Array<{ pluginId: string; index: number; title: string; nodeCount: number }>;
+  const tpl = tpls.find((x) => x.pluginId === 'demo-flow');
+  assert.ok(tpl, '启用后应能看到插件提供的工作流模板');
+  assert.equal(tpl!.nodeCount, 2);
+
+  const wf = (await studio.handle('workflows.instantiate', ['demo-flow', tpl!.index])) as { id: string; nodes: unknown[]; edges: unknown[] };
+  assert.equal(wf.nodes.length, 2);
+  assert.equal(wf.edges.length, 1);
 
   const run = (await studio.handle('workflows.run', [wf.id])) as { status: string; steps: unknown[]; error?: string };
   assert.equal(run.status, 'completed', `应能跑完：${run.error ?? ''}`);
-  assert.equal(run.steps.length, 14);
-  const file = path.join(dataDir, 'shared', 'workflows', 'games', 'plan.md');
-  assert.ok(fs.existsSync(file), '最后一个节点应把整条计划写到文件');
+  assert.equal(run.steps.length, 2);
+  const file = path.join(dataDir, 'shared', 'workflows', 'demo', 'plan.md');
+  assert.ok(fs.existsSync(file), '结束节点应把内容写到文件');
   assert.match(fs.readFileSync(file, 'utf8'), /阶段 1 · 立项澄清/);
 
   // 停用插件后，模板不再出现
-  await studio.handle('plugins.set', ['game-studio', false]);
+  await studio.handle('plugins.set', ['demo-flow', false]);
   const after = (await studio.handle('workflows.templates')) as Array<{ pluginId: string }>;
-  assert.ok(!after.some((x) => x.pluginId === 'game-studio'), '停用后不该再列出它的模板');
+  assert.ok(!after.some((x) => x.pluginId === 'demo-flow'), '停用后不该再列出它的模板');
 });
 
 test('助手菜单：置顶/未读/静音/隐藏能保存；复制带记忆；分组删除后成员回未分组', async (t) => {

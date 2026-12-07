@@ -327,37 +327,6 @@
       "sha256": "1b267b7ad31440eede7bd0644217160569571a8472a570253d23a8e1f2dcfa29",
       "download": "game-shaders-materials-0.1.0.bundle.json",
       "updatedAt": "2026-12-07T03:33:07.077Z"
-    },
-    {
-      "id": "game-studio",
-      "name": "游戏工作室",
-      "version": "0.2.0",
-      "description": "一条从模糊需求到可上架游戏的工作流：立项澄清 → 市场调查 → 设计文档 → 可玩切片 → 完整核心循环 → 美术音频 → 全量 QA → 商业化方案 → Web 构建 → 小游戏包 → 发布 → 数据回流。装上后可在「工作流」页从插件新建，客户可以自己改。",
-      "kind": "workflow",
-      "category": "game",
-      "color": "#f97316",
-      "author": "Bot Studio",
-      "stages": [
-        "立项澄清",
-        "市场调查",
-        "设计文档",
-        "可玩切片",
-        "完整核心循环",
-        "美术音频",
-        "全量 QA",
-        "商业化方案",
-        "Web 构建",
-        "小游戏包",
-        "发布",
-        "数据回流"
-      ],
-      "skills": [
-        "game-studio"
-      ],
-      "size": 10905,
-      "sha256": "acc9c6778a192079987719fb65da0e8fcf26634894da9df961517b4119e436af",
-      "download": "game-studio-0.2.0.bundle.json",
-      "updatedAt": "2026-12-07T03:33:07.155Z"
     }
   ]
 }
