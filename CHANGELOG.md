@@ -26,6 +26,8 @@
 - 插件市场：`server/plugin-market/public/index.json` 移除该条目并删掉 `game-studio-0.2.0.bundle.json`；
   已同步到线上市场 `43.139.206.9:8787`（旧包移到服务器 `/root/botstudio-market/backup/`，线上已 404）。
 - 文档：`docs/PLUGIN-ROADMAP.md` 现状改为 14 个插件，工作流类型不再有内置示例。
+- 打包卫生：清掉 `dist/` 下过期的市场副本（`botstudio-market-server.zip/.tar.gz`、`dist/market-server/`），
+  避免安装包夹带已删除插件的旧市场内容（这些是构建产物，不在 git 里）。
 
 ### 验证
 
