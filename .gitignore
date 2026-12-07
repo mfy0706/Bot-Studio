@@ -23,3 +23,5 @@ Microsoft/
 Thumbs.db
 .idea/
 .vscode/
+# 插件包只放服务器，不进公开仓库
+/server/plugin-market/public/
