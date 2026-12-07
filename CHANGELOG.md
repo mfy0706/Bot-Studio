@@ -12,6 +12,35 @@
 
 ---
 
+## v0.2.21 · 2026-12-07 · 官方插件市场默认可用：别的用户开箱就能装
+
+### 问题
+
+v0.2.20 只是让「我自己」能把插件丢进本地目录，**别的用户拿不到**——市场地址默认是空的，等于没有市场。
+
+### 改动
+
+- **内置官方市场地址**：`pluginMarketUrl` 为空时自动走 `http://43.139.206.9:8787`
+  （自建服务器，独立服务 `botstudio-market`，只监听 8787；代码在 `server/plugin-market`）。客户装好就能在「插件 → 市场」装插件，无需配置
+- **新增故障档案与决策记录**：`docs/INCIDENTS.md`（现象/根因/修复/验证/回滚点）、`docs/DECISIONS.md`（背景/选项/结论/代价），本次会话的 4 个问题已归档
+- **市场包改成扁平结构**：`<id>-<version>.bundle.json` 直接放根目录，这样同一份产物既能被自建静态服务（`server/plugin-market`）读取，也能作为 GitHub Release 资产分发（Release 不支持子目录）；本地服务同步放行根目录 bundle
+- **一键发布脚本** `scripts/publish-market.mjs`：
+  - 打包 `studio/plugins` 下全部插件 → 更新 `index.json` → 清理过期包
+  - `--upload` 直接上传到固定 tag 的 release（token 取 `GH_TOKEN` 或 `git credential`，走 `HTTPS_PROXY`）
+  - 以后加插件只跑这一条命令，**不用发版**
+- 官方市场已发布：15 个插件（流水线、2D/3D、资产、美术、着色器、手感、音频、验收、5 个引擎 MCP、一句话组合包）
+
+### 验证
+
+- 自建市场公网：`http://43.139.206.9:8787` → `/health` = ok、15 个插件、下载包 sha256 与索引一致、客户端 `verify-market` 安装成功
+- 服务器上只监听 8787，nginx/80/443 未改动；安装在 `/root/botstudio-market`
+- 本地：`server.mjs` + `verify-market.ts` 全流程通过（列出 15 个插件、安装 game-2d-canvas、落盘与版本一致）
+- 公网：`releases/download/plugins/index.json` 可访问，15 条，`download` 为扁平文件名
+- `latest` 仍指向 v0.2.20（市场 release 是 prerelease，不抢 latest）
+- `npm run typecheck` 通过；`npm test` 全过；`npm run build` 成功
+
+---
+
 ## v0.2.20 · 2026-12-07 · 加插件不用再重新打包发版
 
 ### 现象（老板反馈）

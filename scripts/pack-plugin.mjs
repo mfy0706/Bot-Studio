@@ -60,8 +60,9 @@ const bytes = Buffer.from(JSON.stringify(bundle), 'utf8');
 const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
 const fileName = `${manifest.id}-${manifest.version}.bundle.json`;
 
-fs.mkdirSync(path.join(outDir, 'packages'), { recursive: true });
-fs.writeFileSync(path.join(outDir, 'packages', fileName), bytes);
+// 扁平放在 public 根：GitHub Release 的资产不能有子目录，本地静态服务也直接认得
+fs.mkdirSync(outDir, { recursive: true });
+fs.writeFileSync(path.join(outDir, fileName), bytes);
 
 const indexPath = path.join(outDir, 'index.json');
 let index = { version: 1, plugins: [] };
@@ -86,7 +87,7 @@ const entry = {
   skills: (manifest.skills ?? []).map((s) => path.basename(path.dirname(s))),
   size: bytes.length,
   sha256,
-  download: `packages/${fileName}`,
+  download: fileName,
   updatedAt: new Date().toISOString(),
 };
 

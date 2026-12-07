@@ -32,7 +32,7 @@ import { Channels } from './channels.js';
 import { Library } from './library.js';
 import { Workflows, pipelineGraph, pipelineSpecOf } from './workflows.js';
 import { Plugins, type PipelineModule } from './plugins.js';
-import { PluginMarket } from './pluginMarket.js';
+import { PluginMarket, OFFICIAL_MARKET_URL } from './pluginMarket.js';
 import { loadOrchestrator, type OrchestratorLike, type PipelineReport } from './pipelineBridge.js';
 import { resolvePaths, type StudioPaths } from './paths.js';
 import { McpHost } from './mcpHost.js';
@@ -173,7 +173,8 @@ export class Studio {
       (ids) => this.settings.set({ enabledPlugins: ids }),
     );
     this.market = new PluginMarket({
-      baseUrl: () => this.settings.get().pluginMarketUrl,
+      // 没填地址就走官方市场：客户开箱就能装插件，不用先配服务器
+      baseUrl: () => this.settings.get().pluginMarketUrl || OFFICIAL_MARKET_URL,
       plugins: this.plugins,
       userRoot: path.join(this.paths.dataDir, 'plugins'),
       trashRoot: path.join(this.paths.dataDir, 'plugins', '.trash'),

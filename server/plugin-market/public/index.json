@@ -22,8 +22,8 @@
       ],
       "size": 27648,
       "sha256": "05cb4318506ae50f166520fc8bd90e46df1ace945da255e491bf2ea82f42f5ee",
-      "download": "packages/game-2d-canvas-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:28.781Z"
+      "download": "game-2d-canvas-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.282Z"
     },
     {
       "id": "game-3d-three",
@@ -46,8 +46,8 @@
       ],
       "size": 39730,
       "sha256": "343f36da6a15ce0ad774f571c881fa08ac0ab20564d4b8e4775d8d111d40ff5c",
-      "download": "packages/game-3d-three-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:28.717Z"
+      "download": "game-3d-three-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.361Z"
     },
     {
       "id": "game-art-direction",
@@ -69,8 +69,8 @@
       ],
       "size": 5963,
       "sha256": "01a93786869bd5c49e2e23b5c7c4a9b50c639039bfe218ecfb9beb634534a48d",
-      "download": "packages/game-art-direction-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:28.923Z"
+      "download": "game-art-direction-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.435Z"
     },
     {
       "id": "game-assets",
@@ -93,8 +93,8 @@
       ],
       "size": 10726,
       "sha256": "e1f8d40fb2cc0f2ad353e12572a5b49078c56ea95843346706dfd561ed983cb4",
-      "download": "packages/game-assets-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:28.860Z"
+      "download": "game-assets-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.510Z"
     },
     {
       "id": "game-audio",
@@ -116,8 +116,8 @@
       ],
       "size": 6593,
       "sha256": "4c74a088497b9de1e0ef163388d2abfa624832742cacf78bf30062c0b9f98160",
-      "download": "packages/game-audio-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:29.114Z"
+      "download": "game-audio-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.590Z"
     },
     {
       "id": "game-juice-ui",
@@ -139,8 +139,8 @@
       ],
       "size": 6068,
       "sha256": "492e8832ce222299c33b45b6ae0a501ec4dadd7fb6c846b04631eb5315215834",
-      "download": "packages/game-juice-ui-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:29.051Z"
+      "download": "game-juice-ui-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.667Z"
     },
     {
       "id": "game-mcp-blender",
@@ -159,8 +159,8 @@
       "skills": [],
       "size": 757,
       "sha256": "3b3a6c326dc2d1bca108284c50974d68923362f73933feb577a1ab7f895e4899",
-      "download": "packages/game-mcp-blender-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:29.302Z"
+      "download": "game-mcp-blender-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.739Z"
     },
     {
       "id": "game-mcp-chrome-devtools",
@@ -179,8 +179,8 @@
       "skills": [],
       "size": 766,
       "sha256": "5e55a41856c1068cd16971196226e40ae6368adad35ac30267a93f9648502bc9",
-      "download": "packages/game-mcp-chrome-devtools-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:29.535Z"
+      "download": "game-mcp-chrome-devtools-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.814Z"
     },
     {
       "id": "game-mcp-godot",
@@ -199,8 +199,8 @@
       "skills": [],
       "size": 758,
       "sha256": "24571174077fd64211fae2b4f92e34c31c88caa96f058606d4bb54a13ead0c27",
-      "download": "packages/game-mcp-godot-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:29.238Z"
+      "download": "game-mcp-godot-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.888Z"
     },
     {
       "id": "game-mcp-playwright",
@@ -219,8 +219,8 @@
       "skills": [],
       "size": 767,
       "sha256": "ef40c746ffd43ff7068576ae89c2ad5aae602206db2904c5f0db013d315f3d04",
-      "download": "packages/game-mcp-playwright-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:29.471Z"
+      "download": "game-mcp-playwright-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:34.965Z"
     },
     {
       "id": "game-mcp-unity",
@@ -239,8 +239,8 @@
       "skills": [],
       "size": 812,
       "sha256": "7e2909fb89c36ee6e8c450ac560765da2aae989d8e99dbe9dd2c6eb25b1920e6",
-      "download": "packages/game-mcp-unity-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:29.405Z"
+      "download": "game-mcp-unity-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:35.043Z"
     },
     {
       "id": "game-one-liner",
@@ -265,8 +265,8 @@
       ],
       "size": 11971,
       "sha256": "fe2871d2fcbb1bdc00290f86b868df14797fa3e343902cf2efc3f390a15e93b0",
-      "download": "packages/game-one-liner-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:28.628Z"
+      "download": "game-one-liner-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:35.133Z"
     },
     {
       "id": "game-quality-gates",
@@ -288,8 +288,8 @@
       ],
       "size": 10073,
       "sha256": "98ab4e5e58f47023e3cfb5d2fded17e8f82bd5ddb684b4bc526ecd152be06544",
-      "download": "packages/game-quality-gates-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:29.178Z"
+      "download": "game-quality-gates-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:35.216Z"
     },
     {
       "id": "game-shaders-materials",
@@ -311,8 +311,8 @@
       ],
       "size": 7653,
       "sha256": "e97ed6fa522372072edda226b40dd3b877ef8a4b88806bcd9f2ce6683e977287",
-      "download": "packages/game-shaders-materials-0.1.0.bundle.json",
-      "updatedAt": "2026-12-07T02:27:28.985Z"
+      "download": "game-shaders-materials-0.1.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:35.298Z"
     },
     {
       "id": "game-studio",
@@ -339,10 +339,10 @@
       "skills": [
         "game-studio"
       ],
-      "size": 9696,
-      "sha256": "3148ca476ab97cee2db6b89f4287f28cd3d407bad434e35c57ac3750e57ce29c",
-      "download": "packages/game-studio-0.2.0.bundle.json",
-      "updatedAt": "2026-12-02T09:00:27.145Z"
+      "size": 10499,
+      "sha256": "d1b7e67ea66ad3fbf79e02650d49304443fe8ebc6de08445a3cd301948fdb4b8",
+      "download": "game-studio-0.2.0.bundle.json",
+      "updatedAt": "2026-12-07T02:50:35.373Z"
     }
   ]
 }

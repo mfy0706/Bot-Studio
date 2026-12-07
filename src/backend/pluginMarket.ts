@@ -12,6 +12,13 @@ import type { Plugins } from './plugins.js';
 const MAX_BUNDLE_BYTES = 5 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 15_000;
 
+/**
+ * 官方插件市场：自建服务器（只占用 8787，独立服务 botstudio-market）。
+ * 客户端不填地址时默认走这里——客户装完就能看到市场；老板要换地址在设置里覆盖即可。
+ * 服务器代码见 server/plugin-market，发布脚本见 scripts/publish-market.mjs。
+ */
+export const OFFICIAL_MARKET_URL = 'http://43.139.206.9:8787';
+
 interface BundleFile {
   path: string;
   content: string;
