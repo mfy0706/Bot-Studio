@@ -320,17 +320,28 @@ export class Studio {
     this.library = new Library(this.db, this.agents);
     this.workflows = new Workflows({
       db: this.db,
-      complete: async (prompt) => {
+      complete: async ({ prompt, system, model, temperature, signal }) => {
         const s = this.settings.get();
-        if (!s.directBaseUrl || !s.directApiKey || !s.directModel) throw new Error('内置模型未配置：请在设置里填接口地址、密钥与模型');
+        if (!s.directBaseUrl || !s.directApiKey) throw new Error('内置模型未配置：请在设置里填接口地址与密钥');
+        const useModel = model || s.directModel;
+        if (!useModel) throw new Error('内置模型未配置：请在设置里选一个模型');
         const ac = new AbortController();
+        const onAbort = () => ac.abort();
+        signal?.addEventListener('abort', onAbort, { once: true });
         const timer = setTimeout(() => ac.abort(), s.commandTimeoutMs || 120_000);
         try {
+          const messages: Array<{ role: string; content: string }> = [];
+          if (system?.trim()) messages.push({ role: 'system', content: system });
+          messages.push({ role: 'user', content: prompt });
           const res = await fetch(`${s.directBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
             method: 'POST',
             signal: ac.signal,
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.directApiKey}` },
-            body: JSON.stringify({ model: s.directModel, messages: [{ role: 'user', content: prompt }] }),
+            body: JSON.stringify({
+              model: useModel,
+              messages,
+              ...(temperature !== undefined ? { temperature } : {}),
+            }),
           });
           if (!res.ok) throw new Error(`模型接口失败 HTTP ${res.status}：${(await res.text()).slice(0, 200)}`);
           const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
@@ -342,6 +353,7 @@ export class Studio {
           throw e instanceof Error ? e : new Error(String(e));
         } finally {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
         }
       },
       writeOutput: (target, text) => {
@@ -350,6 +362,34 @@ export class Studio {
         fs.writeFileSync(abs, text, 'utf8');
         return abs;
       },
+      // 人工确认节点：挂到现有审批/提问上，老板在界面上答完才继续
+      askHuman: async (req) => {
+        const agentId = req.agentId || this.agents.list()[0]?.id;
+        if (!agentId) throw new Error('没有可用的助手来处理人工确认');
+        const answers = await this.attention.requestInput(
+          agentId,
+          'workflow',
+          [
+            {
+              id: `wf-${Date.now().toString(36)}`,
+              header: req.title.slice(0, 40),
+              question: req.question.slice(0, 4000),
+              options: req.options?.length ? req.options.map((label) => ({ label })) : null,
+            },
+          ],
+          false,
+        );
+        if (!answers) return null;
+        const first = Object.values(answers)[0];
+        return first?.join('、') ?? null;
+      },
+      // 知识库检索节点：用助手自己工作区的知识库（不接外部向量库）
+      searchKnowledge: (agentId, query, topK) => {
+        const a = this.agents.get(agentId);
+        if (!a) return [];
+        return this.kb.search(a.workspacePath, query, topK).map((h) => ({ title: h.title, body: h.body, score: h.score }));
+      },
+      defaultAgentId: () => this.agents.list()[0]?.id,
     });
     this.transfers = new Transfers(this.paths.transfersRoot, this.db);
     this.automation = new AutomationServer({
@@ -1466,15 +1506,31 @@ export class Studio {
         this.workflows.remove(asString(args[0], 200));
         return this.workflows.list();
       }
-      case 'workflows.run':
-        return this.workflows.run(asString(args[0], 200));
+      case 'workflows.run': {
+        const id = asString(args[0], 200);
+        const inputs = args[1] && typeof args[1] === 'object' ? (args[1] as Record<string, unknown>) : undefined;
+        return this.workflows.run(id, inputs, (e) => {
+          if (e.type === 'run-end') {
+            this.bus.emit({ type: 'workflow-run', workflowId: id, runId: e.runId, event: 'run-end', run: e.run });
+            return;
+          }
+          this.bus.emit({
+            type: 'workflow-run',
+            workflowId: id,
+            runId: e.runId,
+            event: e.type,
+            nodeId: e.nodeId,
+            step: e.type === 'node-end' ? e.step : undefined,
+          });
+        });
+      }
       case 'workflows.runs':
         return this.workflows.runs(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 20);
       case 'workflows.templates':
         return this.plugins.workflowTemplates();
       case 'workflows.instantiate': {
         const tpl = this.plugins.workflowTemplate(asString(args[0], 200), typeof args[1] === 'number' ? args[1] : 0);
-        return this.workflows.create({ title: tpl.title, nodes: tpl.nodes, edges: tpl.edges });
+        return this.workflows.create({ title: tpl.title, description: tpl.description, nodes: tpl.nodes, edges: tpl.edges });
       }
       case 'usage.overview':
         return this.usage.overview(typeof args[0] === 'number' ? args[0] : 14);

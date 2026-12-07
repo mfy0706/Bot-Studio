@@ -618,7 +618,7 @@ test('任务：成员为空、文件夹不存在、负责人不是成员，都�
   await assert.rejects(() => studio.handle('channels.update', [ch.id, { leadAgentId: b.id }]), /负责人必须是任务成员/);
 });
 
-test('工作流：文本→输出 真写文件；LLM 节点真调模型；有环/未接入节点明确报错', async (t) => {
+test('工作流：模板→结束 真写文件；LLM 节点真调模型；有环/未知节点明确报错', async (t) => {
   const { studio, dataDir } = await makeStudio(t, [
     // 假模型：对 LLM 节点返回固定文本（工作流调用只有 user 消息，按顺序取脚本）
     () => ({ content: '这是模型返回的结果。' }),
@@ -627,24 +627,36 @@ test('工作流：文本→输出 真写文件；LLM 节点真调模型；有环
   const wf = (await studio.handle('workflows.create', [{
     title: '简单流程',
     nodes: [
-      { id: 'a', kind: 'text', x: 0, y: 0, fields: { text: '你好工作流' } },
-      { id: 'b', kind: 'output', x: 240, y: 0, fields: { path: 'demo/out.md' } },
+      { id: 'a', kind: 'template', x: 0, y: 0, data: { template: '你好工作流' } },
+      {
+        id: 'b',
+        kind: 'end',
+        x: 240,
+        y: 0,
+        data: { endOutputs: [{ name: 'text', value: '{{#a.text#}}' }], path: 'demo/out.md' },
+      },
     ],
     edges: [{ id: 'e1', from: 'a', to: 'b' }],
   }])) as { id: string };
   const run = (await studio.handle('workflows.run', [wf.id])) as { status: string; steps: Array<{ status: string; output?: string; error?: string }> };
   assert.equal(run.status, 'completed', `运行应成功：${JSON.stringify(run.steps)}`);
   const file = path.join(dataDir, 'shared', 'workflows', 'demo', 'out.md');
-  assert.ok(fs.existsSync(file), '输出节点应真的写文件');
+  assert.ok(fs.existsSync(file), '结束节点应真的写文件');
   assert.match(fs.readFileSync(file, 'utf8'), /你好工作流/);
 
   // LLM 节点：真调模型（假服务）
   const wf2 = (await studio.handle('workflows.create', [{
     title: '带模型',
     nodes: [
-      { id: 'a', kind: 'text', x: 0, y: 0, fields: { text: '请总结' } },
-      { id: 'b', kind: 'llm', x: 200, y: 0, fields: { prompt: '请用一句话回答' } },
-      { id: 'c', kind: 'output', x: 400, y: 0, fields: { path: 'demo/llm.md' } },
+      { id: 'a', kind: 'template', x: 0, y: 0, data: { template: '请总结' } },
+      { id: 'b', kind: 'llm', x: 200, y: 0, data: { prompt: '请用一句话回答：{{#a.text#}}' } },
+      {
+        id: 'c',
+        kind: 'end',
+        x: 400,
+        y: 0,
+        data: { endOutputs: [{ name: 'text', value: '{{#b.text#}}' }], path: 'demo/llm.md' },
+      },
     ],
     edges: [{ id: 'e1', from: 'a', to: 'b' }, { id: 'e2', from: 'b', to: 'c' }],
   }])) as { id: string };
@@ -652,23 +664,28 @@ test('工作流：文本→输出 真写文件；LLM 节点真调模型；有环
   assert.equal(run2.status, 'completed', JSON.stringify(run2.steps));
   assert.match(fs.readFileSync(path.join(dataDir, 'shared', 'workflows', 'demo', 'llm.md'), 'utf8'), /模型返回的结果/);
 
-  // 环
+  // 环：运行结果里明确失败，不静默
   const wf3 = (await studio.handle('workflows.create', [{
     title: '环',
-    nodes: [{ id: 'a', kind: 'text', x: 0, y: 0, fields: { text: 'a' } }, { id: 'b', kind: 'text', x: 100, y: 0, fields: { text: 'b' } }],
+    nodes: [
+      { id: 'a', kind: 'template', x: 0, y: 0, data: { template: 'a' } },
+      { id: 'b', kind: 'template', x: 100, y: 0, data: { template: 'b' } },
+    ],
     edges: [{ id: 'e1', from: 'a', to: 'b' }, { id: 'e2', from: 'b', to: 'a' }],
   }])) as { id: string };
-  await assert.rejects(() => studio.handle('workflows.run', [wf3.id]), /有环/);
+  const run3 = (await studio.handle('workflows.run', [wf3.id])) as { status: string; error?: string };
+  assert.equal(run3.status, 'failed');
+  assert.match(run3.error ?? '', /有环/);
 
-  // 未接入的节点类型要如实失败
-  const wf4 = (await studio.handle('workflows.create', [{
-    title: '智能体',
-    nodes: [{ id: 'a', kind: 'trigger', x: 0, y: 0, fields: {} }, { id: 'b', kind: 'agent', x: 200, y: 0, fields: {} }],
-    edges: [{ id: 'e1', from: 'a', to: 'b' }],
-  }])) as { id: string };
-  const run4 = (await studio.handle('workflows.run', [wf4.id])) as { status: string; error?: string };
-  assert.equal(run4.status, 'failed');
-  assert.match(run4.error ?? '', /暂未接入/);
+  // 不认识的节点类型：建的时候就挡掉，别等到运行
+  await assert.rejects(
+    () => studio.handle('workflows.create', [{
+      title: '旧节点',
+      nodes: [{ id: 'a', kind: 'agent', x: 0, y: 0, data: {} }],
+      edges: [],
+    }]),
+    /未知节点类型/,
+  );
 });
 
 test('日程：运行一次会落记录并回填备注；日历里同时有已运行和下一次计划', async (t) => {
@@ -823,15 +840,15 @@ test('工作流插件：game-studio 提供模板，客户可一键新建并运�
   const tpls = (await studio.handle('workflows.templates')) as Array<{ pluginId: string; index: number; title: string; nodeCount: number }>;
   const game = tpls.find((x) => x.pluginId === 'game-studio');
   assert.ok(game, '启用后应能看到 game-studio 提供的工作流模板');
-  assert.equal(game!.nodeCount, 13, '12 个阶段 + 1 个输出节点');
+  assert.equal(game!.nodeCount, 14, '12 个阶段 + 1 个汇总 + 1 个结束节点');
 
   const wf = (await studio.handle('workflows.instantiate', ['game-studio', game!.index])) as { id: string; nodes: unknown[]; edges: unknown[] };
-  assert.equal(wf.nodes.length, 13);
-  assert.equal(wf.edges.length, 12);
+  assert.equal(wf.nodes.length, 14);
+  assert.equal(wf.edges.length, 13);
 
   const run = (await studio.handle('workflows.run', [wf.id])) as { status: string; steps: unknown[]; error?: string };
   assert.equal(run.status, 'completed', `应能跑完：${run.error ?? ''}`);
-  assert.equal(run.steps.length, 13);
+  assert.equal(run.steps.length, 14);
   const file = path.join(dataDir, 'shared', 'workflows', 'games', 'plan.md');
   assert.ok(fs.existsSync(file), '最后一个节点应把整条计划写到文件');
   assert.match(fs.readFileSync(file, 'utf8'), /阶段 1 · 立项澄清/);
@@ -913,12 +930,12 @@ test('工作流：助手给的「目标+步骤」能摊成只有可运行节点�
     goal: '汇总今天的行业新闻',
     steps: [{ title: '收集', prompt: '收集 5 条新闻' }, { prompt: '整理成 3 段' }],
   });
-  assert.deepEqual(g.nodes.map((n) => n.kind), ['prompt', 'llm', 'llm', 'output']);
-  // 输出节点要把所有步骤的结果拼在一起，不能只写最后一步
-  assert.equal(g.edges.filter((e) => e.to === 'out').length, 2);
+  assert.deepEqual(g.nodes.map((n) => n.kind), ['start', 'llm', 'llm', 'end']);
+  // 结束节点在最后一步之后；整条线是串起来的
+  assert.equal(g.edges.filter((e) => e.to === 'end').length, 1);
   assert.equal(g.edges.filter((e) => e.to === 's2').length, 1, '步骤之间要串起来，后一步吃前一步');
-  const out = g.nodes.find((n) => n.id === 'out');
-  assert.equal(out?.fields.path, '每日简报.md');
+  const out = g.nodes.find((n) => n.id === 'end');
+  assert.equal(out?.data.path, '每日简报.md');
   assert.throws(() => pipelineGraph({ name: '空', steps: [{ title: 'x', prompt: '   ' }] }), /至少要有一个/);
 
   // 画布要能被还原成规格，助手才能「先看现状再改」
@@ -928,7 +945,7 @@ test('工作流：助手给的「目标+步骤」能摊成只有可运行节点�
   assert.deepEqual(spec?.steps.map((s) => s.prompt), ['收集 5 条新闻', '整理成 3 段']);
   assert.equal(spec?.output, '每日简报.md');
   // 画布里有别的节点（手工画的）就不硬改
-  assert.equal(pipelineSpecOf({ ...wf, nodes: [...g.nodes, { id: 'n1', kind: 'note', x: 0, y: 0, fields: { text: 'hi' } }] }), null);
+  assert.equal(pipelineSpecOf({ ...wf, nodes: [...g.nodes, { id: 'n1', kind: 'note', x: 0, y: 0, data: { text: 'hi' } }] }), null);
 });
 
 test('用量落库：一轮的 prompt/completion tokens 记到助手与模型上，能被总览聚合', async (t) => {

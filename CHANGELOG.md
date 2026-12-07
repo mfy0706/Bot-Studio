@@ -10,6 +10,67 @@
 
 ---
 
+## v0.3.0 · 2026-12-07 · 工作流重做：对齐 Dify 的节点模型与执行引擎
+
+### 需求
+
+- 老板要求把工作流做成 Dify 那样全面，并且「保证能执行」。
+- 已确认的取舍：不做 `http` 节点（工作流本地执行，不需要公网访问）；代码节点用 Node 沙箱；
+  人工确认接现有审批；知识检索用助手自己的工作区知识库。
+
+### 改动
+
+- **数据模型**（`src/shared/types.ts`）：`WorkflowNode` 改为 `{ id, kind, x, y, title?, desc?, data }`；
+  新增 `WorkflowNodeData`（起点变量、提示词、代码、分支条件、聚合变量、结束输出…）；
+  `WorkflowEdge` 加 `sourceHandle`（条件分支端口）；`Workflow` 加 `description` / `agentId`；
+  `WorkflowRunStep` 加 `branch` / `input`；`WorkflowRun` 加 `inputs` / `outputs` / `finishedAt` / `ms`。
+- **节点类型**：`start / llm / code / if-else / template / variable-aggregator / human-input / knowledge-retrieval / end`，
+  外加画布装饰 `note / text / shape`（不参与执行）。旧的 `trigger/prompt/agent/image/condition/approval/output` 移除。
+- **执行引擎**（新增 `src/backend/workflow/engine.ts`）：
+  - 变量池 + `{{#节点id.变量#}}` 渲染；整串是一个引用时保留原类型。
+  - 条件节点按分支端口激活下游；没被激活的节点标 `skipped` 并继续，不误跑另一条分支。
+  - 每节点超时、失败重试（≤3）、出错策略 `terminate` / `continue`；整图步数上限 300 防死循环；有环明确报错。
+  - `code` 节点用 `node:vm`：没有 `require` / `process` / 网络；`codeGeneration.strings=false` 禁掉 `eval` 与 `Function`；
+    死循环按超时强杀（有测试覆盖）。
+  - `human-input` 接 `Attention`（现有审批/提问）；`knowledge-retrieval` 接助手知识库（`KnowledgeBase.search`）。
+- **存储**（`db.ts`）：`workflows` 加 `description` / `agent_id`，`workflow_runs` 加 `inputs` / `outputs` / `finished_at` / `ms`，
+  老库自动 `ALTER TABLE` 迁移。旧类型节点在读取时被过滤，界面不会因为不认识 `kind` 崩掉。
+- **界面**（`WorkflowPage.tsx`）：
+  - 左侧节点库面板（输入输出 / 模型 / 逻辑 / 数据 / 画布五组）。
+  - 右侧属性面板按节点类型给表单：起点变量、系统提示词+提示词、代码+输入输出、分支条件编辑器、
+    模板、聚合变量、人工确认、知识检索、结束输出与写文件、出错策略/超时/重试。
+  - 文末「插入变量」下拉按上游节点自动列出 `{{#节点.变量#}}`，插入到光标处。
+  - 条件节点画两个出口端口（分支 + 否则），连线记录 `sourceHandle`。
+  - 调试面板：按起点变量填输入 → 运行 → 逐节点显示状态（含实时进度事件）、输入快照、输出、端口、耗时、失败原因；
+    可回看历史运行。
+- **插件模板**：`game-studio` 的 12 阶段工作流迁移到新模型（12 个模板节点 + 1 个变量聚合 + 1 个结束节点写 `games/plan.md`）。
+- **助手工具**：`create_workflow` / `update_workflow` 摊出来的画布改为「开始 → 各步 LLM → 结束」，
+  `pipelineSpecOf` 仍能还原成步骤文案（自动拼进去的上下文会剥掉）。
+
+### 验证
+
+- `npx tsc -p tsconfig.node.json --noEmit` 通过；`tsc -p tsconfig.renderer.json --noEmit` 通过。
+- `npm test` 76 项全部通过。新增 `workflowEngine.test.ts` 5 项：分支裁剪与 skipped、变量渲染、必填输入、
+  代码沙箱（无 process/require、eval/Function 被禁、死循环超时）、`continue` 策略、有环、人工确认、知识检索。
+- 端到端：模板→结束真写文件；LLM 节点真调模型；game-studio 模板 14 节点跑完并写出 `games/plan.md`。
+- `npm run build` 通过（后端 tsc + 前端 vite）。
+- **未验证**：Electron 里的人工点测（节点库/拖线/调试面板的实际观感）。需要打开应用手动过一遍。
+
+### 回滚
+
+本次改动尚未提交到 git。回滚：在 `studio/` 下 `git checkout -- src plugins`，
+或按文件从 git HEAD 取回：`src/shared/types.ts`、`src/backend/{workflows,db,studio,studio.test}.ts`、
+`src/renderer/{components/WorkflowPage.tsx,styles.css}`、`plugins/game-studio/plugin.json`；
+再删掉新增的 `src/backend/workflow/` 与 `src/backend/workflowEngine.test.ts`。
+
+### 没做
+
+- 迭代/循环节点、参数提取、问题分类、工具节点、触发型节点（webhook/schedule）、HTTP 节点（老板明确不做）。
+- 旧「游戏工作」工作流没有在库里删除：删除要改用户数据目录的 SQLite，而当时 Bot Studio 正在运行
+  （4 个进程），不在运行中改库。新版读取时会过滤掉旧类型节点，不会崩；需要时在界面上点删除即可。
+
+---
+
 ---
 
 ## v0.2.22 · 2026-12-07 · 插件按业务分类，安装范围说清楚

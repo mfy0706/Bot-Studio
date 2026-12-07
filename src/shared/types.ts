@@ -723,7 +723,9 @@ export type StudioEvent =
   | { type: 'channel-message'; channelId: string; message: ChannelMessage }
   | { type: 'routines-changed'; agentId: string; routines: Routine[] }
   | { type: 'threads-changed'; agentId: string; threads: Thread[] }
-  | { type: 'terminal-output'; agentId: string; runId: string; chunk: string; done: boolean };
+  | { type: 'terminal-output'; agentId: string; runId: string; chunk: string; done: boolean }
+  /** 工作流运行进度：逐节点开始/结束，最后一条带完整 run */
+  | { type: 'workflow-run'; workflowId: string; runId: string; event: 'node-start' | 'node-end' | 'run-end'; nodeId?: string; step?: WorkflowRunStep; run?: WorkflowRun };
 
 export interface PipelineView {
   outcome: string;
@@ -885,8 +887,111 @@ export interface LibraryQuery {
   limit?: number;
 }
 
-// ===== 工作流（画布）：节点 + 连线，按拓扑顺序执行 =====
-export type WorkflowNodeKind = 'trigger' | 'prompt' | 'llm' | 'agent' | 'image' | 'condition' | 'approval' | 'output' | 'note' | 'text' | 'shape';
+// ===== 工作流（画布）：节点 + 连线，变量池驱动执行 =====
+// 模型对齐 Dify：节点带 data（配置）、边带 sourceHandle（分支端口）、
+// 变量引用写 {{#节点id.变量#}}，条件节点按分支激活下游，没被激活的节点标 skipped。
+export type WorkflowNodeKind =
+  | 'start'
+  | 'llm'
+  | 'code'
+  | 'if-else'
+  | 'template'
+  | 'variable-aggregator'
+  | 'human-input'
+  | 'knowledge-retrieval'
+  | 'end'
+  // 画布装饰：不参与执行
+  | 'note'
+  | 'text'
+  | 'shape';
+
+export type WorkflowValueType = 'string' | 'number' | 'boolean' | 'object' | 'array';
+
+/** 起点输入 / 代码节点输入输出的声明 */
+export interface WorkflowVariable {
+  name: string;
+  type?: WorkflowValueType;
+  /** 给界面上的人看的名字 */
+  label?: string;
+  required?: boolean;
+  /** 默认值（字符串，运行时按 type 转换） */
+  default?: string;
+  /** 这个变量从哪个引用取值，如 {{#s1.text#}}（代码节点的输入用） */
+  source?: string;
+  description?: string;
+}
+
+export type WorkflowConditionOp =
+  | 'eq'
+  | 'neq'
+  | 'contains'
+  | 'not-contains'
+  | 'starts-with'
+  | 'ends-with'
+  | 'empty'
+  | 'not-empty'
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'is'
+  | 'is-not';
+
+export interface WorkflowCondition {
+  left: string;
+  op: WorkflowConditionOp;
+  right?: string;
+}
+
+export interface WorkflowBranch {
+  id: string;
+  label?: string;
+  logic?: 'and' | 'or';
+  conditions: WorkflowCondition[];
+}
+
+/** 节点配置：按 kind 用其中一部分字段 */
+export interface WorkflowNodeData {
+  /** start：起点声明的输入变量 */
+  inputs?: WorkflowVariable[];
+  /** llm */
+  prompt?: string;
+  system?: string;
+  model?: string;
+  temperature?: number;
+  /** code：在 node:vm 沙箱里跑，必须 return 一个对象 */
+  code?: string;
+  codeInputs?: WorkflowVariable[];
+  codeOutputs?: WorkflowVariable[];
+  /** if-else：每个分支一组条件；都不满足走 else 端口 */
+  branches?: WorkflowBranch[];
+  /** template */
+  template?: string;
+  /** variable-aggregator：要拼起来的变量引用，如 {{#s1.text#}} */
+  aggregate?: string[];
+  separator?: string;
+  /** human-input */
+  ask?: string;
+  formType?: 'text' | 'approve';
+  /** knowledge-retrieval / human-input 用哪位助手的知识库 / 待办 */
+  agentId?: string;
+  query?: string;
+  topK?: number;
+  scoreThreshold?: number;
+  /** end：对外输出哪些变量；path 非空时同时写文件 */
+  endOutputs?: Array<{ name: string; value: string }>;
+  path?: string;
+  /** 出错策略：terminate=停下（默认）；continue=记下错误继续跑别的分支 */
+  errorStrategy?: 'terminate' | 'continue';
+  /** 单节点超时（秒） */
+  timeoutSec?: number;
+  /** 失败重试次数 */
+  retry?: number;
+  /** 装饰节点 */
+  text?: string;
+  color?: string;
+  shape?: 'rect' | 'ellipse';
+}
 
 /** 画布上的自由绘制笔迹 */
 export interface WorkflowStroke {
@@ -902,19 +1007,24 @@ export interface WorkflowNode {
   x: number;
   y: number;
   title?: string;
-  /** 各节点的字段：text/prompt/model/agentId/path/contains/note */
-  fields: Record<string, string>;
+  desc?: string;
+  data: WorkflowNodeData;
 }
 
 export interface WorkflowEdge {
   id: string;
   from: string;
   to: string;
+  /** 分支端口：if-else 节点用分支 id；其它节点留空 */
+  sourceHandle?: string;
 }
 
 export interface Workflow {
   id: string;
   title: string;
+  description?: string;
+  /** 默认用哪位助手的知识库（knowledge-retrieval 节点没单独指定时用它） */
+  agentId?: string;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   strokes: WorkflowStroke[];
@@ -927,6 +1037,10 @@ export interface WorkflowRunStep {
   kind: string;
   status: 'ok' | 'error' | 'skipped';
   title?: string;
+  /** if-else 走了哪个端口 */
+  branch?: string;
+  /** 节点拿到的输入快照（给调试面板看） */
+  input?: string;
   output?: string;
   error?: string;
   ms: number;
@@ -936,9 +1050,15 @@ export interface WorkflowRun {
   id: string;
   workflowId: string;
   status: 'completed' | 'failed';
+  /** 起点输入 */
+  inputs?: Record<string, unknown>;
+  /** end 节点产出的结构化结果 */
+  outputs?: Record<string, unknown>;
   steps: WorkflowRunStep[];
   error?: string;
   startedAt: string;
+  finishedAt?: string;
+  ms?: number;
 }
 
 // ===== 助手模板 =====

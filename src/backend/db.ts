@@ -164,6 +164,8 @@ CREATE TABLE IF NOT EXISTS agent_groups (
 CREATE TABLE IF NOT EXISTS workflows (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
+  description TEXT,
+  agent_id TEXT,
   nodes TEXT NOT NULL,
   edges TEXT NOT NULL,
   strokes TEXT NOT NULL DEFAULT '[]',
@@ -176,8 +178,12 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
   workflow_id TEXT NOT NULL,
   status TEXT NOT NULL,
   steps TEXT NOT NULL,
+  inputs TEXT,
+  outputs TEXT,
   error TEXT,
-  started_at TEXT NOT NULL
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS workflow_runs_wf ON workflow_runs(workflow_id, started_at DESC);
 
@@ -225,6 +231,15 @@ export class Db {
     // 增量迁移：老库没有 title 列（线程标题）时补上
     const cols = this.sqlite.prepare('PRAGMA table_info(threads)').all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === 'title')) this.sqlite.exec('ALTER TABLE threads ADD COLUMN title TEXT');
+    // 工作流：新增说明/默认助手；运行记录补输入、产出与耗时
+    const wfCols = this.sqlite.prepare('PRAGMA table_info(workflows)').all() as Array<{ name: string }>;
+    if (!wfCols.some((c) => c.name === 'description')) this.sqlite.exec('ALTER TABLE workflows ADD COLUMN description TEXT');
+    if (!wfCols.some((c) => c.name === 'agent_id')) this.sqlite.exec('ALTER TABLE workflows ADD COLUMN agent_id TEXT');
+    const runCols = this.sqlite.prepare('PRAGMA table_info(workflow_runs)').all() as Array<{ name: string }>;
+    if (!runCols.some((c) => c.name === 'inputs')) this.sqlite.exec('ALTER TABLE workflow_runs ADD COLUMN inputs TEXT');
+    if (!runCols.some((c) => c.name === 'outputs')) this.sqlite.exec('ALTER TABLE workflow_runs ADD COLUMN outputs TEXT');
+    if (!runCols.some((c) => c.name === 'finished_at')) this.sqlite.exec('ALTER TABLE workflow_runs ADD COLUMN finished_at TEXT');
+    if (!runCols.some((c) => c.name === 'ms')) this.sqlite.exec('ALTER TABLE workflow_runs ADD COLUMN ms INTEGER');
   }
 
   prepare(sql: string): StatementSync {

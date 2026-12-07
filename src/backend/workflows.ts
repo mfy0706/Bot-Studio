@@ -1,13 +1,29 @@
-// 工作流：一张画布图（节点 + 连线），按拓扑顺序执行。
-// 数据模型：节点有类型和字段，边有方向；执行是逐节点传值。
-// 这一版真实能跑的节点：文本/提示词/LLM/输出/便签；其余类型（智能体/图片/条件/审批）执行时明确报"未接入"，不假装成功。
-import type { Workflow, WorkflowEdge, WorkflowNode, WorkflowRun, WorkflowRunStep, WorkflowStroke } from '../shared/types.js';
+// 工作流：一张画布图（节点 + 连线），变量池驱动执行（见 workflow/engine.ts）。
+// 节点类型对齐 Dify 的常见集合：开始/LLM/代码/条件分支/模板/变量聚合/人工确认/知识库检索/结束。
+// 运行结果逐步落库（每步的输入快照、输出、耗时、失败原因），不假装成功。
+import type {
+  Workflow,
+  WorkflowBranch,
+  WorkflowCondition,
+  WorkflowEdge,
+  WorkflowNode,
+  WorkflowNodeData,
+  WorkflowNodeKind,
+  WorkflowRun,
+  WorkflowRunStep,
+  WorkflowStroke,
+  WorkflowValueType,
+  WorkflowVariable,
+} from '../shared/types.js';
 import { asOptionalString, asString } from '../shared/utils.js';
 import type { Db } from './db.js';
+import { executeWorkflow, type WorkflowEngineDeps, type WorkflowRunEvent } from './workflow/engine.js';
 
 interface WorkflowRow {
   id: string;
   title: string;
+  description: string | null;
+  agent_id: string | null;
   nodes: string;
   edges: string;
   strokes: string;
@@ -20,20 +36,49 @@ interface RunRow {
   workflow_id: string;
   status: string;
   steps: string;
+  inputs: string | null;
+  outputs: string | null;
   error: string | null;
   started_at: string;
+  finished_at: string | null;
+  ms: number | null;
 }
 
-const KINDS = new Set(['trigger', 'prompt', 'llm', 'agent', 'image', 'condition', 'approval', 'output', 'note', 'text', 'shape']);const RUNNABLE = new Set(['trigger', 'prompt', 'llm', 'output', 'note', 'text']);
+const KINDS = new Set<string>([
+  'start',
+  'llm',
+  'code',
+  'if-else',
+  'template',
+  'variable-aggregator',
+  'human-input',
+  'knowledge-retrieval',
+  'end',
+  'note',
+  'text',
+  'shape',
+]);
+const VALUE_TYPES = new Set<string>(['string', 'number', 'boolean', 'object', 'array']);
+const CONDITION_OPS = new Set<string>([
+  'eq',
+  'neq',
+  'contains',
+  'not-contains',
+  'starts-with',
+  'ends-with',
+  'empty',
+  'not-empty',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'is',
+  'is-not',
+]);
 const MAX_NODES = 200;
-const MAX_OUTPUT = 20_000;
 
-export interface WorkflowDeps {
+export interface WorkflowDeps extends WorkflowEngineDeps {
   db: Db;
-  /** 调一次模型（内置 agent 的接口）；未配置时抛明确错误 */
-  complete: (prompt: string) => Promise<string>;
-  /** 把结果写到文件（相对助手工作区或绝对路径），返回写入位置 */
-  writeOutput: (target: string, text: string) => string;
 }
 
 /** 助手建工作流时给的「人话规格」：目标 + 若干步骤 + 输出文件 */
@@ -46,70 +91,91 @@ export interface PipelineSpec {
 
 /**
  * 把「目标 + 步骤」摊成一张可运行的画布：
- *   目标(prompt) → 第1步(llm) → 第2步(llm) → … → 输出(output)
- * 每个步骤同时连到输出节点，所以输出文件里是各步结果拼起来的全文。
- * 只用了这一版真能跑的类型（prompt/llm/output），不生成"未接入"的节点。
+ *   开始 → 第1步(llm) → 第2步(llm) → … → 结束(写文件)
+ * 每一步都能用 {{#上一步.text#}} 拿到上一步结果，助手改起来也直观。
  */
 export function pipelineGraph(spec: PipelineSpec): { nodes: WorkflowNode[]; edges: WorkflowEdge[] } {
   const steps = (spec.steps ?? [])
     .filter((s) => s && typeof s.prompt === 'string' && s.prompt.trim())
     .slice(0, 12);
   if (!steps.length) throw new Error('工作流至少要有一个有内容的步骤');
+  const goal = (spec.goal ?? '').trim();
   const nodes: WorkflowNode[] = [];
   const edges: WorkflowEdge[] = [];
-  let prev: string | null = null;
-  let col = 0;
-  if (spec.goal && spec.goal.trim()) {
-    nodes.push({ id: 'goal', kind: 'prompt', x: 40, y: 40, title: '目标', fields: { text: spec.goal.trim() } });
-    prev = 'goal';
-    col = 1;
-  }
+
+  nodes.push({
+    id: 'start',
+    kind: 'start',
+    x: 40,
+    y: 40,
+    title: '开始',
+    data: {
+      inputs: goal ? [{ name: 'goal', type: 'string', label: '目标', default: goal }] : [],
+    },
+  });
+
+  let prev = 'start';
   const stepIds: string[] = [];
   steps.forEach((s, idx) => {
     const id = `s${idx + 1}`;
+    const parts = [s.prompt.trim()];
+    if (goal) parts.push(`目标：{{#start.goal#}}`);
+    if (prev !== 'start') parts.push(`上一步结果：\n{{#${prev}.text#}}`);
     nodes.push({
       id,
       kind: 'llm',
-      x: 40 + (col + idx) * 220,
+      x: 40 + (idx + 1) * 240,
       y: 40,
       title: (s.title ?? '').slice(0, 60) || `第 ${idx + 1} 步`,
-      fields: { prompt: s.prompt },
+      data: { prompt: parts.join('\n\n') },
     });
-    if (prev) edges.push({ id: `e-${prev}-${id}`, from: prev, to: id });
+    edges.push({ id: `e-${prev}-${id}`, from: prev, to: id });
     prev = id;
     stepIds.push(id);
   });
+
   nodes.push({
-    id: 'out',
-    kind: 'output',
-    x: 40 + (col + steps.length) * 220,
+    id: 'end',
+    kind: 'end',
+    x: 40 + (steps.length + 1) * 240,
     y: 40,
     title: '输出',
-    fields: { path: (spec.output ?? '').trim() || `${(spec.name || '工作流').replace(/[\\/:*?"<>|]/g, '-')}.md` },
+    data: {
+      endOutputs: stepIds.map((sid, i) => ({ name: `step${i + 1}`, value: `{{#${sid}.text#}}` })),
+      path: (spec.output ?? '').trim() || `${(spec.name || '工作流').replace(/[\\/:*?"<>|]/g, '-')}.md`,
+    },
   });
-  for (const sid of stepIds) edges.push({ id: `e-${sid}-out`, from: sid, to: 'out' });
+  edges.push({ id: `e-${prev}-end`, from: prev, to: 'end' });
   return { nodes, edges };
 }
 
 /**
- * 反过来：如果这张画布是 pipelineGraph 摊出来的（目标 → s1..sN → out），把它还原成规格，
+ * 反过来：如果这张画布是 pipelineGraph 摊出来的（开始 → s1..sN → 结束），把它还原成规格，
  * 助手才能「看一下现状再改」。界面上手工画的复杂画布会返回 null，不硬改别人的图。
  */
 export function pipelineSpecOf(wf: Workflow): PipelineSpec | null {
   const nodes = wf.nodes;
   if (!nodes.length) return null;
-  if (!nodes.every((n) => n.kind === 'prompt' || n.kind === 'llm' || n.kind === 'output')) return null;
-  const out = nodes.find((n) => n.kind === 'output');
+  if (!nodes.every((n) => n.kind === 'start' || n.kind === 'llm' || n.kind === 'end')) return null;
+  const start = nodes.find((n) => n.kind === 'start');
+  const end = nodes.find((n) => n.kind === 'end');
   const llms = nodes.filter((n) => n.kind === 'llm').sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
-  if (!out || !llms.length) return null;
+  if (!end || !llms.length) return null;
   if (!llms.every((n, i) => n.id === `s${i + 1}`)) return null;
-  const goalNode = nodes.find((n) => n.kind === 'prompt');
   return {
     name: wf.title,
-    goal: goalNode?.fields.text,
-    steps: llms.map((n) => ({ title: n.title, prompt: n.fields.prompt ?? '' })),
-    output: out.fields.path,
+    goal: (start?.data.inputs ?? []).find((v) => v.name === 'goal')?.default,
+    steps: llms.map((n) => ({ title: n.title, prompt: stripInjected(n.data.prompt ?? '') })),
+    output: end.data.path,
   };
+}
+
+/** 去掉 pipelineGraph 自动拼进去的上下文段落，还原成助手看到的步骤文案 */
+function stripInjected(prompt: string): string {
+  return prompt
+    .replace(/\s*目标：\{\{#start\.goal#\}\}/g, '')
+    .replace(/\s*上一步结果：\s*\{\{#s\d+\.text#\}\}/g, '')
+    .trim();
 }
 
 export class Workflows {
@@ -132,9 +198,11 @@ export class Workflows {
     const nodes = parseNodes(input.nodes);
     const edges = parseEdges(input.edges, nodes);
     const strokes = safeStrokes(JSON.stringify(input.strokes ?? []));
+    const description = asOptionalString(input.description, 500) ?? null;
+    const agentId = asOptionalString(input.agentId, 80) ?? null;
     this.deps.db.run(
-      'INSERT INTO workflows (id, title, nodes, edges, strokes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      id, title, JSON.stringify(nodes), JSON.stringify(edges), JSON.stringify(strokes), at, at,
+      'INSERT INTO workflows (id, title, description, agent_id, nodes, edges, strokes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      id, title, description, agentId, JSON.stringify(nodes), JSON.stringify(edges), JSON.stringify(strokes), at, at,
     );
     return this.get(id);
   }
@@ -142,12 +210,14 @@ export class Workflows {
   save(id: string, patch: Record<string, unknown>): Workflow {
     const cur = this.get(id);
     const title = patch.title !== undefined ? asString(patch.title, 160).trim() || cur.title : cur.title;
+    const description = patch.description !== undefined ? (asOptionalString(patch.description, 500) ?? null) : (cur.description ?? null);
+    const agentId = patch.agentId !== undefined ? (asOptionalString(patch.agentId, 80) ?? null) : (cur.agentId ?? null);
     const nodes = patch.nodes !== undefined ? parseNodes(patch.nodes) : cur.nodes;
     const edges = patch.edges !== undefined ? parseEdges(patch.edges, nodes) : cur.edges;
     const strokes = patch.strokes !== undefined ? safeStrokes(JSON.stringify(patch.strokes)) : cur.strokes;
     this.deps.db.run(
-      'UPDATE workflows SET title = ?, nodes = ?, edges = ?, strokes = ?, updated_at = ? WHERE id = ?',
-      title, JSON.stringify(nodes), JSON.stringify(edges), JSON.stringify(strokes), new Date().toISOString(), id,
+      'UPDATE workflows SET title = ?, description = ?, agent_id = ?, nodes = ?, edges = ?, strokes = ?, updated_at = ? WHERE id = ?',
+      title, description, agentId, JSON.stringify(nodes), JSON.stringify(edges), JSON.stringify(strokes), new Date().toISOString(), id,
     );
     return this.get(id);
   }
@@ -167,90 +237,30 @@ export class Workflows {
       .map(toRun);
   }
 
-  /**
-   * 运行：按入度为 0 的节点出发、拓扑推进；每个节点拿到"上游输出拼接"作为输入。
-   * 失败时把失败节点和原因原样记进 steps，不吞。
-   */
-  async run(id: string): Promise<WorkflowRun> {
+  /** 运行：按变量池推进；inputs 是起点变量的值（没给就用 start 节点上的默认值） */
+  async run(
+    id: string,
+    inputs?: Record<string, unknown>,
+    onEvent?: (e: WorkflowRunEvent) => void,
+  ): Promise<WorkflowRun> {
     const wf = this.get(id);
-    if (wf.nodes.length === 0) throw new Error('工作流是空的');
-    const order = topoSort(wf);
-    const outputs = new Map<string, string>();
-    const steps: WorkflowRunStep[] = [];
-    const startedAt = new Date().toISOString();
-    let failed: string | undefined;
-
-    for (const node of order) {
-      const t0 = Date.now();
-      const input = wf.edges.filter((e) => e.to === node.id).map((e) => outputs.get(e.from) ?? '').filter(Boolean).join('\n');
-      try {
-        if (!RUNNABLE.has(node.kind)) throw new Error(`节点类型「${kindLabel(node.kind)}」暂未接入（这一版只跑文本/提示词/LLM/输出）`);
-        const out = await this.#runNode(node, input);
-        outputs.set(node.id, out.output);
-        steps.push({ nodeId: node.id, kind: node.kind, status: 'ok', title: node.title, output: clip(out.output), ms: Date.now() - t0 });
-      } catch (e) {
-        const msg = (e as Error).message;
-        failed = msg;
-        steps.push({ nodeId: node.id, kind: node.kind, status: 'error', title: node.title, error: msg, ms: Date.now() - t0 });
-        break;
-      }
-    }
-
-    const run: WorkflowRun = {
-      id: `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      workflowId: id,
-      status: failed ? 'failed' : 'completed',
-      steps,
-      error: failed,
-      startedAt,
-    };
+    if (!wf.nodes.length) throw new Error('工作流是空的');
+    const run = await executeWorkflow(wf, this.deps, { inputs, onEvent });
     this.deps.db.run(
-      'INSERT INTO workflow_runs (id, workflow_id, status, steps, error, started_at) VALUES (?, ?, ?, ?, ?, ?)',
-      run.id, id, run.status, JSON.stringify(run.steps), run.error ?? null, run.startedAt,
+      'INSERT INTO workflow_runs (id, workflow_id, status, steps, inputs, outputs, error, started_at, finished_at, ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      run.id,
+      id,
+      run.status,
+      JSON.stringify(run.steps),
+      JSON.stringify(run.inputs ?? {}),
+      JSON.stringify(run.outputs ?? {}),
+      run.error ?? null,
+      run.startedAt,
+      run.finishedAt ?? null,
+      run.ms ?? null,
     );
     return run;
   }
-
-  async #runNode(node: WorkflowNode, input: string): Promise<{ output: string }> {
-    const f = node.fields ?? {};
-    switch (node.kind) {
-      case 'trigger':
-        return { output: input };
-      case 'text':
-      case 'note':
-        return { output: f.text ?? '' };
-      case 'prompt': {
-        const tpl = f.text ?? '';
-        return { output: tpl.includes('{{input}}') ? tpl.replaceAll('{{input}}', input) : [input, tpl].filter(Boolean).join('\n\n') };
-      }
-      case 'llm': {
-        const ask = [input, f.prompt ?? ''].filter(Boolean).join('\n\n') || '请根据上下文给出结果。';
-        const out = await this.deps.complete(ask);
-        return { output: out };
-      }
-      case 'output': {
-        const target = (f.path ?? '').trim();
-        if (!target) throw new Error('输出节点没有填目标文件');
-        const where = this.deps.writeOutput(target, input);
-        return { output: `已写入 ${where}` };
-      }
-      default:
-        throw new Error(`节点类型「${kindLabel(node.kind)}」暂未接入`);
-    }
-  }
-}
-
-function kindLabel(kind: string): string {
-  return ({
-    agent: '智能体',
-    image: '图片',
-    condition: '条件',
-    approval: '审批',
-  } as Record<string, string>)[kind] ?? kind;
-}
-
-function clip(s: string): string {
-  return s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT)}\n…（已截断）` : s;
 }
 
 function safeStrokes(raw: string | null): WorkflowStroke[] {
@@ -267,11 +277,54 @@ function safeStrokes(raw: string | null): WorkflowStroke[] {
   }
 }
 
-function toWorkflow(r: WorkflowRow): Workflow {  return {
+function toWorkflow(r: WorkflowRow): Workflow {
+  // 老库里的节点类型（trigger/prompt/output…）不在新模型里：读出时直接丢掉，
+  // 免得界面拿到不认识的 kind 崩掉；线也一起过滤掉悬空引用。
+  let nodes: WorkflowNode[] = [];
+  try {
+    const raw = JSON.parse(r.nodes) as unknown;
+    if (Array.isArray(raw)) {
+      nodes = raw
+        .filter((n): n is Record<string, unknown> => Boolean(n) && typeof n === 'object' && KINDS.has(String((n as Record<string, unknown>).kind)))
+        .slice(0, MAX_NODES)
+        .map((n) => ({
+          id: String(n.id ?? ''),
+          kind: String(n.kind) as WorkflowNodeKind,
+          x: Number(n.x) || 0,
+          y: Number(n.y) || 0,
+          title: typeof n.title === 'string' ? n.title : undefined,
+          desc: typeof n.desc === 'string' ? n.desc : undefined,
+          data: (n.data && typeof n.data === 'object' ? n.data : {}) as WorkflowNodeData,
+        }))
+        .filter((n) => n.id);
+    }
+  } catch {
+    nodes = [];
+  }
+  const ids = new Set(nodes.map((n) => n.id));
+  let edges: WorkflowEdge[] = [];
+  try {
+    const raw = JSON.parse(r.edges) as unknown;
+    if (Array.isArray(raw)) {
+      edges = raw
+        .filter((e): e is Record<string, unknown> => Boolean(e) && typeof e === 'object' && ids.has(String((e as Record<string, unknown>).from)) && ids.has(String((e as Record<string, unknown>).to)))
+        .map((e) => ({
+          id: String(e.id ?? `e-${String(e.from)}-${String(e.to)}`),
+          from: String(e.from),
+          to: String(e.to),
+          ...(typeof e.sourceHandle === 'string' && e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
+        }));
+    }
+  } catch {
+    edges = [];
+  }
+  return {
     id: r.id,
     title: r.title,
-    nodes: JSON.parse(r.nodes) as WorkflowNode[],
-    edges: JSON.parse(r.edges) as WorkflowEdge[],
+    description: r.description ?? undefined,
+    agentId: r.agent_id ?? undefined,
+    nodes,
+    edges,
     strokes: safeStrokes(r.strokes),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -284,9 +337,126 @@ function toRun(r: RunRow): WorkflowRun {
     workflowId: r.workflow_id,
     status: r.status === 'completed' ? 'completed' : 'failed',
     steps: JSON.parse(r.steps) as WorkflowRunStep[],
+    inputs: r.inputs ? (JSON.parse(r.inputs) as Record<string, unknown>) : undefined,
+    outputs: r.outputs ? (JSON.parse(r.outputs) as Record<string, unknown>) : undefined,
     error: r.error ?? undefined,
     startedAt: r.started_at,
+    finishedAt: r.finished_at ?? undefined,
+    ms: r.ms ?? undefined,
   };
+}
+
+// ===== 入参校验：界面上手改的 JSON 也要挡在最外层 =====
+
+function str(v: unknown, max: number): string | undefined {
+  return typeof v === 'string' ? v.slice(0, max) : undefined;
+}
+
+function parseVariables(v: unknown, max = 20): WorkflowVariable[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, max).map((raw) => {
+    const o = raw as Record<string, unknown>;
+    const name = asString(o.name ?? '', 40).trim();
+    const type = VALUE_TYPES.has(String(o.type)) ? (String(o.type) as WorkflowValueType) : undefined;
+    return {
+      name,
+      type,
+      label: str(o.label, 60),
+      required: o.required === true,
+      default: str(o.default, 4000),
+      source: str(o.source, 200),
+      description: str(o.description, 200),
+    };
+  }).filter((v2) => v2.name);
+}
+
+function parseConditions(v: unknown): WorkflowCondition[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 10)
+    .map((raw) => {
+      const o = raw as Record<string, unknown>;
+      const op = CONDITION_OPS.has(String(o.op)) ? (String(o.op) as WorkflowCondition['op']) : 'eq';
+      return { left: str(o.left, 4000) ?? '', op, right: str(o.right, 4000) };
+    })
+    .filter((c) => c.left !== '');
+}
+
+function parseBranches(v: unknown): WorkflowBranch[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 8).map((raw, i) => {
+    const o = raw as Record<string, unknown>;
+    return {
+      id: asString(o.id ?? '', 40).trim() || `b${i + 1}`,
+      label: str(o.label, 60),
+      logic: o.logic === 'or' ? 'or' : 'and',
+      conditions: parseConditions(o.conditions),
+    };
+  });
+}
+
+function parseData(v: unknown): WorkflowNodeData {
+  if (!v || typeof v !== 'object') return {};
+  const o = v as Record<string, unknown>;
+  const data: WorkflowNodeData = {};
+  if (o.inputs !== undefined) data.inputs = parseVariables(o.inputs);
+  if (o.codeInputs !== undefined) data.codeInputs = parseVariables(o.codeInputs);
+  if (o.codeOutputs !== undefined) data.codeOutputs = parseVariables(o.codeOutputs);
+  const prompt = str(o.prompt, 20_000);
+  if (prompt !== undefined) data.prompt = prompt;
+  const system = str(o.system, 4000);
+  if (system !== undefined) data.system = system;
+  const model = str(o.model, 80);
+  if (model !== undefined) data.model = model;
+  if (o.temperature !== undefined) {
+    const n = Number(o.temperature);
+    if (Number.isFinite(n)) data.temperature = Math.min(2, Math.max(0, n));
+  }
+  const code = str(o.code, 20_000);
+  if (code !== undefined) data.code = code;
+  if (o.branches !== undefined) data.branches = parseBranches(o.branches);
+  const template = str(o.template, 20_000);
+  if (template !== undefined) data.template = template;
+  if (Array.isArray(o.aggregate)) data.aggregate = o.aggregate.slice(0, 30).map((x) => String(x).slice(0, 4000));
+  const separator = str(o.separator, 40);
+  if (separator !== undefined) data.separator = separator;
+  const ask = str(o.ask, 4000);
+  if (ask !== undefined) data.ask = ask;
+  if (o.formType === 'text' || o.formType === 'approve') data.formType = o.formType;
+  const agentId = str(o.agentId, 80);
+  if (agentId !== undefined) data.agentId = agentId;
+  const query = str(o.query, 4000);
+  if (query !== undefined) data.query = query;
+  if (o.topK !== undefined) {
+    const n = Number(o.topK);
+    if (Number.isFinite(n)) data.topK = Math.min(20, Math.max(1, Math.round(n)));
+  }
+  if (o.scoreThreshold !== undefined) {
+    const n = Number(o.scoreThreshold);
+    if (Number.isFinite(n)) data.scoreThreshold = Math.max(0, n);
+  }
+  if (Array.isArray(o.endOutputs)) {
+    data.endOutputs = o.endOutputs.slice(0, 20).map((raw) => {
+      const e = raw as Record<string, unknown>;
+      return { name: asString(e.name ?? '', 60).trim(), value: str(e.value, 20_000) ?? '' };
+    }).filter((x) => x.name);
+  }
+  const path2 = str(o.path, 500);
+  if (path2 !== undefined) data.path = path2;
+  if (o.errorStrategy === 'continue' || o.errorStrategy === 'terminate') data.errorStrategy = o.errorStrategy;
+  if (o.timeoutSec !== undefined) {
+    const n = Number(o.timeoutSec);
+    if (Number.isFinite(n)) data.timeoutSec = Math.min(3600, Math.max(1, Math.round(n)));
+  }
+  if (o.retry !== undefined) {
+    const n = Number(o.retry);
+    if (Number.isFinite(n)) data.retry = Math.min(3, Math.max(0, Math.round(n)));
+  }
+  const text = str(o.text, 20_000);
+  if (text !== undefined) data.text = text;
+  const color = str(o.color, 20);
+  if (color !== undefined) data.color = color;
+  if (o.shape === 'rect' || o.shape === 'ellipse') data.shape = o.shape;
+  return data;
 }
 
 function parseNodes(v: unknown): WorkflowNode[] {
@@ -298,23 +468,18 @@ function parseNodes(v: unknown): WorkflowNode[] {
     const id = asString(n.id ?? '', 80);
     if (!id || seen.has(id)) throw new Error(`节点 id 非法或重复：${id || '空'}`);
     seen.add(id);
-    const kind = asString(n.kind ?? '', 20) as WorkflowNode['kind'];
-    if (!KINDS.has(kind)) throw new Error(`未知节点类型：${kind}`);
+    const kind = asString(n.kind ?? '', 20) as WorkflowNodeKind;
+    if (!KINDS.has(kind)) throw new Error(`未知节点类型：${kind}（可用类型见节点面板）`);
     const x = Number(n.x);
     const y = Number(n.y);
-    const fields: Record<string, string> = {};
-    if (n.fields && typeof n.fields === 'object') {
-      for (const [k, val] of Object.entries(n.fields as Record<string, unknown>)) {
-        fields[String(k).slice(0, 40)] = String(val ?? '').slice(0, 20_000);
-      }
-    }
     return {
       id,
       kind,
       x: Number.isFinite(x) ? x : 0,
       y: Number.isFinite(y) ? y : 0,
       title: asOptionalString(n.title, 120),
-      fields,
+      desc: asOptionalString(n.desc, 500),
+      data: parseData(n.data),
     };
   });
 }
@@ -323,41 +488,14 @@ function parseEdges(v: unknown, nodes: WorkflowNode[]): WorkflowEdge[] {
   if (!Array.isArray(v)) throw new Error('edges 必须是数组');
   const ids = new Set(nodes.map((n) => n.id));
   const out: WorkflowEdge[] = [];
-  for (const raw of v.slice(0, 400)) {
+  for (const raw of v.slice(0, 600)) {
     const e = raw as Record<string, unknown>;
     const from = asString(e.from ?? '', 80);
     const to = asString(e.to ?? '', 80);
     if (!ids.has(from) || !ids.has(to)) throw new Error(`连线指向不存在的节点：${from} → ${to}`);
     if (from === to) throw new Error('不能把节点连到自己');
-    out.push({ id: asString(e.id ?? '', 80) || `e-${from}-${to}`, from, to });
+    const sourceHandle = asOptionalString(e.sourceHandle, 40);
+    out.push({ id: asString(e.id ?? '', 80) || `e-${from}-${to}`, from, to, ...(sourceHandle ? { sourceHandle } : {}) });
   }
   return out;
-}
-
-/** 拓扑排序；有环就报错（不静默跳过） */
-function topoSort(wf: Workflow): WorkflowNode[] {
-  const inDeg = new Map<string, number>();
-  const next = new Map<string, string[]>();
-  for (const n of wf.nodes) {
-    inDeg.set(n.id, 0);
-    next.set(n.id, []);
-  }
-  for (const e of wf.edges) {
-    inDeg.set(e.to, (inDeg.get(e.to) ?? 0) + 1);
-    next.get(e.from)?.push(e.to);
-  }
-  const queue = wf.nodes.filter((n) => (inDeg.get(n.id) ?? 0) === 0).map((n) => n.id);
-  const order: string[] = [];
-  while (queue.length) {
-    const id = queue.shift()!;
-    order.push(id);
-    for (const to of next.get(id) ?? []) {
-      const d = (inDeg.get(to) ?? 0) - 1;
-      inDeg.set(to, d);
-      if (d === 0) queue.push(to);
-    }
-  }
-  if (order.length !== wf.nodes.length) throw new Error('工作流里有环（连线绕回来了），无法按顺序执行');
-  const byId = new Map(wf.nodes.map((n) => [n.id, n]));
-  return order.map((id) => byId.get(id)!);
 }
