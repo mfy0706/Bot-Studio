@@ -34,6 +34,14 @@
 - 测试：新增「本机接口（Ollama / LM Studio）没有密钥也能用：列模型、跑一轮都通」，
   `npm test` 77 项全过；`npm run typecheck` / `npm run build` 通过。**未验证**：真机 Ollama（这台开发机没装 Ollama，用假的 OpenAI 兼容服务覆盖了同一路径）。
 
+### 发版（v0.3.1）
+
+- `npm version 0.3.1` → 提交 `cd58515` 推上 main，新建 Release `v0.3.1`。
+- Windows：`npx electron-builder --win --publish never`（`BOT_UPDATE_URL` 指向 GitHub latest/download），
+  资产名带点（`Bot.Studio-0.3.1-x64.exe`）后连同 `.blockmap` / `latest.yml` 上传（latest.yml 用无 BOM UTF-8）。
+- mac：`build-mac` workflow_dispatch（ref=main，sha cd58515，tag=v0.3.1）重打 dmg/zip 后上传。
+- 本次一并带上「市场业务分类筛选」（上一节），所以 0.3.1 是这两个改动合起来的第一版。
+
 ---
 
 ## 插件页「市场」补上业务分类筛选 · 2026-12-07
