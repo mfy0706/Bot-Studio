@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Dropdown, Empty, Input, Tooltip } from 'antd';
+import { App as AntApp, Dropdown, Empty, Input, Tooltip } from 'antd';
 import {
   SendOutlined, StopOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined,
   LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined, CopyOutlined,
@@ -34,6 +34,15 @@ type Draft = { path: string; name: string; dataUrl?: string };
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
 const baseName = (p: string) => p.split(/[\\/]/).pop() || p;
 
+/** 粘贴板里的文件读成 base64（截图没有路径，只能走这条路存成临时文件） */
+const fileToBase64 = (f: File) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result ?? '').split(',')[1] ?? '');
+    r.onerror = () => reject(r.error ?? new Error('读不出来'));
+    r.readAsDataURL(f);
+  });
+
 export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onComposerPlus, onNewThread, onSend, onRespond, onInterrupt, onAccess, draft, onDraft }: Props) {
   const t = useT();
   const [stick, setStick] = useState(true);
@@ -41,6 +50,11 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
   const [dragging, setDragging] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const { message: toast } = AntApp.useApp();
+  /** 输入框里当前选中的附件（复制/剪切/删除都作用在它身上） */
+  const [selPath, setSelPath] = useState<string | null>(null);
+  /** 输入框内部的"附件剪贴板"：复制/剪切后粘回来用（系统剪贴板存不住文件路径） */
+  const clipRef = useRef<Draft[]>([]);
   const scroll = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -66,6 +80,31 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
   const working = agent?.status === 'working';
   const busy = agent?.status !== 'idle';
   const canSend = Boolean(draft.trim()) || drafts.length > 0;
+
+  /** 选中附件后：Ctrl+C 复制、Ctrl+X 剪切、Delete/Backspace 移除（正在打字时不抢键） */
+  useEffect(() => {
+    if (!selPath) return;
+    const onKey = (e: KeyboardEvent) => {
+      const sel = drafts.find((d) => d.path === selPath);
+      if (!sel) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'c' || e.key === 'x')) {
+        if (hasTextSelection()) return;
+        e.preventDefault();
+        void copyDraft(sel, e.key === 'x');
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        const el = document.activeElement;
+        const typing = el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement;
+        if (typing && el.value) return;
+        if (hasTextSelection()) return;
+        e.preventDefault();
+        removeDraft(sel.path);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selPath, drafts]);
 
   if (!agent) return <div className="main"><div className="chat-head" /><div className="chat-scroll"><Empty className="center-empty" description={t('app.select')} /></div><div className="composer" /></div>;
 
@@ -103,11 +142,73 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
     }
   };
 
+  const removeDraft = (p: string) => {
+    setDrafts((cur) => cur.filter((x) => x.path !== p));
+    setSelPath((cur) => (cur === p ? null : cur));
+  };
+
+  /** 粘贴进来的文件：有真实路径直接用；截图这类没路径的先落到临时目录 */
+  const pasteFiles = async (files: File[]) => {
+    const paths: string[] = [];
+    for (const f of files) {
+      const p = api.filePath(f);
+      if (p) {
+        paths.push(p);
+        continue;
+      }
+      try {
+        const b64 = await fileToBase64(f);
+        if (!b64) throw new Error('读不出内容');
+        paths.push(await api.savePaste(f.name || 'clipboard.png', b64));
+      } catch (e) {
+        toast.error(t('chat.pasteFail', { err: errorText(e) }));
+      }
+    }
+    await addFiles(paths);
+  };
+
+  /** 复制（或剪切）一个附件：图片写进系统剪贴板，其他文件复制路径 */
+  const copyDraft = async (d: Draft, cut = false) => {
+    clipRef.current = [d];
+    try {
+      if (IMAGE_RE.test(d.path)) await api.copyImage(d.path);
+      else await navigator.clipboard.writeText(d.path);
+      toast.success(t(cut ? 'chat.attachCut' : 'chat.attachCopied', { name: d.name }));
+    } catch (e) {
+      toast.warning(t('chat.copyFail', { err: errorText(e) }));
+    }
+    if (cut) removeDraft(d.path);
+  };
+
+  /** 输入框里有没有选中文字：有的话 Ctrl+C/X 是给文字的，别抢 */
+  const hasTextSelection = () => {
+    const el = document.activeElement;
+    if (el instanceof HTMLTextAreaElement && el.selectionStart !== el.selectionEnd) return true;
+    return Boolean(window.getSelection()?.toString());
+  };
+
+  const onPaste = (e: React.ClipboardEvent) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length) {
+      e.preventDefault();
+      void pasteFiles(files);
+      return;
+    }
+    // 复制的是文件路径（非图片附件）：粘回来时按路径还原成附件
+    const lines = (e.clipboardData?.getData('text/plain') ?? '').split(/\r?\n/).map((s) => s.trim());
+    const back = clipRef.current.filter((d) => lines.includes(d.path)).map((d) => d.path);
+    if (back.length) {
+      e.preventDefault();
+      void addFiles(back);
+    }
+  };
+
   const submit = (front: boolean) => {
     if (!canSend) return;
     onSend(draft.trim(), drafts.map((d) => d.path), front);
     onDraft('');
     setDrafts([]);
+    setSelPath(null);
   };
 
   const accessMenu = {
@@ -195,6 +296,7 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
           }
         }}
         onDragLeave={() => setDragging(false)}
+        onPaste={onPaste}
         onDrop={(e) => {
           e.preventDefault();
           setDragging(false);
@@ -205,10 +307,16 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
         {drafts.length > 0 && (
           <div className="attach-row">
             {drafts.map((d) => (
-              <div key={d.path} className="attach-chip" title={d.name}>
+              <div
+                key={d.path}
+                className={`attach-chip ${selPath === d.path ? 'sel' : ''}`}
+                title={t('chat.attachTip', { name: d.name })}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setSelPath((cur) => (cur === d.path ? null : d.path))}
+              >
                 {d.dataUrl ? <img src={d.dataUrl} alt={d.name} /> : <FileTextOutlined />}
                 <span className="attach-name">{d.name}</span>
-                <button className="attach-x" onClick={() => setDrafts((cur) => cur.filter((x) => x.path !== d.path))}><CloseOutlined /></button>
+                <button className="attach-x" onClick={() => removeDraft(d.path)}><CloseOutlined /></button>
               </div>
             ))}
           </div>

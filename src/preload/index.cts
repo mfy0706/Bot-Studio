@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('studio', {
   pickFolder: (): Promise<IpcResult> => ipcRenderer.invoke('studio:pick-folder'),
   pickFiles: (filters?: { name: string; extensions: string[] }[]): Promise<IpcResult> => ipcRenderer.invoke('studio:pick-files', filters),
   readFileData: (p: string): Promise<IpcResult> => ipcRenderer.invoke('studio:read-file-data', p),
+  savePaste: (name: string, base64: string): Promise<IpcResult> => ipcRenderer.invoke('studio:save-paste', { name, base64 }),
+  copyImage: (p: string): Promise<IpcResult> => ipcRenderer.invoke('studio:copy-image', p),
   /** 拖拽进来的文件：拿它的真实路径（Electron 不给 File.path 了） */
   filePath: (file: File): string => webUtils.getPathForFile(file),
   openPath: (p: string): Promise<IpcResult> => ipcRenderer.invoke('studio:open-path', p),

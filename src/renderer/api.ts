@@ -38,6 +38,19 @@ export const api = {
     if (!r.ok) throw new Error(r.error);
     return r.data;
   },
+  /** 粘贴板里的图片/文件（截图没有路径）：落到临时目录再当附件 */
+  async savePaste(name: string, base64: string): Promise<string> {
+    if (!window.studio) throw new Error('window.studio 不存在');
+    const r = await window.studio.savePaste(name, base64);
+    if (!r.ok) throw new Error(r.error);
+    return r.data;
+  },
+  /** 把某张图片写进系统剪贴板（复制附件用） */
+  async copyImage(p: string): Promise<void> {
+    if (!window.studio) throw new Error('window.studio 不存在');
+    const r = await window.studio.copyImage(p);
+    if (!r.ok) throw new Error(r.error);
+  },
   /** 拖拽文件的真实路径 */
   filePath(file: File): string {
     return window.studio?.filePath(file) ?? '';

@@ -1,6 +1,6 @@
 // 主进程：开窗口、守 IPC 边界、把界面指令转给后端、把后端事件推给界面。
 // 安全：界面沙箱化、无 Node、只认自己加载的页面发来的 IPC；拒绝所有网页权限请求。
-import { app, BrowserWindow, dialog, ipcMain, Notification, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
@@ -476,6 +476,59 @@ async function bootstrap() {
     } catch (e) {
       return { ok: false as const, error: (e as Error).message };
     }
+  });
+
+  // 粘贴板里的截图/文件没有真实路径：落到数据目录的 paste 子目录，再当普通附件走
+  ipcMain.handle('studio:save-paste', async (event, payload: unknown) => {
+    if (!trusted(event.senderFrame?.url)) return { ok: false as const, error: '来源不受信任' };
+    if (!studio) return { ok: false as const, error: '后端尚未启动' };
+    const p = (payload ?? {}) as { name?: unknown; base64?: unknown };
+    const name = typeof p.name === 'string' ? p.name : '';
+    const b64 = typeof p.base64 === 'string' ? p.base64 : '';
+    if (!b64) return { ok: false as const, error: '没有内容' };
+    let buf: Buffer;
+    try {
+      buf = Buffer.from(b64, 'base64');
+    } catch {
+      return { ok: false as const, error: '内容不是合法的 base64' };
+    }
+    if (buf.length > 30 * 1024 * 1024) return { ok: false as const, error: '太大了（>30MB）' };
+    // 保留原文件名（截图一般叫 image.png），只清掉路径分隔和非法字符
+    const safe = name.replace(/[\\/:*?"<>|]/g, '_').trim() || `clipboard${path.extname(name) || '.png'}`;
+    const dir = path.join(studio.paths.transfersRoot, 'paste');
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const slot = path.join(dir, `paste-${Date.now()}`);
+      fs.mkdirSync(slot, { recursive: true });
+      const file = path.join(slot, safe);
+      fs.writeFileSync(file, buf);
+      allowedReadPaths.add(file);
+      return { ok: true as const, data: file };
+    } catch (e) {
+      return { ok: false as const, error: (e as Error).message };
+    }
+  });
+
+  // 复制附件里的图片到系统剪贴板（Ctrl+C 之后能贴到别的软件里）
+  ipcMain.handle('studio:copy-image', async (event, p: unknown) => {
+    if (!trusted(event.senderFrame?.url)) return { ok: false as const, error: '来源不受信任' };
+    if (!studio) return { ok: false as const, error: '后端尚未启动' };
+    const raw = typeof p === 'string' ? p : '';
+    if (!raw) return { ok: false as const, error: '缺少路径' };
+    let abs = path.resolve(raw);
+    if (!fs.existsSync(abs)) {
+      const cand = path.join(studio.paths.transfersRoot, raw);
+      if (fs.existsSync(cand)) abs = cand;
+    }
+    if (!IMAGE_MIME[path.extname(abs).toLowerCase()]) return { ok: false as const, error: '只有图片能写进剪贴板，文件请复制路径' };
+    if (!allowedReadPaths.has(abs)) {
+      const rel = path.relative(studio.paths.dataDir, abs);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) return { ok: false as const, error: '这个文件没有授权读取' };
+    }
+    const img = nativeImage.createFromPath(abs);
+    if (img.isEmpty()) return { ok: false as const, error: '图片读不出来' };
+    clipboard.writeImage(img);
+    return { ok: true as const, data: null };
   });
 
   ipcMain.handle('studio:call', async (event, method: unknown, args: unknown) => {    if (!studio) return { ok: false as const, error: '后端尚未启动' };

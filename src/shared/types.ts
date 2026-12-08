@@ -592,6 +592,10 @@ export interface StudioApi {
   pickFiles(filters?: { name: string; extensions: string[] }[]): Promise<IpcResult<string[]>>;
   /** 读图片为 data URL（预览用）；非图片或未授权返回 null */
   readFileData(p: string): Promise<IpcResult<{ dataUrl: string; size: number } | null>>;
+  /** 把粘贴板里的图片/文件落到临时目录，返回真实路径（截图这类没有路径的走这里） */
+  savePaste(name: string, base64: string): Promise<IpcResult<string>>;
+  /** 把图片写进系统剪贴板（复制附件时用）；非图片返回原因 */
+  copyImage(p: string): Promise<IpcResult<null>>;
   /** 拖拽文件的真实路径 */
   filePath(file: File): string;
   /** 用系统默认程序打开文件 */
