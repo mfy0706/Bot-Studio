@@ -416,6 +416,7 @@ const zh: Record<string, string> = {
   'queue.jumpWhere': '排队中的条目可以「上移」或「置顶」，下一条就按新顺序派。',
   'queue.top': '置顶（下一条先做它）',
   'queue.up': '上移一位',
+  'queue.assignments': '派给它的活',
   'nav.usage': '用量',
   'usage.pageTitle': '用量',
   'usage.pageSub': '每个助手花了多少 token，每条接口还剩多少',
@@ -1110,6 +1111,7 @@ const en: Record<string, string> = {
   'queue.jumpWhere': 'queued items can be moved up or to the top; the next one follows the new order.',
   'queue.top': 'Move to top (run next)',
   'queue.up': 'Move up one',
+  'queue.assignments': 'Assigned work',
   'nav.usage': 'Usage',
   'usage.pageTitle': 'Usage',
   'usage.pageSub': 'Tokens spent per assistant, and what is left per endpoint',
@@ -1423,8 +1425,8 @@ export function useT(): typeof t {
 
 /** 状态/投递等枚举值的双语标签 */
 export const STATUS_I18N: Record<Locale, Record<string, string>> = {
-  'zh-CN': { queued: '排队中', starting: '启动中', running: '进行中', completed: '已完成', failed: '失败', interrupted: '被中断', cancelled: '已取消', passed: '通过', 'passed-with-waiver': '放行', unverified: '无法验证', waived: '已放行', pending: '未开始', 'in-progress': '进行中', idle: '未开始', finished: '已完成', 'stopped-by-boss': '你已终止', 'rejected-by-boss': '你已否决' },
-  en: { queued: 'Queued', starting: 'Starting', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Cancelled', passed: 'Passed', 'passed-with-waiver': 'Waived', unverified: 'Unverifiable', waived: 'Waived', pending: 'Pending', 'in-progress': 'In progress', idle: 'Not started', finished: 'Finished', 'stopped-by-boss': 'Stopped by you', 'rejected-by-boss': 'Rejected by you' },
+  'zh-CN': { queued: '排队中', starting: '启动中', running: '进行中', completed: '已完成', failed: '失败', interrupted: '被中断', cancelled: '已取消', passed: '通过', 'passed-with-waiver': '放行', unverified: '无法验证', waived: '已放行', pending: '未开始', 'in-progress': '进行中', idle: '未开始', finished: '已完成', 'stopped-by-boss': '你已终止', 'rejected-by-boss': '你已否决', todo: '待做', doing: '在做', review: '待验收', accepted: '已收', rejected: '已打回' },
+  en: { queued: 'Queued', starting: 'Starting', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Cancelled', passed: 'Passed', 'passed-with-waiver': 'Waived', unverified: 'Unverifiable', waived: 'Waived', pending: 'Pending', 'in-progress': 'In progress', idle: 'Not started', finished: 'Finished', 'stopped-by-boss': 'Stopped by you', 'rejected-by-boss': 'Rejected by you', todo: 'To do', doing: 'Doing', review: 'To review', accepted: 'Accepted', rejected: 'Rejected' },
 };
 export function statusLabel(s: string): string {
   return STATUS_I18N[current][s] ?? s;
@@ -1434,6 +1436,7 @@ export const STATUS_COLORS: Record<string, string> = {
   queued: 'default', starting: 'processing', running: 'processing', completed: 'success', failed: 'error', interrupted: 'warning', cancelled: 'default',
   passed: 'success', 'passed-with-waiver': 'orange', unverified: 'warning', waived: 'orange', pending: 'default',
   'in-progress': 'processing', idle: 'default', finished: 'success', error: 'error', 'stopped-by-boss': 'default', 'rejected-by-boss': 'error',
+  todo: 'default', doing: 'processing', review: 'warning', accepted: 'success', rejected: 'error',
 };
 export const statusColor = (s: string) => STATUS_COLORS[s] ?? 'default';
 export const ACCESS_I18N: Record<Locale, Record<string, string>> = {

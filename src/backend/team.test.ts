@@ -134,3 +134,90 @@ test('紧急消息可插到队首，普通消息仍按先来后到', async (t) =
   assert.equal(s.mailbox.getMessage(queued[1].messageId)?.text, '第一条');
   assert.equal(s.mailbox.getMessage(queued[2].messageId)?.text, '第二条');
 });
+
+test('派活：状态由系统推进（待做→在做→待验收→已收），模型改不了', async (t) => {
+  const s = await make(t);
+  const lead = (await s.handle('agents.create', [{ name: '主脑' }])) as { id: string };
+  const mate = (await s.handle('agents.create', [{ name: '美术' }])) as { id: string };
+  // 暂停目标助手：测试里不真跑回合（真跑就要连外部接口）
+  s.mailbox.setPaused(mate.id, true);
+
+  const made = s.assignTaskForAgent({ from: lead.id, to: '美术', title: '画三个图标', spec: '交付 3 个 64x64 PNG，放到 outputs/美术/' });
+  const a0 = s.assignments.get(made.id)!;
+  assert.equal(a0.status, 'todo', '刚派是待做');
+  assert.equal(a0.assigneeId, mate.id);
+  assert.equal(s.assignments.counts(mate.id).todo, 1);
+
+  // 指令进了对方队列，正文里有编号和验收标准（队友照它干活）
+  const queued = s.mailbox.listDeliveries(mate.id, ['queued']);
+  assert.equal(queued.length, 1);
+  const text = s.mailbox.getMessage(queued[0].messageId)!.text;
+  assert.match(text, /画三个图标/);
+  assert.match(text, /64x64/, '验收标准要一起带过去');
+  assert.match(text, new RegExp(made.id), '正文要带派活编号，回话时能对上');
+
+  // 开跑 → 在做；跑完 → 待验收（这两步由 runtime 钩子触发，模型改不了）
+  s.assignments.markDeliveryRunning(queued[0].id);
+  assert.equal(s.assignments.get(made.id)!.status, 'doing');
+  s.assignments.markDeliveryEnded(queued[0].id, 'completed');
+  assert.equal(s.assignments.get(made.id)!.status, 'review');
+  assert.equal(s.assignments.counts(mate.id).review, 1, '跑完必须等人验收，不能自称已完成');
+
+  const pass = s.reviewAssignment({ from: lead.id, id: made.id, verdict: 'pass', note: '尺寸对、清晰' });
+  assert.equal(pass.status, 'accepted');
+  assert.equal(s.assignments.counts(mate.id).review, 0);
+});
+
+test('打回：重新排队，状态回到待做并记下差在哪', async (t) => {
+  const s = await make(t);
+  const lead = (await s.handle('agents.create', [{ name: '主脑' }])) as { id: string };
+  const mate = (await s.handle('agents.create', [{ name: '美术' }])) as { id: string };
+  s.mailbox.setPaused(mate.id, true);
+
+  const made = s.assignTaskForAgent({ from: lead.id, to: '美术', title: '切图', spec: '10 张图，尺寸 2x' });
+  const d = s.mailbox.listDeliveries(mate.id, ['queued'])[0];
+  s.assignments.markDeliveryRunning(d.id);
+  s.assignments.markDeliveryEnded(d.id, 'completed');
+
+  const re = s.reviewAssignment({ from: lead.id, id: made.id, verdict: 'reject', note: '图标糊了，重画' });
+  assert.equal(re.status, 'todo', '打回后要回到待做');
+  const after = s.assignments.get(made.id)!;
+  assert.match(after.note ?? '', /糊了/);
+  assert.notEqual(after.deliveryId, d.id, '要挂到新的投递上，进度才跟得住');
+  assert.equal(s.mailbox.listDeliveries(mate.id, ['queued']).length, 2, '打回会重新排一条指令');
+  assert.match(s.mailbox.getMessage(s.mailbox.listDeliveries(mate.id, ['queued'])[1].messageId)!.text, /糊了/);
+});
+
+test('没到"待验收"的活不能验收，不能跳过状态', async (t) => {
+  const s = await make(t);
+  const lead = (await s.handle('agents.create', [{ name: '主脑' }])) as { id: string };
+  const mate = (await s.handle('agents.create', [{ name: '美术' }])) as { id: string };
+  s.mailbox.setPaused(mate.id, true);
+  const made = s.assignTaskForAgent({ from: lead.id, to: '美术', title: '没开工的活', spec: '随便' });
+  assert.throws(() => s.reviewAssignment({ from: lead.id, id: made.id, verdict: 'pass' }), /不在待验收/);
+});
+
+test('全员暂停/继续：只动别人，不动自己', async (t) => {
+  const s = await make(t);
+  const lead = (await s.handle('agents.create', [{ name: '主脑' }])) as { id: string };
+  const a = (await s.handle('agents.create', [{ name: '策划' }])) as { id: string };
+  const b = (await s.handle('agents.create', [{ name: '程序' }])) as { id: string };
+
+  const held = s.holdTeam({ from: lead.id });
+  assert.equal(held.paused.length, 2);
+  assert.ok(s.mailbox.isPaused(a.id) && s.mailbox.isPaused(b.id));
+  assert.equal(s.mailbox.isPaused(lead.id), false, '发起人不暂停自己');
+
+  const resumed = s.resumeTeam({ from: lead.id });
+  assert.equal(resumed.resumed.length, 2);
+  assert.ok(!s.mailbox.isPaused(a.id));
+});
+
+test('插队消息带 front 标记：runtime 据此跳过上下文压缩', async (t) => {
+  const s = await make(t);
+  const a = (await s.handle('agents.create', [{ name: '干活的' }])) as { id: string };
+  const front = s.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: [a.id], text: '先停下，改方向', front: true });
+  assert.equal(s.mailbox.getMessage(front.messageId)?.front, true);
+  const normal = s.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: [a.id], text: '普通补充' });
+  assert.equal(s.mailbox.getMessage(normal.messageId)?.front, undefined, '普通消息不标记，照常压缩');
+});

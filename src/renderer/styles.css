@@ -272,6 +272,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .queue-item { display: flex; gap: 8px; align-items: center; width: 100%; min-width: 0; flex-wrap: wrap; }
 .queue-cancel { flex: 0 0 auto; }
 .queue-text { flex: 1; }
+.queue-sub { flex-basis: 100%; font-size: 12px; }
 .queue-group { margin-bottom: 14px; }
 .queue-group-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); letter-spacing: .04em; margin-bottom: 4px; }
 .queue-group-toggle { background: transparent; border: 0; padding: 0; font: inherit; cursor: pointer; }

@@ -110,6 +110,24 @@ CREATE TABLE IF NOT EXISTS transfers (
   created_at TEXT NOT NULL
 );
 
+-- 派活：谁让谁交什么、交到哪一步（状态由 runtime 按投递自动推进）
+CREATE TABLE IF NOT EXISTS assignments (
+  id TEXT PRIMARY KEY,
+  task_id TEXT,
+  assigner_id TEXT NOT NULL,
+  assignee_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  spec TEXT NOT NULL,
+  status TEXT NOT NULL,
+  delivery_id TEXT,
+  evidence TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS assignments_assignee ON assignments(assignee_id, status);
+CREATE INDEX IF NOT EXISTS assignments_delivery ON assignments(delivery_id);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

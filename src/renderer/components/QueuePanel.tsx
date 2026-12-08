@@ -1,17 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Button, Empty, List, Popconfirm, Switch, Tag, Tooltip, Typography } from 'antd';
 import { ArrowUpOutlined, DownOutlined, RightOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
-import type { Delivery } from '@shared/types';
+import type { Assignment, Delivery } from '@shared/types';
 import { api, errorText } from '../api';
 import { statusLabel, statusColor, useT } from '../i18n';
 
 const ACTIVE: string[] = ['starting', 'running'];
+const OPEN_ASG: string[] = ['todo', 'doing', 'review'];
 
 /** 队列：自己拉数据、自己订阅事件；可取消排队中的、暂停/恢复整个队列。
- *  分三组显示——正在跑 / 待办 / 历史，避免历史流水把真正要做的事压到最下面。 */
+ *  分三组显示——正在跑 / 待办 / 历史，避免历史流水把真正要做的事压到最下面。
+ *  最上面先列"派给它的活"：主助手派了什么、到哪一步了（状态由系统推进，不是模型自己填的）。 */
 export function QueuePanel({ agentId, paused, onPause }: { agentId: string | null; paused: boolean; onPause: (v: boolean) => void }) {
   const t = useT();
   const [deliveries, setDeliveries] = useState<(Delivery & { message?: string })[]>([]);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
 
@@ -20,9 +23,13 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
     let alive = true;
     const load = async () => {
       try {
-        const d = await api.call<(Delivery & { message?: string })[]>('queue.list', agentId);
+        const [d, a] = await Promise.all([
+          api.call<(Delivery & { message?: string })[]>('queue.list', agentId),
+          api.call<Assignment[]>('assignments.list', [agentId]),
+        ]);
         if (!alive) return;
         setDeliveries(d);
+        setAssignments(a);
         setErr(null);
       } catch (e) {
         if (alive) setErr(errorText(e));
@@ -30,7 +37,11 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
     };
     void load();
     const off = api.onEvent((evt) => {
-      if (evt.type === 'deliveries-changed' && evt.agentId === agentId) setDeliveries(evt.deliveries as (Delivery & { message?: string })[]);
+      if (evt.type === 'deliveries-changed' && evt.agentId === agentId) {
+        setDeliveries(evt.deliveries as (Delivery & { message?: string })[]);
+        // 派活状态跟着投递走，投递变了就顺手刷一次
+        void api.call<Assignment[]>('assignments.list', [agentId]).then(setAssignments).catch(() => {});
+      }
     });
     return () => {
       alive = false;
@@ -57,6 +68,7 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
   const running = deliveries.filter((d) => ACTIVE.includes(d.status));
   const queued = deliveries.filter((d) => d.status === 'queued');
   const history = deliveries.filter((d) => !ACTIVE.includes(d.status) && d.status !== 'queued');
+  const openAsg = assignments.filter((a) => OPEN_ASG.includes(a.status));
 
   const item = (d: Delivery & { message?: string }) => (
     <List.Item>
@@ -103,7 +115,24 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
         <span style={{ marginLeft: 8 }}>{t('queue.pause')}</span>
         {paused && <span className="queue-paused-tag">{t('queue.pausedTag')}</span>}
       </div>
-      {running.length === 0 && queued.length === 0 && <div className="queue-idle">{t('queue.idleHint')}</div>}
+      {running.length === 0 && queued.length === 0 && openAsg.length === 0 && <div className="queue-idle">{t('queue.idleHint')}</div>}
+      {openAsg.length > 0 && (
+        <div className="queue-group">
+          <div className="queue-group-head">{t('queue.assignments')}<span className="queue-group-n">{openAsg.length}</span></div>
+          <List
+            dataSource={openAsg}
+            renderItem={(a) => (
+              <List.Item>
+                <div className="queue-item">
+                  <Tag color={statusColor(a.status)}>{statusLabel(a.status)}</Tag>
+                  <Typography.Text ellipsis className="queue-text">{a.title}</Typography.Text>
+                  {a.note && <div className="muted queue-sub">{a.note}</div>}
+                </div>
+              </List.Item>
+            )}
+          />
+        </div>
+      )}
       {group(t('queue.runningGroup'), running)}
       {group(t('queue.queuedGroup'), queued)}
       {history.length > 0 && (

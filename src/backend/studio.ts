@@ -9,6 +9,7 @@ import { ACCESS_LABELS, asOptionalString, asString, asStringArray, isAccessLevel
 import { openDb, type Db } from './db.js';
 import { AgentStore, type CreateAgentInput } from './agents.js';
 import { MailboxStore } from './mailbox.js';
+import { AssignmentStore } from './assignments.js';
 import { Attention, type Responder } from './attention.js';
 import { Policy } from './policy.js';
 import { Bus } from './events.js';
@@ -125,6 +126,7 @@ export class Studio {
   readonly usage: UsageStore;
   readonly agents: AgentStore;
   readonly mailbox: MailboxStore;
+  readonly assignments: AssignmentStore;
   readonly attention: Attention;
   readonly runtime: Runtime;
   readonly transfers: Transfers;
@@ -201,6 +203,7 @@ export class Studio {
       (t) => this.log(t),
     );
     this.mailbox = new MailboxStore(this.db, (agentId) => this.#onMailboxChanged(agentId));
+    this.assignments = new AssignmentStore(this.db);
     this.agents = new AgentStore(this.db, this.paths, { provider: 'direct', model: '' });
 
     // 只登记、暂不驱动的服务商：用通用 CLI 适配器（能查版本、能起非交互对话；noRun 的会明确报错）
@@ -231,8 +234,17 @@ export class Studio {
             paused: a.paused,
             current: cur.replace(/\s+/g, ' ').slice(0, 60),
             last: (a.lastPreview ?? '').replace(/\s+/g, ' ').slice(0, 60),
+            // 手上还欠着什么：系统记的派活状态，主助手派活前看这个
+            open: this.assignments.counts(a.id),
+            openList: this.assignments
+              .listByAssignee(a.id, true)
+              .map((x) => ({ title: x.title, status: x.status })),
           };
         }),
+        assignTask: (input) => this.assignTaskForAgent(input),
+        reviewTask: (input) => this.reviewAssignment(input),
+        holdTeam: (input) => this.holdTeam(input),
+        resumeTeam: (input) => this.resumeTeam(input),
         workspacePeers: (id) => this.workspacePeers(id),
         createRoutine: (r) => this.routines.save({ ...r, enabled: true }),
         knowledge: this.knowledge,
@@ -317,6 +329,11 @@ export class Studio {
       providers,
       settings: () => this.settings.get(),
       resolveAgent: (id) => this.#resolveAgent(id),
+      // 派活状态跟着投递自动走（todo → doing → review），模型改不了
+      assignmentHook: {
+        markDeliveryRunning: (deliveryId) => this.assignments.markDeliveryRunning(deliveryId),
+        markDeliveryEnded: (deliveryId, status, note) => this.assignments.markDeliveryEnded(deliveryId, status, note),
+      },
       onAgentsChanged: () => this.#emitAgents(),
       onThreadsChanged: (agentId) => this.#emitThreads(agentId),
     });
@@ -804,6 +821,101 @@ export class Studio {
     }));
   }
 
+  /** 派活：记一条 assignment，并把指令送进对方队列。状态之后由 runtime 自动推进（模型改不了）。 */
+  assignTaskForAgent(input: { from: string; to: string; title: string; spec: string; task?: string; priority?: 'high' }) {
+    const assigner = this.agents.require(input.from);
+    const target = this.#resolveAgent(input.to);
+    if (!target) throw new Error(`没有叫「${input.to}」的助手`);
+    if (target.id === assigner.id) throw new Error('不能给自己派活');
+    const title = input.title.trim().slice(0, 80);
+    const spec = input.spec.trim();
+    if (!title || !spec) throw new Error('派活要写清 title（做什么）和 spec（要什么 + 验收标准）');
+    const channel = input.task ? this.channels.list().find((c) => c.id === input.task || c.name === input.task) : undefined;
+    const asg = this.assignments.create({ taskId: channel?.id, assignerId: assigner.id, assigneeId: target.id, title, spec });
+    // 正文带编号：队友回话时引用它，验收才有据可查
+    const text = `[派活 ${asg.id}] ${title}\n${spec}\n\n（「${assigner.name}」派的活，编号 ${asg.id}；只做 spec 里的范围，做完直接回话并说明怎么验证的。）`;
+    const r = this.mailbox.enqueue({
+      sender: { kind: 'agent', agentId: assigner.id },
+      recipientAgentIds: [target.id],
+      text,
+      expectsReply: true,
+      priority: input.priority === 'high' ? 'high' : undefined,
+      clientMessageId: `assign:${asg.id}`,
+    });
+    const dlv = r.deliveries[0];
+    if (dlv) this.assignments.setStatus(asg.id, 'todo', { deliveryId: dlv.id });
+    this.runtime.arm();
+    this.runtime.kick(target.id);
+    return { id: asg.id, title: asg.title };
+  }
+
+  /** 验收：pass → 已收；reject → 打回（默认重新排队让对方改） */
+  reviewAssignment(input: { from: string; id?: string; agent?: string; verdict: 'pass' | 'reject'; note?: string; redo?: boolean }) {
+    const reviewer = this.agents.require(input.from);
+    let asg = input.id ? this.assignments.resolve(input.id) : undefined;
+    if (!asg && input.agent) {
+      const t = this.#resolveAgent(input.agent);
+      if (!t) throw new Error(`没有叫「${input.agent}」的助手`);
+      asg = this.assignments.latestInReview(t.id);
+    }
+    if (!asg) throw new Error('没找到待验收的活：先用 team_status 看谁交了活（只有"待验收"的才能验收）');
+    if (asg.status !== 'review') throw new Error(`《${asg.title}》现在是「${asg.status}」，不在待验收状态`);
+    if (input.verdict === 'pass') {
+      const done = this.assignments.setStatus(asg.id, 'accepted', { note: input.note });
+      return { id: asg.id, title: asg.title, status: done?.status ?? 'accepted', note: input.note };
+    }
+    const note = input.note?.trim() || '打回：没达到验收标准';
+    if (input.redo === false) {
+      const done = this.assignments.setStatus(asg.id, 'rejected', { note });
+      return { id: asg.id, title: asg.title, status: done?.status ?? 'rejected', note };
+    }
+    // 打回重做：新指令按正常顺序重新排队（不插队）
+    const text = `[打回 ${asg.id}] ${asg.title}\n差在哪：${note}\n\n（「${reviewer.name}」验收没过，按上面改完再回话。）`;
+    const r = this.mailbox.enqueue({
+      sender: { kind: 'agent', agentId: reviewer.id },
+      recipientAgentIds: [asg.assigneeId],
+      text,
+      expectsReply: true,
+      clientMessageId: `redo:${asg.id}:${Date.now()}`,
+    });
+    const dlv = r.deliveries[0];
+    const done = dlv ? this.assignments.rebind(asg.id, dlv.id, note) : this.assignments.setStatus(asg.id, 'todo', { note });
+    this.runtime.arm();
+    this.runtime.kick(asg.assigneeId);
+    return { id: asg.id, title: asg.title, status: done?.status ?? 'todo', note };
+  }
+
+  /** 全员暂停（老板说"都停一下"）：正在跑的那一轮跑完，之后不再接新活 */
+  holdTeam(input: { from: string; cancelQueued?: boolean; note?: string }) {
+    const paused: string[] = [];
+    let cancelled = 0;
+    for (const a of this.agents.list()) {
+      if (a.id === input.from) continue;
+      this.mailbox.setPaused(a.id, true);
+      paused.push(a.name);
+      if (input.cancelQueued) {
+        for (const d of this.mailbox.listDeliveries(a.id, ['queued'])) {
+          if (this.mailbox.cancelQueued(a.id, d.id)) cancelled += 1;
+        }
+      }
+    }
+    return { paused, cancelled };
+  }
+
+  /** 全员继续 */
+  resumeTeam(input: { from: string }) {
+    this.runtime.arm();
+    const resumed: string[] = [];
+    for (const a of this.agents.list()) {
+      if (a.id === input.from) continue;
+      if (!this.mailbox.isPaused(a.id)) continue;
+      this.mailbox.setPaused(a.id, false);
+      resumed.push(a.name);
+      this.runtime.kick(a.id);
+    }
+    return { resumed };
+  }
+
   #emitAgents() {
     this.bus.emit({ type: 'agents-changed', agents: this.views() });
   }
@@ -1141,7 +1253,7 @@ export class Studio {
         if (!text.trim() && !files.length) throw new Error('消息不能为空');
         const threadId = asOptionalString(a.threadId, 200);
         const attachments = files.length ? this.transfers.importFiles(undefined, files) : undefined;
-        const r = this.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: ids, text, threadId, expectsReply: a.expectsReply === true, replyToMessageId: asOptionalString(a.replyToMessageId, 200), attachments });
+        const r = this.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: ids, text, threadId, expectsReply: a.expectsReply === true, replyToMessageId: asOptionalString(a.replyToMessageId, 200), attachments, front: a.front === true });
         // 老板发话 = 授权开跑：把一直按着没动的队列放出来（重启后不会自己动）
         this.runtime.arm();
         // 插队：新消息排到队首；如果这个助手正在跑，先停掉当前回合，让新指令立刻接上。
@@ -1152,7 +1264,7 @@ export class Studio {
             const mine = queued.filter((d) => r.deliveries.some((x) => x.id === d.id));
             const rest = queued.filter((d) => !r.deliveries.some((x) => x.id === d.id));
             if (mine.length) this.mailbox.reorder(id, [...mine, ...rest].map((d) => d.id));
-            if (this.runtime.isRunning(id)) this.runtime.interrupt(id);
+            if (this.runtime.isRunning(id)) this.runtime.interrupt(id, '老板插队打断');
           }
         }
         for (const id of ids) this.runtime.kick(id);
@@ -1160,7 +1272,7 @@ export class Studio {
       }
       case 'chat.interrupt': {
         const id = asString(args[0], 200);
-        return { interrupted: this.runtime.interrupt(id) };
+        return { interrupted: this.runtime.interrupt(id, '老板按停') };
       }
       case 'terminal.run': {
         const id = asString(args[0], 200);
@@ -1218,6 +1330,10 @@ export class Studio {
           this.runtime.kick(id);
         }
         return { ok: true };
+      }
+      case 'assignments.list': {
+        const ids = Array.isArray(args[0]) ? asStringArray(args[0], 64) : undefined;
+        return this.assignments.list(ids, 200);
       }
       case 'pending.list':
         return this.runtime.listPending(args[0] ? asString(args[0], 200) : undefined);

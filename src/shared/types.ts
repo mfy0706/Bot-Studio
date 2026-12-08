@@ -100,6 +100,8 @@ export interface Message {
   clientMessageId?: string;
   expectsReply?: boolean;
   attachments?: AttachmentMeta[];
+  /** 老板插队发的：不触发上下文压缩（插队本来就急，压缩会拖慢一轮，也容易把刚说的话压掉） */
+  front?: boolean;
 }
 
 /** 助手之间的一条沟通（给「沟通记录」页看）：谁是发送者、谁收到的、说了什么 */
@@ -130,6 +132,31 @@ export interface Delivery {
 }
 
 export type TurnStatus = 'running' | 'completed' | 'failed' | 'interrupted';
+
+/** 派活（assignment）：任务级的"谁该交什么、交到哪一步"，状态由系统按回合自动推进，模型不能自己写 */
+export type AssignmentStatus = 'todo' | 'doing' | 'review' | 'accepted' | 'rejected' | 'cancelled';
+
+export interface Assignment {
+  id: string;
+  /** 对应的任务（频道）；派活时没指定就没有 */
+  taskId?: string;
+  /** 派活的人（通常是主助手） */
+  assignerId: string;
+  /** 干活的人 */
+  assigneeId: string;
+  title: string;
+  /** 要什么 + 验收标准 */
+  spec: string;
+  status: AssignmentStatus;
+  /** 当前对应的投递：状态跟着它自动走 */
+  deliveryId?: string;
+  /** 交付证据（谁在什么时候交的） */
+  evidence?: string;
+  /** 打回原因 / 备注 */
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface Turn {
   id: string;
@@ -643,6 +670,7 @@ export const API_METHODS = [
   'queue.cancel',
   'queue.reorder',
   'queue.pause',
+  'assignments.list',
   'pending.list',
   'pending.respond',
   'routines.list',

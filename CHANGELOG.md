@@ -10,6 +10,54 @@
 
 ---
 
+## 团队调度 B 档 + 插队三修 · 2026-12-08
+
+接着 A 档做老板要的两块：B（派活级编排，让"谁手上还有什么"变成事实）+ ③（插队那轮的三个串台问题）。
+
+### 改了什么
+
+**B：派活状态（新表 `assignments`）**
+
+- 新文件 `backend/assignments.ts` + `db.ts` 建表：`id / task_id / assigner_id / assignee_id / title / spec / status / delivery_id / evidence / note / …`。
+- **状态由系统写，模型改不了**：`assign_task` 建一条（待做）并把指令送进对方队列 → `runtime.#run` 开跑这条投递时置**在做** →
+  跑完置**待验收**（失败/被打断回到待做，原因写进备注）→ 主助手 `review_task` 才置**已收**或**打回**。
+  钩子走 `RuntimeDeps.assignmentHook`，runtime 不直接依赖 AssignmentStore。
+- 新工具（`providers/direct.ts` 的 toolSpecs / `#summarize` / `#dispatch` 三处都加了）：
+  - `assign_task{to,title,spec,task?,priority?}`：正式派活，指令正文带编号 `[派活 asg-xxx]`，验收标准一起带过去；
+    规则改成"派活用 assign_task，普通沟通才用 send_message"（规则 5 / 10d / 34）。
+  - `review_task{id?,agent?,verdict,note?,redo?}`：pass → 已收；reject → 打回并默认重新排队（新投递挂回同一条派活）。
+    没到"待验收"的直接报错，不能跳状态。
+  - `hold_team{cancelQueued?,note?}` / `resume_team`：全员暂停（跑完当前回合即停，可选撤掉排队中的活）/ 全员继续。只动别人，不动发起人。
+  - `team_status` 每行补「派活：待做 X / 在做 Y / 待验收 Z」，下面再列它手上还没交的活（标题 + 状态）。
+- 系统提示加规则 34–37（派活用 assign_task、先验收再回老板、全队停/继续用 hold_team/resume_team、派活前先看派活进度）。
+- 界面：队列页每个助手顶部多一组「派给它的活」（状态标签 + 打回原因），`assignments.list` 命令 + 中英文案。
+
+**③：插队那轮的三个问题**
+
+1. **插队那轮不再触发上下文压缩**：`chat.send` 的 `front` 落到消息上（`Message.front`），`runtime.#run` 里 `maybeCompact` 前判断跳过。
+2. **打断文案区分原因**：`runtime.interrupt(agentId, reason)`，老板按停 →「这一轮被老板按停」、插队 →「被老板插队打断」、
+   队友 `interrupt_agent` →「被队友 X 打断」，落库错误与系统提示同一口径。
+3. **队友留言不许当老板指令**：系统提示「谁在说话」补一条硬规则——一轮里同时出现老板新指令和队友交活/派活时，只执行老板这条，
+   队友的活留到这一轮做完再处理，不许顺手改方向。
+
+### 没做 / 没验证
+
+- 派活的**真实多助手跑一轮**（真接口 + 两个助手来回）没有端到端跑过，只用单元测试驱动了状态机与入队/打回。
+- 「插队那轮跳过压缩」只验证了 `front` 标记能落库、runtime 有判断；真正的压缩跳过没构造大历史跑。
+- 队列页「派给它的活」没人工点测（本机开着 Bot Studio，第二个实例拿不到锁）。
+- `hold_team` 只暂停队列，不打断正在跑的一轮（按设计：让它跑完再说）。
+
+### 验证
+
+- `npm run typecheck` / `npm run build` 通过；`npm test` **88 项全过**（新增 5 项：派活状态推进、打回重排、不能跳状态、全员停/继续、插队标记）。
+- 改动前原件：`.backup/20261208-141406-B派活状态与插队修复/`。
+
+### 发版
+
+- 提交 `本次`；Windows 重新打包替换 Release v0.3.1 的 exe / blockmap / latest.yml，mac 触发 build-mac（tag=v0.3.1）覆盖。
+
+---
+
 ## 团队调度 A 档：修打断队首 + 队友状态可见 + 队列分组 · 2026-12-08
 
 老板看完三张截图后问「队列功能看不明白、主助手派活的逻辑有问题」，确认按 **先 A 后 B** 走，A 档先落地。
@@ -40,7 +88,7 @@
 
 ### 发版
 
-- 提交 `本次`；Windows 14:09 替换 Release v0.3.1 的 exe / blockmap / latest.yml，mac 触发 build-mac（tag=v0.3.1）重新构建覆盖。
+- 提交 `cec49b0`；Windows 14:09 替换 Release v0.3.1 的 exe / blockmap / latest.yml，mac 触发 build-mac（tag=v0.3.1）重新构建覆盖。
 
 ---
 

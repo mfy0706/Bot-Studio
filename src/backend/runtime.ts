@@ -25,6 +25,11 @@ export interface RuntimeDeps {
   /** agent 状态变化时通知（由 Studio 生成 AgentView 推给界面） */
   onAgentsChanged?: () => void;
   onThreadsChanged?: (agentId: string) => void;
+  /** 派活状态跟着投递自动走：开跑置 doing、跑完置 review（由 Studio 注入 AssignmentStore） */
+  assignmentHook?: {
+    markDeliveryRunning: (deliveryId: string) => void;
+    markDeliveryEnded: (deliveryId: string, status: 'completed' | 'failed' | 'interrupted' | 'cancelled', note?: string) => void;
+  };
 }
 
 interface Active {
@@ -32,6 +37,8 @@ interface Active {
   deliveryId: string;
   controller: AbortController;
   threadId: string;
+  /** 被谁打断的（写进结算文案，老板能分清"我按的"和"插队打断的"） */
+  reason?: string;
 }
 
 /** 每轮塞给模型的原始历史总预算（字数，可在设置里改）：超了就从最早的开始丢 */
@@ -135,12 +142,13 @@ export class Runtime {
     void this.#run(agent, next);
   }
 
-  interrupt(agentId: string) {
+  interrupt(agentId: string, reason = '老板中断') {
     const a = this.active.get(agentId);
     if (!a) return false;
+    a.reason = reason;
     a.controller.abort();
     this.deps.providers[this.deps.agents.require(agentId).provider]?.interrupt?.(a.threadId);
-    this.deps.attention.cancelAgent(agentId, '被老板中断');
+    this.deps.attention.cancelAgent(agentId, `被${reason}`);
     return true;
   }
 
@@ -200,6 +208,7 @@ export class Runtime {
       );
     });
     this.deps.mailbox.setStatus(delivery.id, 'running');
+    this.deps.assignmentHook?.markDeliveryRunning(delivery.id);
     this.#emitAgents();
 
     // 这一轮的用量与计费归属（内置接口才归到某条 profile 上）
@@ -237,7 +246,7 @@ export class Runtime {
         this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [target.id], text, expectsReply, priority: opts?.priority, clientMessageId: `${delivery.id}:${Math.random().toString(36).slice(2, 8)}` });
         this.kick(target.id);
       },
-      interruptAgent: (id) => this.interrupt(this.deps.resolveAgent(id)?.id ?? id),
+      interruptAgent: (id) => this.interrupt(this.deps.resolveAgent(id)?.id ?? id, `队友 ${agent.name} 打断`),
       spawnThread: async (title, firstMessage) => {
         const t = this.deps.agents.createThread(agent.id, title.slice(0, 60) || '子任务', turnId);
         this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [agent.id], text: firstMessage, threadId: t.id, clientMessageId: `spawn:${t.id}` });
@@ -252,11 +261,14 @@ export class Runtime {
     let answer = '';
     let error: string | undefined;
     let sessionId: string | undefined;
+    /** 被打断的原因（老板按停 / 插队 / 队友打断） */
+    let interruptWhy = '';
     try {
       if (!provider) throw new Error(`没有 ${agent.provider} 的适配器`);
       const resume = this.deps.agents.activeSession(threadId, agent.provider);
-      // 上下文压缩：超过阈值就把更早的对话压成要点（保留最近 N 条原文）
-      if (this.deps.settings) {
+      // 上下文压缩：超过阈值就把更早的对话压成要点（保留最近 N 条原文）。
+      // 老板插队那轮跳过：插队就是要它立刻按新话说，压缩既拖时间，又把刚说的话挤进摘要里。
+      if (this.deps.settings && !message.front) {
         try {
           const done = await maybeCompact({ db: this.deps.db, threadId, agentName: agent.name, settings: this.deps.settings() });
           if (done) {
@@ -322,9 +334,11 @@ export class Runtime {
       if (out.interrupted) status = 'interrupted';
     } catch (e) {
       const aborted = controller.signal.aborted;
+      // 被打断时说清是谁打断的：老板亲手按停 / 老板插队 / 队友打断，三种文案不一样
+      interruptWhy = aborted ? (this.active.get(agent.id)?.reason ?? '') : '';
       status = aborted ? 'interrupted' : 'failed';
-      error = aborted ? '这一轮被中断' : (e as Error).message;
-      answer = aborted ? '（这一轮被中断）' : '';
+      error = aborted ? (interruptWhy ? `这一轮被${interruptWhy}` : '这一轮被中断') : (e as Error).message;
+      answer = aborted ? `（${interruptWhy ? `这一轮被${interruptWhy}` : '这一轮被中断'}）` : '';
     } finally {
       this.active.delete(agent.id);
       this.deps.attention.cancelAgent(agent.id, status === 'interrupted' ? '回合被中断' : '回合结束');
@@ -345,6 +359,8 @@ export class Runtime {
       this.deps.db.run(`UPDATE turns SET status = ?, ended_at = ?, answer = ?, error = ? WHERE id = ?`, status, now(), answer || null, error ?? null, turnId);
       this.deps.db.dispatch('turn', turnId, 'turn-ended', { agentId: agent.id, status, error });
       this.deps.mailbox.setStatus(delivery.id, status, { error, answer: answer || undefined });
+      // 派活跟着走：跑完 → 待验收；失败/被打断 → 回到待做（活还欠着）
+      this.deps.assignmentHook?.markDeliveryEnded(delivery.id, status, status === 'completed' ? undefined : error);
       if (status === 'completed' && answer) {
         this.deps.mailbox.recordMessage({ id: answerMessageId, agentId: agent.id, threadId, author: 'agent', text: answer, replyToMessageId: message.id });
       }
@@ -368,7 +384,7 @@ export class Runtime {
     if (status === 'failed') {
       this.pushChat(agent.id, { kind: 'error', turnId, author: 'system', text: error ?? '回合失败' });
     } else if (status === 'interrupted') {
-      this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: '这一轮被中断（上下文已保留）' });
+      this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: `这一轮被${interruptWhy || '中断'}（上下文已保留）` });
     }
 
     // agent 互回：只在对方明确"期待回复"时，把回答送回去；回复消息本身不再期待回复（防止无限乒乓）。

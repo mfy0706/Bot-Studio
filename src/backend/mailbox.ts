@@ -24,6 +24,8 @@ export interface EnqueueInput {
   attachments?: AttachmentMeta[];
   /** high = 插到队首（紧急指令），默认排队尾 */
   priority?: 'high';
+  /** 老板插队发的（不触发上下文压缩，见 runtime #run） */
+  front?: boolean;
 }
 
 export interface Receipt {
@@ -98,6 +100,7 @@ export class MailboxStore {
           clientMessageId: input.clientMessageId,
           expectsReply: input.expectsReply,
           attachments: input.attachments,
+          front: input.front,
         };
         const pos = input.priority === 'high'
           // 插到队首：取当前排队中最小 position 再减一，保证排在最前
