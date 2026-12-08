@@ -35,6 +35,10 @@
 - `npm run typecheck` / `npm run build` 通过；`npm test` **83 项全过**。
   新增用例：交接单有结论/截断说明/明显短于原文；`read_teammate_message` 能取回被截掉的全文。
 
+### 发版
+
+- 提交 `b56ce1a`；Windows 替换 Release v0.3.1（13:00），mac 由 build-mac（sha b56ce1a）构建后覆盖 dmg/zip（13:07）。
+
 ---
 
 ## 记忆治理 + 来源标签 + 上下文预算可调 · 2026-12-08
