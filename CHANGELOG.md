@@ -42,6 +42,11 @@
 - `npm run typecheck` / `npm run build` 通过；`npm test` **82 项全过**。
   新增：队友留言标来源且算用户侧；记忆/技能索引改注入系统提示（原用例按新设计改写）。
 
+### 发版
+
+- 提交 `5ae60de` 推上 main；Windows 安装包替换 Release v0.3.1（11:37），
+  mac 用 build-mac（ref=main，sha 5ae60de）构建后覆盖 dmg/zip/latest-mac.yml（11:43）。
+
 ---
 
 ## 修复：本地模型一行一直显示「检查中」· 2026-12-07
