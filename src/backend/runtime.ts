@@ -34,6 +34,16 @@ interface Active {
   threadId: string;
 }
 
+/** 每轮塞给模型的原始历史总预算（字数，可在设置里改）：超了就从最早的开始丢 */
+const HISTORY_BUDGET_CHARS = 32_000;
+
+function clipHistoryText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = Math.floor(max * 0.75);
+  const tail = max - head;
+  return `${text.slice(0, head)}\n\n…（中间省略 ${text.length - max} 字，需要原文就让我读文件或看线程记录）…\n\n${text.slice(-tail)}`;
+}
+
 export class Runtime {
   readonly providers: Record<ProviderId, ProviderAdapter>;
   private readonly active = new Map<string, Active>();
@@ -258,12 +268,39 @@ export class Runtime {
         }
       }
       const summary = readSummary(this.deps.db, threadId);
-      const history: Array<{ role: 'user' | 'assistant'; text: string; attachments?: Message['attachments'] }> = this.deps.mailbox.listMessages(agent.id, this.historyLimit * 2, threadId)
+      const budget = this.deps.settings?.().contextBudgetChars ?? HISTORY_BUDGET_CHARS;
+      const itemCap = Math.max(2_000, Math.round(budget / 8));
+      const rawHistory: Array<{ role: 'user' | 'assistant'; text: string; attachments?: Message['attachments'] }> = this.deps.mailbox.listMessages(agent.id, this.historyLimit * 2, threadId)
         .filter((m) => (m.author === 'user' || m.author === 'agent' || m.author === 'automation') && m.id !== message.id)
         .slice(-this.historyLimit)
-        .map((m) => ({ role: m.author === 'agent' ? ('assistant' as const) : ('user' as const), text: m.text, attachments: m.attachments }));
+        .map((m) => {
+          // 谁的留言要标出来：队友发来的算"用户侧"（不是自己说的），老板的标老板，自动化的标自动化
+          const fromOther = m.author === 'agent' && m.senderAgentId && m.senderAgentId !== agent.id;
+          const name = fromOther ? (this.deps.resolveAgent(m.senderAgentId!)?.name ?? '队友') : '';
+          const role = m.author === 'agent' && !fromOther ? ('assistant' as const) : ('user' as const);
+          const tag = fromOther ? `[队友 ${name} 发来] ` : m.author === 'user' ? '[老板] ' : m.author === 'automation' ? '[自动化任务] ' : '';
+          return { role, text: `${tag}${m.text}`, attachments: m.attachments };
+        });
+      // 按字数预算装历史：从最近往前装，装不下就停。最近几轮原样保留，早的不硬塞（省 token，也不让早年的长回答挤掉当下的活）
+      const history: typeof rawHistory = [];
+      let usedChars = 0;
+      for (let i = rawHistory.length - 1; i >= 0; i--) {
+        const item = rawHistory[i]!;
+        const text = clipHistoryText(item.text, itemCap);
+        if (history.length > 0 && usedChars + text.length > HISTORY_BUDGET_CHARS) break;
+        usedChars += text.length;
+        history.unshift({ ...item, text });
+      }
       if (summary) history.unshift({ role: 'user' as const, text: `【更早的对话要点，已压缩 ${summary.dropped} 条】\n${summary.summary}` });
-      const out = await provider.runTurn({ turnId, threadId, agent, text: message.text, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal, attachments: message.attachments }, host, onEvent);
+      // 这条新消息本身也标来源：队友转来的、自动化触发的、老板说的，三种优先级不一样
+      const fromMate = message.author === 'agent' && Boolean(message.senderAgentId) && message.senderAgentId !== agent.id;
+      const mateName = fromMate ? (this.deps.resolveAgent(message.senderAgentId!)?.name ?? '队友') : '';
+      const currentText = fromMate
+        ? `[队友 ${mateName} 发来] ${message.text}`
+        : message.author === 'automation'
+          ? `[自动化任务] ${message.text}`
+          : `[老板] ${message.text}`;
+      const out = await provider.runTurn({ turnId, threadId, agent, text: currentText, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal, attachments: message.attachments }, host, onEvent);
       answer = out.answer;
       sessionId = out.sessionId;
       if (out.interrupted) status = 'interrupted';

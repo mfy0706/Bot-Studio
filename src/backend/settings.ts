@@ -64,6 +64,10 @@ export class SettingsStore {
     if (typeof patch.commandTimeoutMs === 'number' && Number.isFinite(patch.commandTimeoutMs)) {
       next.commandTimeoutMs = Math.min(3_600_000, Math.max(1_000, Math.round(patch.commandTimeoutMs)));
     }
+    if (typeof patch.contextBudgetChars === 'number' && Number.isFinite(patch.contextBudgetChars)) {
+      // 8k 以下会明显丢上下文，200k 以上多半超出模型窗口；夹在中间
+      next.contextBudgetChars = Math.min(200_000, Math.max(8_000, Math.round(patch.contextBudgetChars)));
+    }
     if (typeof patch.automationEnabled === 'boolean') next.automationEnabled = patch.automationEnabled;
     if (typeof patch.desktopNotifications === 'boolean') next.desktopNotifications = patch.desktopNotifications;
     if (typeof patch.notificationPreview === 'boolean') next.notificationPreview = patch.notificationPreview;

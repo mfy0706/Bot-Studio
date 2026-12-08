@@ -375,6 +375,27 @@ test('崩溃恢复：库里残留的 running 投递重启后标为 interrupted',
   assert.match(d.error ?? '', /重启/);
 });
 
+test('队友发来的留言要标来源，而且算"用户侧"，不能当成自己说过的话', async (t) => {
+  const { studio, model } = await makeStudio(t, [
+    () => toolCall('send_message', { to: '程序', text: '请实现登录页' }),
+    () => ({ content: '已派给程序' }),
+    () => ({ content: '收到，开始做登录页' }),
+  ]);
+  const plan = (await studio.handle('agents.create', [{ name: '策划' }])) as { id: string };
+  const dev = (await studio.handle('agents.create', [{ name: '程序' }])) as { id: string };
+  // 策划派活给程序：程序这一轮会收到"队友发来"的消息
+  await studio.handle('chat.send', [{ recipientAgentIds: [plan.id], text: '把登录页派给程序' }]);
+  await waitFor(() => studio.mailbox.listDeliveries(plan.id).some((d) => d.status === 'completed'), '策划派完活');
+  await waitFor(() => studio.mailbox.listDeliveries(dev.id).some((d) => d.status === 'completed'), '程序收到队友消息并跑完');
+  const reqs = model.requests as Array<{ messages: Array<{ role: string; content: unknown }> }>;
+  const fromMate = reqs
+    .flatMap((r) => r.messages)
+    .find((m) => typeof m.content === 'string' && m.content.includes('请实现登录页'));
+  assert.ok(fromMate, '程序这一轮应该能看到策划发来的消息');
+  assert.equal(fromMate!.role, 'user', '队友的消息是用户侧输入，不是自己的历史回答');
+  assert.match(String(fromMate!.content), /^\[队友 策划 发来\] 请实现登录页/);
+});
+
 test('技能与记忆：注入系统提示；remember 落盘；技能索引可读、按需加载', async (t) => {
   const { studio, model } = await makeStudio(t, [
     () => toolCall('remember', { text: '老板偏好：先给结论再给依据' }),
@@ -390,11 +411,12 @@ test('技能与记忆：注入系统提示；remember 落盘；技能索引可�
   await studio.handle('chat.send', [{ recipientAgentIds: [agent.id], text: '记一下并读技能' }]);
   await waitFor(() => studio.mailbox.listDeliveries(agent.id).find((d) => d.status === 'completed'), '回合结束');
   const firstMsgs = (model.requests[0] as { messages: Array<{ role: string; content: unknown }> }).messages;
-  const firstUser = String(firstMsgs.at(-1)?.content ?? '');
-  assert.match(firstUser, /项目用 React/, '记忆应随本轮用户消息注入');
-  assert.match(firstUser, /release-check：发布前必查清单/, '技能索引应随本轮用户消息注入');
   const sys = String(firstMsgs[0].content);
-  assert.doesNotMatch(sys, /项目用 React/, '记忆不放进系统提示，保证前缀稳定、缓存可命中');
+  assert.match(sys, /项目用 React/, '长期记忆应注入系统提示');
+  assert.match(sys, /release-check：发布前必查清单/, '技能索引应注入系统提示');
+  assert.match(sys, /越靠后的条目越新/, '要告诉它记忆的写法与冲突取舍规矩');
+  const firstUser = String(firstMsgs.at(-1)?.content ?? '');
+  assert.doesNotMatch(firstUser, /项目用 React/, '记忆不再重复塞进用户消息（每轮省 token、可吃前缀缓存）');
   const mem = (await studio.handle('agents.memory.get', [agent.id])) as { content: string };
   assert.match(mem.content, /老板偏好/);
   const second = String((model.requests[2] as { messages: Array<{ content: unknown }> }).messages.at(-1)?.content);

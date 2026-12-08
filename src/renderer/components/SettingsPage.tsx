@@ -2,7 +2,7 @@
 // 服务商：国内几家 + 国外各家 CLI（Claude / ChatGPT / OpenCode / Gemini / Cursor / Grok …），
 // 装没装、登没登都按本机探测结果如实显示；没有可靠安装命令的只提示去官网，不瞎跑。
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App as AntApp, Button, Descriptions, Input, Modal, Select, Switch, Tag } from 'antd';
+import { App as AntApp, Button, Descriptions, Input, InputNumber, Modal, Select, Switch, Tag } from 'antd';
 import {
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CheckCircleFilled, ClockCircleOutlined, CloudDownloadOutlined,
   InfoCircleOutlined, RobotOutlined, SettingOutlined, TeamOutlined, ThunderboltOutlined,
@@ -524,6 +524,25 @@ function Extras({ settings, onSaved }: { settings: Settings | null; onSaved: () 
         <div className="list-add">
           <Input size="small" placeholder="http://192.168.1.20:11434/v1" value={newServer} onChange={(e) => setNewServer(e.target.value)} />
           <Button size="small" disabled={!newServer.trim()} onClick={() => { void save({ modelServers: [...servers, newServer.trim()] }); setNewServer(''); }}>{t('settings.addAddress')}</Button>
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <div className="settings-section-head"><span>{t('settings.contextBudget')}</span></div>
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">{t('settings.contextBudgetTitle')}</div>
+            <div className="settings-row-desc">{t('settings.contextBudgetDesc')}</div>
+          </div>
+          <InputNumber
+            size="small"
+            min={8000}
+            max={200000}
+            step={4000}
+            style={{ width: 140 }}
+            value={settings?.contextBudgetChars ?? 32000}
+            onChange={(v) => { if (typeof v === 'number') void save({ contextBudgetChars: v }); }}
+          />
         </div>
       </div>
 

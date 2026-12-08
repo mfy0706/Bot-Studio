@@ -109,10 +109,22 @@ export class Knowledge {
   promptBlock(agent: AgentConfig): string {
     const parts: string[] = [];
     const mem = this.getMemory(agent).trim();
-    if (mem) {
-      const cut = mem.length > MAX_MEMORY_INJECT ? `${mem.slice(0, MAX_MEMORY_INJECT)}\n…（记忆过长已截断，完整内容在 ${AGENT_DIR}/MEMORY.md）` : mem;
-      parts.push(`# 你的长期记忆（${AGENT_DIR}/MEMORY.md，可用 remember 追加）\n${cut}`);
-    }
+    const cut = mem
+      ? mem.length > MAX_MEMORY_INJECT
+        ? `${mem.slice(0, MAX_MEMORY_INJECT)}\n…（记忆过长已截断，完整内容在 ${AGENT_DIR}/MEMORY.md）`
+        : mem
+      : '（还没有记忆。值得长期记住的事用 remember 记，下一条开始就能看到。）';
+    parts.push(
+      [
+        `# 你的长期记忆（${AGENT_DIR}/MEMORY.md，可用 remember 追加）`,
+        '记与用的规矩：',
+        '- 只记结论、数字、路径、待办；不记寒暄和过程。',
+        '- 每条写清来源：老板说的 / 我验证过的 / 队友转述的（转述的要标「未验证」）。',
+        '- 结论被推翻不要删，改写成「已废弃：被 <日期> 的 <新结论> 取代」，方便回看为什么改。',
+        '- 越靠后的条目越新；和老板最新的话冲突时，以老板最新的话为准，并把旧条目标成已废弃。',
+        cut,
+      ].join('\n'),
+    );
     const skills = this.listSkills(agent);
     const external = this.pluginSkills(agent);
     if (skills.length || external.length) {
