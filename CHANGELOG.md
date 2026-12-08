@@ -54,7 +54,7 @@
 
 ### 发版
 
-- 提交 `本次`；Windows 重新打包替换 Release v0.3.1 的 exe / blockmap / latest.yml，mac 触发 build-mac（tag=v0.3.1）覆盖。
+- 提交 `ca6b12a`；Windows 重新打包替换 Release v0.3.1 的 exe / blockmap / latest.yml，mac 触发 build-mac（tag=v0.3.1）覆盖。
 
 ---
 
