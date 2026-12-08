@@ -219,7 +219,20 @@ export class Studio {
           if (!target) throw new Error(`没有叫「${ref}」的队友`);
           return this.mailbox.searchAgentMessages(target.id, keyword, limit).map((m) => ({ at: m.at, text: m.text }));
         },
-        teammates: () => this.agents.list().map((a) => ({ name: a.name, description: a.description })),
+        // 团队名单 + 实时状态：主助手靠它判断该派活、该排队还是该打断（team_status 工具同源）
+        teammates: () => this.views().map((a) => {
+          const active = this.mailbox.activeDelivery(a.id);
+          const cur = active ? (this.mailbox.getMessage(active.messageId)?.text ?? '') : '';
+          return {
+            name: a.name,
+            description: a.description,
+            status: a.status,
+            queueLength: a.queueLength,
+            paused: a.paused,
+            current: cur.replace(/\s+/g, ' ').slice(0, 60),
+            last: (a.lastPreview ?? '').replace(/\s+/g, ' ').slice(0, 60),
+          };
+        }),
         workspacePeers: (id) => this.workspacePeers(id),
         createRoutine: (r) => this.routines.save({ ...r, enabled: true }),
         knowledge: this.knowledge,

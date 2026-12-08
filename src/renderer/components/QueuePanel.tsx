@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Button, Empty, List, Popconfirm, Switch, Tag, Tooltip, Typography } from 'antd';
-import { ArrowUpOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined, DownOutlined, RightOutlined, VerticalAlignTopOutlined } from '@ant-design/icons';
 import type { Delivery } from '@shared/types';
 import { api, errorText } from '../api';
 import { statusLabel, statusColor, useT } from '../i18n';
 
-/** 队列：自己拉数据、自己订阅事件；可取消排队中的、暂停/恢复整个队列。 */
+const ACTIVE: string[] = ['starting', 'running'];
+
+/** 队列：自己拉数据、自己订阅事件；可取消排队中的、暂停/恢复整个队列。
+ *  分三组显示——正在跑 / 待办 / 历史，避免历史流水把真正要做的事压到最下面。 */
 export function QueuePanel({ agentId, paused, onPause }: { agentId: string | null; paused: boolean; onPause: (v: boolean) => void }) {
   const t = useT();
   const [deliveries, setDeliveries] = useState<(Delivery & { message?: string })[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
     if (!agentId) return;
@@ -50,6 +54,40 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
     await api.call('queue.reorder', agentId, q).catch((e) => errorText(e));
   };
 
+  const running = deliveries.filter((d) => ACTIVE.includes(d.status));
+  const queued = deliveries.filter((d) => d.status === 'queued');
+  const history = deliveries.filter((d) => !ACTIVE.includes(d.status) && d.status !== 'queued');
+
+  const item = (d: Delivery & { message?: string }) => (
+    <List.Item>
+      <div className="queue-item">
+        <Tag color={statusColor(d.status)}>{statusLabel(d.status)}</Tag>
+        <Typography.Text ellipsis className="queue-text">{d.message ?? ''}</Typography.Text>
+        {d.status === 'queued' && (
+          <>
+            <Tooltip title={t('queue.top')}>
+              <Button size="small" type="text" icon={<VerticalAlignTopOutlined />} className="queue-jump" onClick={() => void toTop(d.id)} />
+            </Tooltip>
+            <Tooltip title={t('queue.up')}>
+              <Button size="small" type="text" icon={<ArrowUpOutlined />} className="queue-jump" onClick={() => void moveUp(d.id)} />
+            </Tooltip>
+            <Popconfirm key="c" title={t('queue.cancel')} onConfirm={() => void api.call('queue.cancel', agentId, d.id).catch((e) => errorText(e))}>
+              <Button size="small" danger className="queue-cancel">{t('queue.cancelBtn')}</Button>
+            </Popconfirm>
+          </>
+        )}
+        {d.error && <div className="muted">{d.error}</div>}
+      </div>
+    </List.Item>
+  );
+
+  const group = (title: string, rows: typeof deliveries) => rows.length > 0 && (
+    <div className="queue-group">
+      <div className="queue-group-head">{title}<span className="queue-group-n">{rows.length}</span></div>
+      <List dataSource={rows} renderItem={item} />
+    </div>
+  );
+
   return (
     <div className="queue">
       <div className="queue-help">
@@ -65,32 +103,19 @@ export function QueuePanel({ agentId, paused, onPause }: { agentId: string | nul
         <span style={{ marginLeft: 8 }}>{t('queue.pause')}</span>
         {paused && <span className="queue-paused-tag">{t('queue.pausedTag')}</span>}
       </div>
-      <List
-        dataSource={deliveries}
-        locale={{ emptyText: t('queue.empty') }}
-        renderItem={(d) => (
-          <List.Item>
-            <div className="queue-item">
-              <Tag color={statusColor(d.status)}>{statusLabel(d.status)}</Tag>
-              <Typography.Text ellipsis className="queue-text">{d.message ?? ''}</Typography.Text>
-              {d.status === 'queued' && (
-                <>
-                  <Tooltip title={t('queue.top')}>
-                    <Button size="small" type="text" icon={<VerticalAlignTopOutlined />} className="queue-jump" onClick={() => void toTop(d.id)} />
-                  </Tooltip>
-                  <Tooltip title={t('queue.up')}>
-                    <Button size="small" type="text" icon={<ArrowUpOutlined />} className="queue-jump" onClick={() => void moveUp(d.id)} />
-                  </Tooltip>
-                  <Popconfirm key="c" title={t('queue.cancel')} onConfirm={() => void api.call('queue.cancel', agentId, d.id).catch((e) => errorText(e))}>
-                    <Button size="small" danger className="queue-cancel">{t('queue.cancelBtn')}</Button>
-                  </Popconfirm>
-                </>
-              )}
-              {d.error && <div className="muted">{d.error}</div>}
-            </div>
-          </List.Item>
-        )}
-      />
+      {running.length === 0 && queued.length === 0 && <div className="queue-idle">{t('queue.idleHint')}</div>}
+      {group(t('queue.runningGroup'), running)}
+      {group(t('queue.queuedGroup'), queued)}
+      {history.length > 0 && (
+        <div className="queue-group">
+          <button className="queue-group-head queue-group-toggle" onClick={() => setShowHistory((v) => !v)}>
+            {showHistory ? <DownOutlined /> : <RightOutlined />}
+            {t('queue.historyGroup')}
+            <span className="queue-group-n">{history.length}</span>
+          </button>
+          {showHistory && <List dataSource={history} renderItem={item} />}
+        </div>
+      )}
     </div>
   );
 }

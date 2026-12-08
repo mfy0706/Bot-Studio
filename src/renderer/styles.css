@@ -272,6 +272,12 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .queue-item { display: flex; gap: 8px; align-items: center; width: 100%; min-width: 0; flex-wrap: wrap; }
 .queue-cancel { flex: 0 0 auto; }
 .queue-text { flex: 1; }
+.queue-group { margin-bottom: 14px; }
+.queue-group-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); letter-spacing: .04em; margin-bottom: 4px; }
+.queue-group-toggle { background: transparent; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.queue-group-toggle:hover { color: var(--text); }
+.queue-group-n { font-size: 11px; color: var(--muted); background: var(--bg-raise); border-radius: 8px; padding: 0 6px; }
+.queue-idle { font-size: 12px; color: var(--muted); padding: 6px 0 10px; }
 .queue-page-body { display: grid; grid-template-columns: 220px 1fr; min-height: 0; min-width: 0; }
 .queue-agents { display: flex; flex-direction: column; gap: 2px; padding: 8px; overflow-y: auto; border-right: 1px solid var(--line); background: var(--bg-bar); }
 .queue-agent { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
