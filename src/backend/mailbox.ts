@@ -202,6 +202,21 @@ export class MailboxStore {
     this.db.run('UPDATE messages SET thread_id = ? WHERE id = ?', threadId, messageId);
   }
 
+  /** 查某个助手说过的话（按关键词，倒序取最近 N 条）：队友交接单被截断时用它补全文 */
+  searchAgentMessages(agentId: string, keyword = '', limit = 5): Message[] {
+    const cap = Math.max(1, Math.min(20, limit));
+    const kw = keyword.trim();
+    const rows = kw
+      ? this.db.all<{ json: string }>(
+          "SELECT json FROM messages WHERE agent_id = ? AND author_kind = 'agent' AND text LIKE ? ORDER BY at DESC, id DESC LIMIT ?",
+          agentId,
+          `%${kw}%`,
+          cap,
+        )
+      : this.db.all<{ json: string }>("SELECT json FROM messages WHERE agent_id = ? AND author_kind = 'agent' ORDER BY at DESC, id DESC LIMIT ?", agentId, cap);
+    return rows.map((r) => JSON.parse(r.json) as Message);
+  }
+
   /** 助手之间的沟通记录（发送者是某个助手，不是老板/系统/自动化），按时间倒序。
    *  给 agentIds 时只取这些助手之间的（收或发在名单里），用于任务页按任务看沟通记录。 */
   listTeamMessages(limit = 500, agentIds?: string[]): Message[] {

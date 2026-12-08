@@ -44,6 +44,22 @@ function clipHistoryText(text: string, max: number): string {
   return `${text.slice(0, head)}\n\n…（中间省略 ${text.length - max} 字，需要原文就让我读文件或看线程记录）…\n\n${text.slice(-tail)}`;
 }
 
+/** 交接单正文上限：队友互回只带这么多，全文留在发送方的对话里，需要细节时用 read_teammate_message 查 */
+const HANDOFF_BODY_CHARS = 1_500;
+
+/** 队友之间的回复统一走"交接单"：结论一行 + 正文节选 + 全文在哪能查。
+ *  以前是把整段回答原样灌给对方，团队来回几轮 token 全花在搬运长文上。 */
+function handoffText(fromName: string, answer: string): string {
+  const flat = answer.trim();
+  const conclusion = (flat.split(/\n+/)[0] ?? '').slice(0, 200);
+  const clipped = flat.length > HANDOFF_BODY_CHARS;
+  const body = clipped ? `${flat.slice(0, HANDOFF_BODY_CHARS)}\n…（这段还有 ${flat.length - HANDOFF_BODY_CHARS} 字没带过来）` : flat;
+  const hint = clipped
+    ? `\n\n（完整回答在「${fromName}」的对话里：用 read_teammate_message 查 agent="${fromName}"，或直接读产物文件）`
+    : '';
+  return `[队友 ${fromName} 回话]\n结论：${conclusion}\n\n${body}${hint}`;
+}
+
 export class Runtime {
   readonly providers: Record<ProviderId, ProviderAdapter>;
   private readonly active = new Map<string, Active>();
@@ -359,7 +375,7 @@ export class Runtime {
     if (status === 'completed' && answer && message.senderAgentId && message.expectsReply) {
       const sender = this.deps.agents.get(message.senderAgentId);
       if (sender) {
-        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [sender.id], text: `回复「${agent.name}」：\n\n${answer}`, replyToMessageId: message.id, clientMessageId: `reply:${answerMessageId}`, threadId: sender.id === agent.id ? threadId : undefined });
+        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [sender.id], text: handoffText(agent.name, answer), replyToMessageId: message.id, clientMessageId: `reply:${answerMessageId}`, threadId: sender.id === agent.id ? threadId : undefined });
         this.kick(sender.id);
       }
     }

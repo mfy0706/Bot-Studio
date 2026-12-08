@@ -213,6 +213,12 @@ export class Studio {
         sharedRoot: this.paths.sharedRoot,
         resolveAgent: (id) => this.#resolveAgent(id),
         getAgent: (id) => this.agents.get(id),
+        // 队友交接单被截断时，让对方能查原话
+        readMateMessages: (ref, keyword, limit) => {
+          const target = this.agents.get(ref) ?? this.agents.list().find((a) => a.name === ref);
+          if (!target) throw new Error(`没有叫「${ref}」的队友`);
+          return this.mailbox.searchAgentMessages(target.id, keyword, limit).map((m) => ({ at: m.at, text: m.text }));
+        },
         teammates: () => this.agents.list().map((a) => ({ name: a.name, description: a.description })),
         workspacePeers: (id) => this.workspacePeers(id),
         createRoutine: (r) => this.routines.save({ ...r, enabled: true }),

@@ -375,6 +375,37 @@ test('崩溃恢复：库里残留的 running 投递重启后标为 interrupted',
   assert.match(d.error ?? '', /重启/);
 });
 
+test('队友互回只带"交接单"（结论+节选），细节能用 read_teammate_message 补回来', async (t) => {
+  const long = `结论：登录页按 A 方案改完了\n${'细节内容。'.repeat(900)}`;
+  const { studio, model } = await makeStudio(t, {
+    DEVUNIT: [
+      () => toolCall('send_message', { to: '规划', text: '请给登录页方案', expects_reply: true }),
+      () => ({ content: '已请规划给方案' }),
+      () => toolCall('read_teammate_message', { agent: '规划', keyword: '登录页' }),
+      () => ({ content: '拿到全文了' }),
+    ],
+    PLANUNIT: [() => ({ content: long })],
+  });
+  const dev = (await studio.handle('agents.create', [{ name: '程序', instructions: '你是「DEVUNIT」，负责实现。' }])) as { id: string };
+  const planner = (await studio.handle('agents.create', [{ name: '规划', instructions: '你是「PLANUNIT」，负责出方案。' }])) as { id: string };
+  await studio.handle('chat.send', [{ recipientAgentIds: [dev.id], text: '你去问规划要方案' }]);
+  await waitFor(() => studio.mailbox.listDeliveries(planner.id).some((d) => d.status === 'completed'), '规划回完话');
+  await waitFor(() => studio.mailbox.listDeliveries(dev.id).filter((d) => d.status === 'completed').length >= 2, '程序收完交接单并查了原文');
+
+  // 交接单：有结论、有截断说明、不带全文
+  const handoff = studio.mailbox.listMessages(dev.id, 20).find((m) => m.text.startsWith('[队友 规划 回话]'));
+  assert.ok(handoff, '程序应收到带来源的交接单');
+  assert.match(handoff!.text, /结论：登录页按 A 方案改完了/);
+  assert.match(handoff!.text, /没带过来/);
+  assert.ok(handoff!.text.length < long.length / 2, '交接单应明显短于原文');
+
+  // 补全：read_teammate_message 能把被截掉的细节取回来
+  const reqs = model.requests as Array<{ messages: Array<{ role: string; content: unknown }> }>;
+  const toolResults = reqs.flatMap((r) => r.messages).map((m) => String(m.content)).filter((c) => c.includes('结论：登录页按 A 方案改完了'));
+  const full = toolResults.find((c) => c.length > 3_000);
+  assert.ok(full, '工具应返回被截掉的完整回答');
+});
+
 test('队友发来的留言要标来源，而且算"用户侧"，不能当成自己说过的话', async (t) => {
   const { studio, model } = await makeStudio(t, [
     () => toolCall('send_message', { to: '程序', text: '请实现登录页' }),
