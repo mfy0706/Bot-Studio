@@ -38,7 +38,10 @@
 
 ### 发版
 
-- 提交 `head`（本次）；Windows 替换 Release v0.3.1，mac 由 build-mac 重新构建覆盖。
+- 提交 `df918f4`；Windows 13:29 替换 Release v0.3.1 的 exe / blockmap / latest.yml，
+  mac 13:30 触发 build-mac（tag=v0.3.1），完成后覆盖 dmg / zip / latest-mac.yml。
+- 打包说明：本机打包必须先设 `BOT_UPDATE_URL=https://github.com/mfy0706/Bot-Studio/releases/latest/download`，
+  否则 electron-builder 报 `cannot expand pattern "${env.BOT_UPDATE_URL}"`。
 
 ---
 
