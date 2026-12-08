@@ -124,6 +124,7 @@ function entryFromBundle(buf) {
       author: mf.author,
       stages: mf.stages ?? [],
       skills: (mf.skills ?? []).map((s) => path.basename(path.dirname(s))),
+      requires: mf.requires ?? [],
       size: buf.length,
       sha256: crypto.createHash('sha256').update(buf).digest('hex'),
       download: fileName,
@@ -230,9 +231,13 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, html, 'text/html; charset=utf-8');
   }
 
-  // 只放行：索引、根目录下的插件包（扁平，便于和 GitHub Release 共用）、旧的 packages/ 子目录
+  // 只放行：索引、根目录下的插件包（扁平，便于和 GitHub Release 共用）、旧的 packages/ 子目录、
+  // 插件依赖的工具体包（tools/ 下放 Blender 便携 zip 这类几百 MB 的文件，插件清单里用 @market/tools/... 引用）
   const allowed =
-    urlPath === '/index.json' || urlPath.startsWith('/packages/') || /^\/[\w.-]+\.bundle\.json$/.test(urlPath);
+    urlPath === '/index.json' ||
+    urlPath.startsWith('/packages/') ||
+    urlPath.startsWith('/tools/') ||
+    /^\/[\w.-]+\.bundle\.json$/.test(urlPath);
   if (!allowed) return send(res, 404, 'Not Found', 'text/plain; charset=utf-8');
 
   const rel = urlPath.replace(/^\/+/, '');

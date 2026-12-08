@@ -3,6 +3,7 @@
 // 只跑用户亲手"加入插件"后落到工作区的 server；进程统一登记，退出时一起清掉。
 import { spawn, type ChildProcess } from 'node:child_process';
 import { track } from './procs.js';
+import { cliEnv } from './providers/pathEnv.js';
 
 export interface McpServerSpec {
   /** 插件 id，同时用作工具前缀与配置里的 key */
@@ -70,7 +71,8 @@ class McpClient {
     const attempt = (cmd: string) => new Promise<ChildProcess>((resolve, reject) => {
       const p = spawn(cmd, this.spec.args, {
         cwd: this.spec.cwd,
-        env: { ...process.env, ...this.spec.env },
+        // 用 cliEnv：插件装好的工具（uvx、blender 等）在 <数据目录>/tools/bin，要靠额外 PATH 才找得到
+        env: cliEnv(this.spec.env),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       });

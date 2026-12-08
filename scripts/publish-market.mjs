@@ -28,7 +28,9 @@ const UPLOAD = has('--upload');
 const DRY = has('--dry-run');
 
 function run(cmd, args, opts = {}) {
-  return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...opts }).trim();
+  // stdio: 'inherit' 时 execFileSync 返回 null，直接 .trim() 会崩（scp 用 inherit 传进度）
+  const out = execFileSync(cmd, args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, ...opts });
+  return String(out ?? '').trim();
 }
 
 // 1) 打包：plugins/（历史内置）+ paid-plugins/（新插件，已在 .gitignore 里）

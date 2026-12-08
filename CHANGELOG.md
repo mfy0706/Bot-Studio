@@ -8,6 +8,51 @@
 
 ---
 
+## 插件依赖工具链 + Blender 插件 0.2.0 · 2026-12-08
+
+老板的要求：插件市场里选中插件后，它依赖的工具也一并装好，之后模型通过 MCP/CLI 操控工具。这一版先把 **Blender** 打通。
+
+### 为什么不是"把 zip 塞进插件包"
+
+- 市场包硬上限 5MB（`pluginMarket.ts` 的 `MAX_BUNDLE_BYTES`，含大小 + sha256 校验）；Blender 4.5.17 便携 zip 是 **398,351,060 字节**，物理上塞不进去。
+- 改为：清单只写「下载地址 + sha256 + 大小」，插件装好后自动下载 → 校验 → 解压 → 复检 → 记状态。用户不用自己找 Blender，效果等于"装插件把工具也装好"。
+- **实测自家市场服务器下行只有 46–142 KB/s**（400MB 要 45~140 分钟，不可行），所以清单地址改用国内镜像（南大镜像 37.8 MB/s，10 秒下完，文件字节与官方 sha256 完全一致）。两个工具包仍上传到了市场服务器 `public/tools/`（`blender-4.5.17-windows-x64.zip`、`uv-0.13.13-windows-x64.zip`）作为备份/离线源。
+
+### 改了什么
+
+**后端**
+
+- 新文件 `backend/toolchain.ts`：依赖检测（磁盘 + `installed.json`）、下载（流式写盘、进度回调、30 分钟总超时 + 120 秒无数据超时）、sha256 与大小校验、zip 解压（优先用 Windows 自带 bsdtar，失败退 `Expand-Archive`）、顶层目录拍平、`<exe> --version` 复检、生成 `tools/bin` 命令壳（blender / uv / uvx）。
+- `plugin.json` 新增 `requires` 字段（`types.ts` 的 `ToolRequirement`：id / name / version / url / sha256 / size / exe / expect / shims / optional / note）；`url` 支持 `@market/` 前缀，跟着「设置 → 插件市场地址」走。
+- `studio.ts`：新 API `plugins.tools`（状态快照）、`plugins.tool.install`（手动/重试）；市场安装与本地安装后自动开装缺失依赖；`tools/bin` 加进 `setExtraPaths`；新事件 `tools-changed` 推进度。
+- `plugins.ts`：起 MCP 时注入 `BOT_TOOL_<ID>` = 可执行文件绝对路径（只注入已装好的）。
+- `mcpHost.ts`：spawn 改用 `cliEnv()`。之前 `setExtraPaths` 对 MCP 进程根本不生效，插件装好的 `uvx` 会找不到。
+- 市场侧：`pack-plugin.mjs` 与服务器 `server.mjs` 的索引条目带上 `requires`；`server.mjs` 放行 `/tools/`（工具体包）。顺手修了 `publish-market.mjs` 的老问题：`scp` 用 `stdio: 'inherit'` 时 `execFileSync` 返回 null，`--upload` 最后一步会崩。
+
+**插件 `game-mcp-blender` → 0.2.0「Blender 建模工坊」**
+
+- MCP 从旧包 `uvx blender-mcp`（PyPI 上停在 2.0.0）换成 `uvx --from mcp-for-blender mcp-for-blender`；项目 `ahujasid/mcp-for-blender` 37,721★、最后提交 2026-12-04。关掉遥测与 MCP 侧更新检查，PyPI 走清华镜像。
+- 依赖：Blender 4.5.17（官方 sha256）+ uv 0.13.13；只做 Windows x64。
+- 新增 `skills/blender/SKILL.md`：MCP 通道 / headless 通道、导出 glb 的脚本模板、交付口径（面数/命名/单位）、故障对照表。
+
+**界面**
+
+- 插件页卡片显示依赖与状态；详情页有进度条、失败原因、手动下载 / 重试；进度靠 `tools-changed` 事件实时刷新。
+
+### 验证（都真跑过）
+
+- `uvx --from mcp-for-blender mcp-for-blender`：握手成功（5.2s），`tools/list` 返回 12 个工具（系统 uvx 与插件装好的 uvx 0.13.13 各测一次）。
+- 端到端：按插件清单把两个工具装进 `D:\mybot\BotStudio-data\tools`——Blender 19 秒、uv 5 秒，均 `ready`；`blender.exe --version` 输出 `Blender 4.5.17 LTS`；`uvx --version` 输出 `0.13.13`。
+- 真干活：`blender -b -P export-test.py` 新建立方体并导出 glb，产出 1732 字节、1 个物体。
+- 新增 `toolchain.test.ts` 4 项（正常安装 + 命令壳 + PATH 注入、sha256 不符拒绝、大小不符拒绝、清单非法）；`npm test` 92 项全过；`npm run typecheck` / `npm run build` 通过。
+- 市场：`game-mcp-blender` 0.2.0 已发布（8350 字节包），远端 `index.json` 带 `requires`，`/tools/` 下两个包 HTTP 200 且大小正确。
+
+### 未做 / 未验证
+
+- macOS / Linux 的 Blender 便携包（本次只做 Windows x64）。
+- 用户机器上**没有 Python** 时，`uvx` 会去 GitHub 拉 CPython，国内可能很慢或失败——本机已有 Python 3.12/3.14，这条路径**未验证**；SKILL 故障表里写了应对办法，后续可考虑把 Python 也纳入依赖。
+- `mcp-for-blender` 的 12 个工具里，`generate_3d/image/video`、`generate_gaussian_world` 依赖第三方服务，未逐个验证。
+
 ---
 
 ## 团队调度 B 档 + 插队三修 · 2026-12-08

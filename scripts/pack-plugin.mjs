@@ -86,6 +86,7 @@ const entry = {
   author: manifest.author,
   stages: manifest.stages ?? [],
   skills: (manifest.skills ?? []).map((s) => path.basename(path.dirname(s))),
+  requires: manifest.requires ?? [],
   size: bytes.length,
   sha256,
   download: fileName,

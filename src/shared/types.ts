@@ -713,6 +713,8 @@ export const API_METHODS = [
   'plugins.market.install',
   'plugins.install',
   'plugins.dir',
+  'plugins.tools',
+  'plugins.tool.install',
   'templates.list',
   'templates.save',
   'templates.remove',
@@ -758,6 +760,8 @@ export type StudioEvent =
   | { type: 'pending-changed'; agentId: string; pending: PendingItem[] }
   | { type: 'pipeline-changed' }
   | { type: 'plugins-changed'; plugins: PluginView[] }
+  /** 插件依赖的工具：下载进度/装好/失败 */
+  | { type: 'tools-changed'; tools: ToolStatusView[] }
   | { type: 'channels-changed'; channels: Channel[] }
   | { type: 'channel-message'; channelId: string; message: ChannelMessage }
   | { type: 'routines-changed'; agentId: string; routines: Routine[] }
@@ -801,6 +805,51 @@ export interface PluginManifestView {
   /** 工作流插件提供的图（启用后可在工作流页"从插件新建"） */
   workflows?: WorkflowTemplate[];
   stages?: string[];
+  /** 依赖的外部工具（如 Blender 便携版）：插件装好后按清单下载到本机 tools 目录 */
+  requires?: ToolRequirement[];
+}
+
+/** 插件依赖的工具：清单里只写地址与校验值，安装时才真正下载（Blender 便携包近 400MB，塞不进插件包） */
+export interface ToolRequirement {
+  /** blender */
+  id: string;
+  name?: string;
+  /** 4.5.17：装到 <tools>/<id>/<version>/ */
+  version?: string;
+  /** 下载地址；@market/ 开头表示走当前插件市场服务器 */
+  url: string;
+  /** 下载文件的 sha256（必填，校验不过不装） */
+  sha256: string;
+  /** 文件字节数（可选，用来提前校验大小） */
+  size?: number;
+  /** 解压后要用的可执行文件（相对安装目录），如 blender.exe */
+  exe?: string;
+  /** 复检：<exe> --version 输出要包含这段文字 */
+  expect?: string;
+  /** 额外要暴露的命令名 → 同目录可执行文件（如 uv 包里的 uv.exe / uvx.exe）；不写就用 id 对应 exe */
+  shims?: Record<string, string>;
+  /** 可选依赖：没装上也照样能用插件的其它功能 */
+  optional?: boolean;
+  /** 给老板看的说明（多大、装到哪） */
+  note?: string;
+}
+
+export type ToolState = 'missing' | 'installing' | 'ready' | 'failed';
+
+export interface ToolStatusView {
+  id: string;
+  name: string;
+  version: string;
+  state: ToolState;
+  optional?: boolean;
+  note?: string;
+  /** 安装目录与可执行文件绝对路径（装好后才有） */
+  dir?: string;
+  exe?: string;
+  /** 下载进度（字节） */
+  received?: number;
+  total?: number;
+  error?: string;
 }
 
 export interface WorkflowTemplate {
@@ -846,6 +895,8 @@ export interface MarketPlugin {
   author?: string;
   stages?: string[];
   skills?: string[];
+  /** 依赖的外部工具（市场页在装之前就能提示"还要装 Blender"） */
+  requires?: ToolRequirement[];
   /** 包大小（字节）与 sha256，下载后必须校验 */
   size: number;
   sha256: string;

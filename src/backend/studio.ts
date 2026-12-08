@@ -34,6 +34,7 @@ import { Channels } from './channels.js';
 import { Library } from './library.js';
 import { Workflows, pipelineGraph, pipelineSpecOf } from './workflows.js';
 import { Plugins, type PipelineModule } from './plugins.js';
+import { Toolchain } from './toolchain.js';
 import { PluginMarket, OFFICIAL_MARKET_URL } from './pluginMarket.js';
 import { loadOrchestrator, type OrchestratorLike, type PipelineReport } from './pipelineBridge.js';
 import { resolvePaths, type StudioPaths } from './paths.js';
@@ -149,6 +150,8 @@ export class Studio {
   /** 按助手生成的 MCP 配置缓存：每个助手一个文件，浏览器才落到它自己那一页 */
   private readonly mcpConfigByAgent = new Map<string, string>();
   readonly plugins: Plugins;
+  /** 插件依赖的工具（Blender 便携版等）：下载/校验/解压/复检 */
+  readonly toolchain: Toolchain;
   readonly market: PluginMarket;
   readonly templates: AgentTemplates;
   readonly channels: Channels;
@@ -169,11 +172,19 @@ export class Studio {
     this.db = openDb(this.paths.dataDir);
     this.settings = new SettingsStore(this.db);
     this.usage = new UsageStore(this.db, () => this.settings.get(), (patch) => this.settings.set(patch));
+    this.toolchain = new Toolchain({
+      root: path.join(this.paths.dataDir, 'tools'),
+      log: (s) => this.log(s),
+      // 清单里写 @market/ 就跟着当前市场地址走，老板换服务器不用改插件
+      resolveUrl: (u) => (u.startsWith('@market/') ? `${this.settings.get().pluginMarketUrl || OFFICIAL_MARKET_URL}/${u.slice('@market/'.length)}` : u),
+      onChange: () => this.#emitTools(),
+    });
     this.plugins = new Plugins(
       builtinPluginsRoot(HERE),
       path.join(this.paths.dataDir, 'plugins'),
       () => this.settings.get().enabledPlugins,
       (ids) => this.settings.set({ enabledPlugins: ids }),
+      (p) => this.toolchain.envFor(p.requires ?? []),
     );
     this.market = new PluginMarket({
       // 没填地址就走官方市场：客户开箱就能装插件，不用先配服务器
@@ -452,8 +463,9 @@ export class Studio {
   }
 
   async start(): Promise<void> {
-    // 老板在设置里加的"助手文件夹"要先进 PATH，探测和启动才找得到
-    setExtraPaths(this.settings.get().agentFolders);
+    // 老板在设置里加的"助手文件夹"要先进 PATH，探测和启动才找得到；
+    // 插件装好的工具（blender 等）也放进 PATH，助手直接敲名字就能用
+    setExtraPaths([...this.settings.get().agentFolders, this.toolchain.binDir]);
     // 不再自动创建"AI 头头"：老板进来自己创建助手、自己命名（模板只作起点）。
     this.#retireLegacyDefaultAgent();
     if (this.agents.list().length === 0) this.log('[启动] 还没有助手，等老板创建');
@@ -918,6 +930,33 @@ export class Studio {
 
   #emitAgents() {
     this.bus.emit({ type: 'agents-changed', agents: this.views() });
+  }
+
+  /** 全部插件声明的工具依赖（按 id 去重：多个插件要同一个 Blender 只装一次） */
+  #toolRequirements(): import('../shared/types.js').ToolRequirement[] {
+    const byId = new Map<string, import('../shared/types.js').ToolRequirement>();
+    for (const p of this.plugins.list()) for (const r of p.requires ?? []) if (r?.id && !byId.has(r.id)) byId.set(r.id, r);
+    return [...byId.values()];
+  }
+
+  /** 工具依赖状态快照（界面与安装进度都看这个） */
+  toolStatus(): import('../shared/types.js').ToolStatusView[] {
+    return this.toolchain.status(this.#toolRequirements());
+  }
+
+  #emitTools() {
+    this.bus.emit({ type: 'tools-changed', tools: this.toolStatus() });
+  }
+
+  /** 插件装好后顺带把依赖工具装上（老板要的就是"选了插件，工具也一并装好"） */
+  #installMissingTools(): void {
+    for (const r of this.#toolRequirements()) {
+      const st = this.toolchain.status([r])[0];
+      if (st.state === 'ready' || st.state === 'installing') continue;
+      void this.toolchain.install(r).then((done) => {
+        this.log(`[工具链] ${done.name} ${done.state === 'ready' ? '就绪' : `未就绪：${done.error ?? '未知原因'}`}`);
+      });
+    }
   }
 
   #emitThreads(agentId: string) {
@@ -1524,7 +1563,7 @@ export class Studio {
       case 'settings.set': {
         const before = this.settings.get();
         const next = this.settings.set((args[0] ?? {}) as Record<string, unknown>);
-        setExtraPaths(next.agentFolders);
+        setExtraPaths([...next.agentFolders, this.toolchain.binDir]);
         if (next.automationPort !== before.automationPort) this.#writeBrowserMcpConfig();
         if (String(before.enabledPlugins) !== String(next.enabledPlugins)) {
           this.plugins.forget();
@@ -1631,6 +1670,7 @@ export class Studio {
         const p = await this.market.install(asString(args[0], 200));
         const list = this.plugins.list();
         this.bus.emit({ type: 'plugins-changed', plugins: list });
+        this.#installMissingTools();
         return p;
       }
       /** 从本地文件夹安装（更新同 id 也行）：加插件不用重新打包发版 */
@@ -1639,10 +1679,20 @@ export class Studio {
         const list = this.plugins.list();
         this.bus.emit({ type: 'plugins-changed', plugins: list });
         this.log(`[插件] 已从本地安装 ${p.id} v${p.version}`);
+        this.#installMissingTools();
         return p;
       }
       case 'plugins.dir':
         return { dir: path.join(this.paths.dataDir, 'plugins') };
+      /** 插件依赖的工具状态（没装 / 下载中 / 装好 / 失败） */
+      case 'plugins.tools':
+        return this.toolStatus();
+      case 'plugins.tool.install': {
+        const id = asString(args[0], 200);
+        const req = this.#toolRequirements().find((r) => r.id === id);
+        if (!req) throw new Error(`没有这个工具依赖：${id}（先装声明它的插件）`);
+        return this.toolchain.install(req);
+      }
       case 'templates.list':
         return this.templates.list();
       case 'templates.save':

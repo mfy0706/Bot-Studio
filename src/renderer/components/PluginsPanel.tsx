@@ -1,9 +1,9 @@
 // 插件页：两个来源——「已安装」（本地，可启停）与「市场」（服务器端索引，点安装才下载）。
 // 布局：页签 + 搜索 + 卡片网格 + 列表⇄详情。
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App as AntApp, Button, Empty, Input, Spin, Switch, Tabs, Tag } from 'antd';
+import { App as AntApp, Button, Empty, Input, Progress, Spin, Switch, Tabs, Tag } from 'antd';
 import { ArrowLeftOutlined, CloudDownloadOutlined, FolderOpenOutlined, ImportOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import type { MarketEntry, PluginView } from '@shared/types';
+import type { MarketEntry, PluginView, ToolRequirement, ToolStatusView } from '@shared/types';
 import { api, errorText } from '../api';
 import { getLocale, useT } from '../i18n';
 
@@ -49,8 +49,19 @@ export function PluginsPanel() {
   const [cat, setCat] = useState<string>('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [installing, setInstalling] = useState<string | null>(null);
+  const [toolBusy, setToolBusy] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(() => new URLSearchParams(location.hash.replace(/^#/, '')).get('plugin'));
   const [skillText, setSkillText] = useState<Record<string, string>>({});
+  /** 插件依赖的工具（Blender 便携版等）状态 */
+  const [tools, setTools] = useState<ToolStatusView[]>([]);
+
+  const loadTools = useCallback(async () => {
+    try {
+      setTools(await api.call<ToolStatusView[]>('plugins.tools'));
+    } catch {
+      // 工具状态读不到不影响插件列表
+    }
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -74,7 +85,18 @@ export function PluginsPanel() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadTools();
+  }, [load, loadTools]);
+
+  // 后端推进度：下载中、装好、失败都靠这条事件刷新，不用轮询
+  useEffect(
+    () =>
+      api.onEvent((evt) => {
+        if (evt.type === 'tools-changed') setTools(evt.tools);
+        else if (evt.type === 'plugins-changed') void load();
+      }),
+    [load],
+  );
 
   useEffect(() => {
     if (source === 'market' && market === null) void loadMarket();
@@ -143,8 +165,20 @@ export function PluginsPanel() {
     }
   };
 
-  const openSkill = async (p: PluginView, name: string) => {
-    const key = `${p.id}:${name}`;
+  /** 手动装依赖工具：装插件后会自动开始，这里用于失败重试 / 可选依赖 */
+  const installTool = async (id: string) => {
+    setToolBusy(id);
+    try {
+      await api.call<ToolStatusView>('plugins.tool.install', id);
+      await loadTools();
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setToolBusy(null);
+    }
+  };
+
+  const openSkill = async (p: PluginView, name: string) => {    const key = `${p.id}:${name}`;
     if (skillText[key]) {
       setSkillText((m) => {
         const n = { ...m };
@@ -182,6 +216,26 @@ export function PluginsPanel() {
   const current = (list ?? []).find((p) => p.id === openId) ?? null;
   const activePipeline = (list ?? []).find((p) => p.enabled && p.kind === 'pipeline');
   const count = (arr: Array<{ kind: string }> | null, k: Kind) => (arr ?? []).filter((p) => k === 'all' || p.kind === k).length;
+
+  /** 依赖工具状态文案 */
+  const depState = (st?: ToolStatusView) =>
+    !st || st.state === 'missing' ? t('plugins.depMissing') : st.state === 'ready' ? t('plugins.depReady') : st.state === 'installing' ? t('plugins.depInstalling') : t('plugins.depFailed');
+
+  /** 卡片上的依赖条（只看状态，真正安装按钮在详情页，避免卡片嵌套按钮） */
+  const depChips = (reqs: ToolRequirement[]) =>
+    reqs.length === 0 ? null : (
+      <div className="plugin-block">
+        <div className="plugin-block-title">{t('plugins.deps')}（{reqs.length}）</div>
+        <div className="plugin-chips">
+          {reqs.map((r) => (
+            <span className="plugin-chip" key={r.id}>
+              {r.name || r.id}{r.version ? ` ${r.version}` : ''} · {depState(tools.find((x) => x.id === r.id))}
+              {r.optional ? `（${t('plugins.depOptional')}）` : ''}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
 
   // 业务分类：当前来源里有哪几类、各多少个（跟随上面的形态筛选）
   const sourceList = source === 'installed' ? list : market;
@@ -228,7 +282,16 @@ export function PluginsPanel() {
 
       <div className="chat-scroll">
         {current ? (
-          <PluginDetail plugin={current} busy={busy === current.id} onToggle={(v) => void toggle(current, v)} skillText={skillText} onSkill={(n) => void openSkill(current, n)} />
+          <PluginDetail
+            plugin={current}
+            busy={busy === current.id}
+            onToggle={(v) => void toggle(current, v)}
+            skillText={skillText}
+            onSkill={(n) => void openSkill(current, n)}
+            tools={tools}
+            toolBusy={toolBusy}
+            onInstallTool={(id) => void installTool(id)}
+          />
         ) : (
           <div className="plugins-wrap">
             <p className="plugins-sub">{t('plugins.subtitle')}</p>
@@ -336,6 +399,7 @@ export function PluginsPanel() {
                           <div className="plugin-skill-line">{p.skillSummaries.map((s) => s.name).join(' · ')}</div>
                         </div>
                       )}
+                      {depChips(p.requires ?? [])}
                     </button>
                   ))}
                 </div>
@@ -377,6 +441,7 @@ export function PluginsPanel() {
                         </div>
                       </div>
                     )}
+                    {depChips(m.requires ?? [])}
                     <div className="plugin-market-foot">
                       <Button
                         type={m.updateAvailable ? 'primary' : 'default'}
@@ -408,6 +473,9 @@ function PluginDetail(props: {
   onToggle: (v: boolean) => void;
   skillText: Record<string, string>;
   onSkill: (name: string) => void;
+  tools: ToolStatusView[];
+  toolBusy: string | null;
+  onInstallTool: (id: string) => void;
 }) {
   const t = useT();
   const p = props.plugin;
@@ -442,6 +510,43 @@ function PluginDetail(props: {
           <ol className="plugin-steps">
             {p.stages!.map((s, i) => <li key={i}><span className="n">{i + 1}</span>{s}</li>)}
           </ol>
+        </section>
+      )}
+
+      {(p.requires ?? []).length > 0 && (
+        <section className="plugin-section">
+          <h3>{t('plugins.deps')}（{p.requires!.length}）</h3>
+          <p className="plugins-sub" style={{ marginTop: 0 }}>{t('plugins.depAutoHint')}</p>
+          {p.requires!.map((r) => {
+            const st = props.tools.find((x) => x.id === r.id);
+            const state = st?.state ?? 'missing';
+            const pct = state === 'installing' && st?.total ? Math.round(((st.received ?? 0) / st.total) * 100) : 0;
+            return (
+              <div className="plugin-skill" key={r.id}>
+                <div className="plugin-skill-row">
+                  <span className="plugin-skill-name">
+                    {r.name || r.id}{r.version ? ` ${r.version}` : ''}
+                  </span>
+                  <span className="plugin-skill-desc">
+                    {state === 'ready'
+                      ? `${t('plugins.depReady')}${st?.exe ? ` · ${st.exe}` : ''}`
+                      : state === 'installing'
+                        ? `${t('plugins.depInstalling')}${st?.total ? ` ${Math.round((st.received ?? 0) / 1024 / 1024)}/${Math.round(st.total / 1024 / 1024)} MB` : ''}`
+                        : state === 'failed'
+                          ? `${t('plugins.depFailed')}：${st?.error ?? ''}`
+                          : r.note || t('plugins.depMissing')}
+                  </span>
+                  {state !== 'ready' && state !== 'installing' && (
+                    <Button size="small" loading={props.toolBusy === r.id} onClick={() => props.onInstallTool(r.id)}>
+                      {state === 'failed' ? t('plugins.depRetry') : t('plugins.depInstall')}
+                    </Button>
+                  )}
+                  {r.optional && <Tag bordered={false}>{t('plugins.depOptional')}</Tag>}
+                </div>
+                {state === 'installing' && <Progress percent={pct} size="small" status="active" />}
+              </div>
+            );
+          })}
         </section>
       )}
 

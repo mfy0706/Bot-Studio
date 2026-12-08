@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { PluginView, SkillSummary, WorkflowTemplate } from '../shared/types.js';
+import type { PluginView, SkillSummary, ToolRequirement, WorkflowTemplate } from '../shared/types.js';
 import { AGENT_DIR, describe } from './knowledge.js';
 
 export type { PluginView };
@@ -31,6 +31,8 @@ export interface PluginManifest {
   workflows?: WorkflowTemplate[];
   /** 里程碑/阶段（可选，供市场页展示） */
   stages?: string[];
+  /** 依赖的外部工具（如 Blender 便携版）：装好后由 toolchain 下载，路径注入 MCP 环境变量 */
+  requires?: ToolRequirement[];
 }
 
 export interface PipelineModule {
@@ -46,6 +48,8 @@ export class Plugins {
     readonly userRoot: string,
     private readonly enabled: () => string[],
     private readonly setEnabled: (ids: string[]) => void,
+    /** 依赖工具的路径注入（BOT_TOOL_BLENDER=…）；没装就是空对象 */
+    private readonly toolEnv: (p: PluginManifest) => Record<string, string> = () => ({}),
   ) {
     fs.mkdirSync(userRoot, { recursive: true });
   }
@@ -178,7 +182,7 @@ export class Plugins {
         name: p.name,
         command: p.mcp!.command,
         args: p.mcp!.args ?? [],
-        env: p.mcp!.env ?? {},
+        env: { ...(p.mcp!.env ?? {}), ...this.toolEnv(p) },
       }));
   }
 
