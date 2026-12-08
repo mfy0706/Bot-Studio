@@ -50,7 +50,7 @@ print("objects:", len(bpy.data.objects), "cube_scale:", tuple(obj.scale))
 
 ## 2. headless 通道（没有 GUI 时用）
 
-插件会把 Blender 装到 `<数据目录>/tools/blender/4.5.17/`，并在 `<数据目录>/tools/bin/` 下生成 `blender` 命令，这个目录已经在助手的 PATH 里。
+Blender 由用户自己安装（插件只检测，不代下）。装好后把 `blender.exe` 所在目录加进 PATH，助手就能直接按名字调用。
 
 ```bash
 blender --version
@@ -58,7 +58,7 @@ blender -b -P export.py            # 后台跑脚本，不开界面
 blender -b model.blend -P check.py # 打开指定文件再跑脚本
 ```
 
-拿不准命令在不在时，用环境变量拿绝对路径：`$BOT_TOOL_BLENDER`（Windows：`%BOT_TOOL_BLENDER%`）。
+敲 `blender` 不通时，先 `where blender`（Windows）/ `which blender` 找绝对路径；插件检测到 PATH 里的 Blender 时会把它注入环境变量 `%BOT_TOOL_BLENDER%`，也可以直接用这个变量。
 
 headless 脚本模板（导出 glb，可直接改）：
 
@@ -96,7 +96,7 @@ print("exported:", out, os.path.getsize(out))
 | 现象 | 原因 | 怎么办 |
 | --- | --- | --- |
 | MCP 工具报 not connected / 连不上 | Blender 没开，或加载项没 Start Server | 让老板开 Blender 点 Start Server；或改走 headless |
-| `spawn uvx ENOENT` | uv 没装好（工具依赖没装完） | 插件页看「uv / uvx」状态，点安装；装完重开对话 |
-| `spawn blender ENOENT` | PATH 没带上，或工具没装 | 用 `%BOT_TOOL_BLENDER%` 绝对路径；仍没有就回插件页点安装 |
+| `spawn uvx ENOENT` | uv 没装 | 让用户自己装：`pip install uv`，装完重开对话 |
+| `spawn blender ENOENT` | Blender 没装或没进 PATH | 让用户装 Blender 并把目录加进 PATH；或用 `where blender` 找到绝对路径直接用 |
 | 导出成功但引擎里是空的 | 没 `export_apply` / 物体被隐藏 | 勾 `export_apply`，导出前 `print` 可见物体数量 |
 | 加载项版本不匹配 | 服务器与加载项版本不一致 | 重新装一次插件（会同步 uvx 那边的版本），并在 Blender 里重载加载项 |

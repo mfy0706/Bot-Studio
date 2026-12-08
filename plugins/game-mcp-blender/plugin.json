@@ -1,8 +1,8 @@
 {
   "id": "game-mcp-blender",
   "name": "Blender 建模工坊",
-  "description": "选它就等于装好 Blender：插件带一份 Blender 4.5.17 LTS 便携版清单（安装时自动下载、校验 sha256、解压到本机数据目录），并把 GitHub 上人气最高的 Blender MCP——ahujasid/mcp-for-blender（3.7 万星，持续更新）接到助手身上。助手能在 Blender 里建模、改材质、摆场景、检查场景、导出 glTF/glb、渲染预览。目前工具包只提供 Windows x64。",
-  "version": "0.2.0",
+  "description": "把 Blender 接给助手干活：MCP 用 GitHub 上人气最高的 ahujasid/mcp-for-blender（3.7 万星，持续更新），助手能在 Blender 里建模、改材质、摆场景、检查场景、导出 glTF/glb、渲染预览，也带一套无人值守的 headless 用法。Blender 与 uv 请你自己装（插件只检测并给出下载地址，不代下）。",
+  "version": "0.2.1",
   "color": "#fb923c",
   "author": "Bot Studio",
   "kind": "mcp",
@@ -20,33 +20,25 @@
   "requires": [
     {
       "id": "blender",
-      "name": "Blender 便携版",
-      "version": "4.5.17",
-      "url": "https://mirror.nju.edu.cn/blender/release/Blender4.5/blender-4.5.17-windows-x64.zip",
-      "sha256": "282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d",
-      "size": 398351060,
-      "exe": "blender.exe",
-      "expect": "Blender 4.5",
-      "note": "官方 4.5 LTS 便携包（约 380MB，sha256 与官网一致）。装到 <数据目录>/tools/blender/4.5.17/，并在 tools/bin 下生成 blender 命令。"
+      "name": "Blender 4.5+",
+      "commands": ["blender"],
+      "paths": [
+        "%ProgramFiles%\\Blender Foundation\\Blender 4.5\\blender.exe",
+        "%ProgramFiles%\\Blender Foundation\\Blender 4.4\\blender.exe",
+        "C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe"
+      ],
+      "note": "你自己装，插件不代下。官方 4.5 LTS 便携包（约 380MB）：https://download.blender.org/release/Blender4.5/blender-4.5.17-windows-x64.zip （国内可用镜像 https://mirror.nju.edu.cn/blender/release/Blender4.5/blender-4.5.17-windows-x64.zip，sha256 282b9bfc14065d6341c0d70d83992f80bde09d99e0099bff260c94bbec93803d）。解压后把目录加进 PATH，或者在 Blender 里把加载项装上即可。"
     },
     {
       "id": "uv",
       "name": "uv / uvx",
-      "version": "0.13.13",
-      "url": "https://pypi.tuna.tsinghua.edu.cn/packages/59/e9/646732e4df8bf1bae092fc6ec6ba7342e761765e21be7abc9407d55d7212/uv-0.13.13-py3-none-win_amd64.whl",
-      "sha256": "1ea07f3b99c765389a9373b132d221da89fe592571a10c561a7f0571c5a2292f",
-      "size": 15827532,
-      "exe": "uv-0.13.13.data/scripts/uvx.exe",
-      "expect": "0.13",
-      "shims": {
-        "uv": "uv.exe",
-        "uvx": "uvx.exe"
-      },
-      "note": "MCP server（mcp-for-blender）用 uvx 启动；装到 <数据目录>/tools/uv/0.13.13/。"
+      "commands": ["uvx", "uv"],
+      "note": "MCP server（mcp-for-blender）靠 uvx 启动，你自己装：pip install uv，或按官方说明 https://docs.astral.sh/uv/getting-started/installation/ 装（Windows 也可 winget install astral-sh.uv）。装完重开对话即生效。"
     }
   ],
   "stages": [
-    "装插件：自动下载 Blender 4.5.17 + uv（约 400MB，一次就好）",
+    "装插件：只做接线，不下载 Blender / uv",
+    "看依赖：插件页会告诉你本机有没有 Blender 与 uv，缺了按提示自己装",
     "加入助手：MCP 工具注入给模型（场景检查/执行脚本/看画面）",
     "打开 Blender：Sidebar 里启用 MCP for Blender 加载项并 Start Server",
     "对话里建模、导出 glTF、渲染预览"
