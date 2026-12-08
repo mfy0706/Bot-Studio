@@ -69,12 +69,16 @@ class McpClient {
 
   async #spawn(): Promise<ChildProcess> {
     const attempt = (cmd: string) => new Promise<ChildProcess>((resolve, reject) => {
+      // 新版 Node（CVE-2024-27980 之后）不允许直接 spawn .cmd/.bat，会抛 EINVAL；
+      // 这类脚本必须交给 shell 起，否则 npx 系插件（rea-agents 等）一律起不来
+      const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
       const p = spawn(cmd, this.spec.args, {
         cwd: this.spec.cwd,
         // 用 cliEnv：插件装好的工具（uvx、blender 等）在 <数据目录>/tools/bin，要靠额外 PATH 才找得到
         env: cliEnv(this.spec.env),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
+        shell: needsShell,
       });
       const onErr = (e: Error) => reject(e);
       p.once('error', onErr);

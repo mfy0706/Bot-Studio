@@ -230,6 +230,7 @@ export function PluginsPanel() {
           {reqs.map((r) => (
             <span className="plugin-chip" key={r.id}>
               {r.name || r.id}{r.version ? ` ${r.version}` : ''} · {depState(tools.find((x) => x.id === r.id))}
+              {!r.url ? `（${t('plugins.depManual')}）` : ''}
               {r.optional ? `（${t('plugins.depOptional')}）` : ''}
             </span>
           ))}
@@ -536,7 +537,7 @@ function PluginDetail(props: {
                           ? `${t('plugins.depFailed')}：${st?.error ?? ''}`
                           : r.note || t('plugins.depMissing')}
                   </span>
-                  {state !== 'ready' && state !== 'installing' && (
+                  {state !== 'ready' && state !== 'installing' && Boolean(r.url) && (
                     <Button size="small" loading={props.toolBusy === r.id} onClick={() => props.onInstallTool(r.id)}>
                       {state === 'failed' ? t('plugins.depRetry') : t('plugins.depInstall')}
                     </Button>

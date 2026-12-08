@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
@@ -72,10 +73,33 @@ export class Toolchain {
   envFor(reqs: ToolRequirement[]): Record<string, string> {
     const out: Record<string, string> = {};
     for (const r of reqs ?? []) {
-      const p = this.exePath(r.id);
-      if (p) out[`BOT_TOOL_${safeId(r.id).toUpperCase().replace(/[^\w]/g, '_')}`] = p;
+      const p = r.url ? this.exePath(r.id) : this.#detect(r);
+      if (!p) continue;
+      out[`BOT_TOOL_${safeId(r.id).toUpperCase().replace(/[^\w]/g, '_')}`] = p;
+      // 只检测型的工具通常还有自己的环境变量名（GHIDRA_INSTALL_DIR、REA_ADB_PATH…）
+      if (r.envName) out[r.envName] = p;
     }
     return out;
+  }
+
+  /**
+   * 只检测型依赖：在老板本机上找这个工具。
+   * 顺序：清单里的候选路径 → 环境变量 → PATH 里的命令。找到就返回路径，找不到返回 null。
+   */
+  #detect(r: ToolRequirement): string | null {
+    for (const raw of r.paths ?? []) {
+      const p = expandPath(raw);
+      if (p && (fs.existsSync(p) || which(p))) return p;
+    }
+    for (const name of r.envs ?? []) {
+      const v = process.env[name];
+      if (v && (fs.existsSync(v) || which(v))) return v;
+    }
+    for (const cmd of r.commands ?? []) {
+      const hit = which(cmd);
+      if (hit) return hit;
+    }
+    return null;
   }
 
   /** 清单里的依赖 → 本机状态（没装 / 装到一半 / 装好 / 失败） */
@@ -89,10 +113,16 @@ export class Toolchain {
         version: r.version || '',
         optional: Boolean(r.optional),
         note: r.note,
+        // 没写 url = 只检测不下载，界面上不出现"下载安装"按钮
+        manual: !r.url,
         state: 'missing',
       };
       const live = this.installing.get(id);
       if (live) return { ...base, ...live, state: 'installing' };
+      if (!r.url) {
+        const hit = this.#detect(r);
+        return hit ? { ...base, state: 'ready', exe: hit } : base;
+      }
       const rec = records[id];
       const exe = rec?.exe ? path.join(rec.dir, rec.exe) : '';
       if (rec && fs.existsSync(rec.dir) && (!exe || fs.existsSync(exe))) {
@@ -104,13 +134,20 @@ export class Toolchain {
     });
   }
 
-  /** 安装（或重装）一个依赖。已装好直接返回当前状态。 */
+  /** 安装（或重装）一个依赖。已装好直接返回当前状态；只检测型直接报错并给安装说明。 */
   install(req: ToolRequirement): Promise<ToolStatusView> {
     const id = safeId(req.id);
     const running = this.tasks.get(id);
     if (running) return running;
     const cur = this.status([req])[0];
     if (cur.state === 'ready') return Promise.resolve(cur);
+    if (!req.url) {
+      return Promise.resolve({
+        ...cur,
+        state: 'failed',
+        error: `「${req.name || id}」需要你自己安装：${req.note || '插件不代下这个工具'}`,
+      });
+    }
     const task = this.#install(req)
       .catch((e) => {
         const msg = (e as Error).message;
@@ -315,6 +352,33 @@ function safeId(s: string): string {
   const v = String(s ?? '').trim();
   if (!/^[\w.-]+$/.test(v)) throw new Error(`工具 id / 版本不合法：${v || '空'}`);
   return v;
+}
+
+/** 在 PATH 里找命令（Windows 会按 PATHEXT 试 .exe/.cmd/.bat） */
+function which(cmd: string): string | null {
+  const raw = String(cmd ?? '').trim();
+  if (!raw) return null;
+  if (/[\\/]/.test(raw)) return fs.existsSync(raw) ? raw : null;
+  const exts = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').filter(Boolean) : [''];
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const p = path.join(dir, `${raw}${ext}`);
+      if (fs.existsSync(p)) return p;
+    }
+    const bare = path.join(dir, raw);
+    if (fs.existsSync(bare)) return bare;
+  }
+  return null;
+}
+
+/** 清单里的路径可能带 %VAR% 或 ~，展开成本机真实路径 */
+function expandPath(p: string): string {
+  let s = String(p ?? '').trim();
+  if (!s) return '';
+  s = s.replace(/%([^%]+)%/g, (m, k: string) => process.env[k] ?? m);
+  if (s.startsWith('~')) s = path.join(os.homedir(), s.slice(1));
+  return s;
 }
 
 /** 跑命令并取输出（stdout+stderr）；返回 null 表示命令本身没跑起来（交给调用方兜底） */

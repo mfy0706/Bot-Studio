@@ -809,17 +809,19 @@ export interface PluginManifestView {
   requires?: ToolRequirement[];
 }
 
-/** 插件依赖的工具：清单里只写地址与校验值，安装时才真正下载（Blender 便携包近 400MB，塞不进插件包） */
+/** 插件依赖的工具。两种形态：
+ *  1) 自动安装：给了 url + sha256，装插件时下载到本机 tools 目录（Blender 这种开源免费的）
+ *  2) 只检测：不给 url（商业软件 / 体积太大 / 需要授权），插件只检测本机有没有，缺了就提示老板自己装 */
 export interface ToolRequirement {
-  /** blender */
+  /** blender / ghidra / ida */
   id: string;
   name?: string;
   /** 4.5.17：装到 <tools>/<id>/<version>/ */
   version?: string;
-  /** 下载地址；@market/ 开头表示走当前插件市场服务器 */
-  url: string;
-  /** 下载文件的 sha256（必填，校验不过不装） */
-  sha256: string;
+  /** 下载地址；@market/ 开头表示走当前插件市场服务器。留空 = 只检测不下载 */
+  url?: string;
+  /** 下载文件的 sha256（给 url 时必填，校验不过不装） */
+  sha256?: string;
   /** 文件字节数（可选，用来提前校验大小） */
   size?: number;
   /** 解压后要用的可执行文件（相对安装目录），如 blender.exe */
@@ -828,9 +830,17 @@ export interface ToolRequirement {
   expect?: string;
   /** 额外要暴露的命令名 → 同目录可执行文件（如 uv 包里的 uv.exe / uvx.exe）；不写就用 id 对应 exe */
   shims?: Record<string, string>;
+  /** 只检测型：在 PATH 里找这些命令（如 adb / java / tshark） */
+  commands?: string[];
+  /** 只检测型：候选绝对路径（支持 %VAR% 与 ~） */
+  paths?: string[];
+  /** 只检测型：这些环境变量有值就算装好（如 GHIDRA_INSTALL_DIR） */
+  envs?: string[];
+  /** 检测到之后，把路径注入 MCP 环境变量用的名字（如 REA_ADB_PATH / GHIDRA_INSTALL_DIR） */
+  envName?: string;
   /** 可选依赖：没装上也照样能用插件的其它功能 */
   optional?: boolean;
-  /** 给老板看的说明（多大、装到哪） */
+  /** 给老板看的说明（多大、装到哪、去哪下） */
   note?: string;
 }
 
@@ -850,6 +860,8 @@ export interface ToolStatusView {
   received?: number;
   total?: number;
   error?: string;
+  /** true = 只检测不下载（商业软件/超大工具），界面只给安装说明，不出下载按钮 */
+  manual?: boolean;
 }
 
 export interface WorkflowTemplate {

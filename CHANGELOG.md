@@ -8,6 +8,36 @@
 
 ---
 
+## REA 逆向插件 + 依赖"只检测不下载"模式 · 2026-12-08
+
+老板要求：把 GitHub 上的 REA（`morluto/rea`）核心逆向能力做进插件市场；**工具一律不随插件打包**（IDA 是商业授权、Ghidra 太大），插件只负责「检测本机有没有 + 提示怎么装」；REA 仓库里有用的内容（工具调用、经验、例子）**一条都不能删**。
+
+### 改了什么
+
+- `ToolRequirement` 增加**只检测型**依赖：`url` / `sha256` 变为可选；新增 `commands`（在 PATH 里找命令）、`paths`（候选绝对路径，支持 `%VAR%` 与 `~`）、`envs`（读环境变量）、`envName`（检测到后注入给 MCP 的变量名，如 `REA_ADB_PATH`、`GHIDRA_INSTALL_DIR`）。
+- `toolchain.ts`：只检测型不下载、不进安装队列；`status()` 返回 `manual: true`，`envFor()` 会把命中路径注入 MCP 环境变量；对这类依赖调 `install()` 直接返回「需要你自己装：<说明>」。
+- 插件页：依赖列表里只检测型标「需你本机自备」，不出现下载按钮，缺工具时直接显示安装说明。
+- `mcpHost.ts`：`.cmd` / `.bat` 改用 shell 启动。新版 Node（CVE-2024-27980 之后）不允许直接 spawn 这类脚本，`npx` 系的 MCP（REA 就是 `npx rea-agents mcp`）会 `EINVAL` 起不来。
+- 新插件 `paid-plugins/sec-rea`「REA 逆向工坊」1.0.0（按项目红线放 paid-plugins，不进公开仓库）：
+  - MCP：`npx -y rea-agents mcp`，npm 走 npmmirror，`REA_ANALYSIS_PROVIDER=ghidra`。
+  - **原样保留** REA npm 包里的 `skills/reverse-engineer-anything/`（SKILL.md + 6 个 references，共 73KB）以及 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`DISCLAIMER.md`、`README.md`。
+  - 13 个依赖全部只检测：python、java、ghidra、ida、apktool、jadx、adb、frida、mitmdump、tshark、yara、binwalk、sigrok-cli。
+
+### 验证
+
+- `rea mcp` 实测：握手成功（rea 6.7.0），`tools/list` 返回 **207 个工具**；`rea capabilities` 能识别 ghidra provider。
+- 本机依赖检测实跑：python / java / apktool / adb / frida 命中并注入 `REA_APKTOOL_COMMAND`、`REA_ADB_PATH` 等；ghidra / ida / jadx / tshark / yara / binwalk / sigrok-cli 正确报缺并给出装法。
+- 插件打包 138,402 字节（上限 5MB），已发布：远端 `sec-rea 1.0.0`，13 个依赖全部「需自备」、0 个自动下载。
+- `check-plugin-policy` 通过；`npm run typecheck` 通过。
+
+### 未做 / 未验证
+
+- `npx -y rea-agents mcp` 经 mcpHost 的 shell 分支端到端启动没实测（只验证了 `node scripts/rea.mjs mcp` 这条等价路径；npx 首次启动要下 148 个包，约 2 分钟）。
+- 只检测型依赖**不校验版本**（本机 java 是 11，Ghidra 11.3 要 21，界面仍显示 ready）。
+- Ghidra（424MB）与 apktool（22MB）此前已上传到市场服务器 `/tools/`，本插件不再引用，留作备份。
+
+---
+
 ## 插件依赖工具链 + Blender 插件 0.2.0 · 2026-12-08
 
 老板的要求：插件市场里选中插件后，它依赖的工具也一并装好，之后模型通过 MCP/CLI 操控工具。这一版先把 **Blender** 打通。
