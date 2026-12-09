@@ -56,10 +56,10 @@ export class Catalog {
           row.installed = probe.available;
           row.reason = probe.reason;
           if ((probe.available || id === 'trae') && typeof p.status === 'function') {
-            // 模型列表要启动 CLI，可能十几秒：给 16 秒上限（WorkBuddy 登录探测要发一次小请求），超时就如实标出来，别让界面一直"探测中"
+            // 模型列表要启动 CLI，可能十几秒：给 30 秒上限（WorkBuddy 登录探测要发一次小请求），超时就如实标出来，别让界面一直"探测中"
             const st = await Promise.race([
-              p.status(),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 16_000)),
+              p.status(force),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 30_000)),
             ]);
             if (st) {
               row.login = st.login;

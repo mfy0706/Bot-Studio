@@ -11,5 +11,6 @@ export interface ProviderStatusResult {
 
 export interface CatalogEntry extends ProviderAdapter {
   id: ProviderId;
-  status(): Promise<ProviderStatusResult>;
+  /** force = 老板手点探测：绕过缓存，重新问一次 CLI */
+  status(force?: boolean): Promise<ProviderStatusResult>;
 }

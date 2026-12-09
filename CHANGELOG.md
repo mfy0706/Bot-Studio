@@ -8,6 +8,31 @@
 
 ---
 
+## v0.3.8 · 2026-12-09（新增 Bot 实体：用 CLI 干活、在 Studio 里看内容；登录探测改造）
+
+老板要求：创建入口分开——助手还是助手，「Bot」单独建；Bot 由 Trae / WorkBuddy / Claude / Codex / OpenCode 这类 CLI 干活，老板在 Bot Studio 里看它做了什么；Bot 跟助手一样能进任务、当主助手或辅助手，规则、长记忆、技能、插件都一样。
+
+**Bot 实体**
+- `AgentConfig` / `CreateAgentInput` 增加 `kind: 'assistant' | 'bot'`，老数据没有这个字段按助手算（不迁移）。
+- 后端 `agents.create` 落 `kind`；`studio.ts` 校验：`kind=bot` 时 provider 不能是 `direct` / `local`，否则报错。
+- 侧栏「+」改成下拉：`新建助手` / `新建 Bot（用 CLI 干活）`，Bot 入口走 `editing = 'new-bot'`。
+- `CreateAgentView` 支持 `kind`：Bot 模式下标题/按钮/说明按 Bot 展示，模型下拉只列 6 个 CLI 驱动。
+- 助手列表里 Bot 显示 `BOT` 标签（紫色）。
+- 任务、派活、队列、规则铁律、长记忆、技能、插件全部复用现有机制，没有另建一套。
+
+**WorkBuddy 登录探测改造**
+- `ProviderAdapter.status(force)`：老板点「探测」时 `force=true`，绕过 `loginCache`（原来 3 分钟缓存，登录完立刻探测仍显示旧结论）。
+- `--version` 与登录探测 `-p` 并发跑（原来串行，等待时间叠加导致前端先超时）；`--help` 清单只在模型列表为空时才跑。
+- `Catalog` 单驱动探测上限 16s → 30s，超时提示保留。
+
+**证据与限制**
+- 本机 `codebuddy --help` 没有 `status` / `whoami` 子命令；`~/.codebuddy` 下只有 `user-state.json`（启动计数），没有账号凭据文件。所以"读本地痕迹判断登录"这条路不成立，登录仍只能靠真发一次极小请求判断——如实说明。
+- `npm run typecheck` 过、`npm test` 95 项全过。
+- **未验证**：装包后 Bot 创建/列表标签的实际界面效果；登录探测改造后是否能让"登录后立即探测"正确变成已登录（需要先把 CLI 登录成功才能验）。
+- **流程说明**：本次仍未按约定先复制 `.backup/`，回滚基线是 git 提交 `27dbf55`。
+
+---
+
 ## v0.3.7 · 2026-12-09（交付与验收分成两步：先本人自检，主助手才验收）
 
 老板要求：**先让队员自检自修，自检通过后主助手才做负责人验收；两件事不许同时进行、交叉干扰。**

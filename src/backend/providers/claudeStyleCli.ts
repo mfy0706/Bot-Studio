@@ -13,8 +13,8 @@ export interface CliSpec {
   id: ProviderId;
   /** 启动命令与前置参数（node 脚本之类），后面拼运行参数 */
   command: () => { cmd: string; pre: string[]; shell?: boolean } | null;
-  /** 探测登录/模型：返回 login 状态、模型列表 */
-  statusProbe: () => Promise<{ login: 'ok' | 'required' | 'unknown'; detail?: string; models?: Array<{ id: string; label?: string }>; modelsReason?: string; version?: string }>;
+  /** 探测登录/模型：返回 login 状态、模型列表；force = 老板手点探测，绕过缓存 */
+  statusProbe: (force?: boolean) => Promise<{ login: 'ok' | 'required' | 'unknown'; detail?: string; models?: Array<{ id: string; label?: string }>; modelsReason?: string; version?: string }>;
   /** 登录方式提示（给老板看） */
   loginHint: string;
   /** 浏览器 MCP 配置文件的路径（支持 --mcp-config 的 CLI 才会用上）；按助手给不同文件，好让它用自己那一页浏览器 */
@@ -111,8 +111,8 @@ export class ClaudeStyleCliProvider implements ProviderAdapter {
     });
   }
 
-  status() {
-    return this.spec.statusProbe();
+  status(force = false) {
+    return this.spec.statusProbe(force);
   }
 
   async runTurn(input: TurnInput, _host: ProviderHost, onEvent: (e: ProviderEvent) => void) {

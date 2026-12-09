@@ -34,6 +34,8 @@ export interface AgentConfig {
   id: string;
   name: string;
   title?: string;
+  /** 实体类型：助手（用模型接口） / Bot（用 CLI 工具干活）；老数据没有这个字段，按助手算 */
+  kind?: 'assistant' | 'bot';
   /** 给队友与老板看的简介 */
   description?: string;
   /** 系统指令（这个队友的岗位说明与规矩） */

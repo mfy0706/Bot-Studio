@@ -13,6 +13,8 @@ export interface AgentPaths {
 
 export interface CreateAgentInput {
   name: string;
+  /** assistant = 助手（模型接口）；bot = 由 CLI 干活、你在 Studio 里看内容 */
+  kind?: 'assistant' | 'bot';
   title?: string;
   description?: string;
   instructions?: string;
@@ -72,6 +74,7 @@ export class AgentStore {
     const agent: AgentConfig = {
       id,
       name: input.name.trim() || '新队友',
+      kind: input.kind ?? 'assistant',
       title: input.title,
       description: input.description,
       instructions: input.instructions,

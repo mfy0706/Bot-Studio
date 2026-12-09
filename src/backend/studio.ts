@@ -1162,12 +1162,18 @@ export class Studio {
         const a = (args[0] ?? {}) as Record<string, unknown>;
         const s = this.settings.get();
         const ws = asOptionalString(a.workspacePath, 1_000);
+        const kind: 'assistant' | 'bot' = a.kind === 'bot' ? 'bot' : 'assistant';
+        const provider = isProviderId(a.provider) ? (a.provider as ProviderId) : s.defaultProvider;
+        if (kind === 'bot' && (provider === 'direct' || provider === 'local')) {
+          throw new Error('Bot 要选一个 CLI 驱动（WorkBuddy / Trae / Claude / Codex / OpenCode / 千问办公），不能选内置接口或本地模型');
+        }
         const input: CreateAgentInput = {
           name: asString(a.name ?? '新队友', 80),
+          kind,
           title: asOptionalString(a.title, 120),
           description: asOptionalString(a.description, 2_000),
           instructions: asOptionalString(a.instructions, 20_000),
-          provider: isProviderId(a.provider) ? (a.provider as ProviderId) : s.defaultProvider,
+          provider,
           model: asOptionalString(a.model, 200) ?? s.defaultModel,
           profileId: asOptionalString(a.profileId, 64) ?? (isProviderId(a.provider) && a.provider !== 'direct' ? undefined : s.activeDirectProfile || undefined),
           reasoningEffort: asOptionalString(a.reasoningEffort, 40),

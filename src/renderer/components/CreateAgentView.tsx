@@ -10,24 +10,32 @@ import { useT } from '../i18n';
 
 const COLORS = ['#8b6cf6', '#60a5fa', '#4ade80', '#fb923c', '#f472b6', '#facc15', '#22d3ee', '#a3a3a3'];
 
+/** Bot 只能用 CLI 驱动：内置接口 / 本地模型不算"用工具干活" */
+const CLI_PROVIDERS: ProviderId[] = ['workbuddy', 'trae', 'claude-cli', 'qwenwork', 'codex-app-server', 'opencode'];
+
 interface Props {
   templates: AgentTemplate[];
   defaults: { provider: ProviderId; model: string };
+  /** assistant = 助手（模型接口）；bot = 由 CLI 干活、你在 Studio 里看内容 */
+  kind?: 'assistant' | 'bot';
   /** 还没有任何助手时显示"创建第一个助手" */
   empty?: boolean;
   onCreated: (agent: AgentConfig) => void;
   onCancel?: () => void;
 }
 
-export function CreateAgentView({ templates, defaults, empty, onCreated, onCancel }: Props) {
+export function CreateAgentView({ templates, defaults, kind = 'assistant', empty, onCreated, onCancel }: Props) {
   const { message } = AntApp.useApp();
   const t = useT();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
   const [title, setTitle] = useState('');
-  const initialProvider = (SELECTABLE_PROVIDERS as ProviderId[]).includes(defaults.provider) ? defaults.provider : 'direct';
-  const [provider, setProvider] = useState<ProviderId>(initialProvider);
+  const pickProvider = (want: ProviderId): ProviderId =>
+    kind === 'bot'
+      ? (CLI_PROVIDERS.includes(want) ? want : CLI_PROVIDERS[0])
+      : ((SELECTABLE_PROVIDERS as ProviderId[]).includes(want) ? want : 'direct');
+  const [provider, setProvider] = useState<ProviderId>(pickProvider(defaults.provider));
   const [model, setModel] = useState(defaults.model);
   const [color, setColor] = useState(COLORS[0]);
   const [access, setAccess] = useState<'workspace' | 'ask' | 'full'>('ask');
@@ -109,7 +117,7 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
   }, []);
 
   useEffect(() => {
-    setProvider((SELECTABLE_PROVIDERS as ProviderId[]).includes(defaults.provider) ? defaults.provider : 'direct');
+    setProvider(pickProvider(defaults.provider));
     setModel(defaults.model);
   }, [defaults.provider, defaults.model]);
 
@@ -154,6 +162,7 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
     try {
       const a = await api.call<AgentConfig>('agents.create', {
         name: n,
+        kind,
         title: title.trim() || undefined,
         description: description.trim() || undefined,
         instructions: instructions.trim() || undefined,
@@ -175,14 +184,14 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
   return (
     <section className="main create-view">
       <div className="chat-head">
-        <span className="name">{empty ? t('create.firstTitle') : t('create.title')}</span>
+        <span className="name">{empty ? t(kind === 'bot' ? 'create.botFirstTitle' : 'create.firstTitle') : t(kind === 'bot' ? 'create.botTitle' : 'create.title')}</span>
         {onCancel && <div className="right"><Button size="small" type="text" onClick={onCancel}>{t('create.cancel')}</Button></div>}
       </div>
 
       <div className="chat-scroll">
         <div className="create-wrap">
           <div className="create-tip">
-            不知道要建几个？建一个就够，然后跟它说「帮我搭个团队」，它会自己建人，你只点同意。
+            {kind === 'bot' ? t('create.botHint') : '不知道要建几个？建一个就够，然后跟它说「帮我搭个团队」，它会自己建人，你只点同意。'}
           </div>
           <div className="create-hero">
             <div className="create-avatar" style={{ background: color }}>{name.trim().slice(0, 1).toUpperCase() || <RobotOutlined />}</div>
@@ -226,7 +235,7 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
                 <Select
                   value={provider}
                   onChange={(v) => setProvider(v as ProviderId)}
-                  options={SELECTABLE_PROVIDERS.map((value) => ({ value, label: PROVIDER_LABELS[value] }))}
+                  options={(kind === 'bot' ? CLI_PROVIDERS : (SELECTABLE_PROVIDERS as ProviderId[])).map((value) => ({ value, label: PROVIDER_LABELS[value] }))}
                   popupMatchSelectWidth={false}
                   style={{ width: 200 }}
                 />
@@ -317,7 +326,7 @@ export function CreateAgentView({ templates, defaults, empty, onCreated, onCance
 
       <div className="create-footer">
         <Button type="primary" size="large" loading={saving} disabled={!name.trim()} onClick={() => void create()}>
-          {empty ? t('create.firstButton') : t('create.button')}
+          {kind === 'bot' ? t('create.botButton') : (empty ? t('create.firstButton') : t('create.button'))}
         </Button>
       </div>
     </section>

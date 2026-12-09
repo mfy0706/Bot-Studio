@@ -55,28 +55,23 @@ export class WorkBuddyProvider extends ClaudeStyleCliProvider {
       command: () =>
         w ? (w.standalone ? { cmd: w.cli, pre: [], shell: false } : { cmd: w.node, pre: [w.cli], shell: false }) : null,
       loginHint: WORKBUDDY_LOGIN_HINT,
-      statusProbe: async () => {
+      statusProbe: async (force = false) => {
         if (!w) return { login: 'unknown' as const, detail: '未找到 CodeBuddy CLI（可用环境变量 BOT_WORKBUDDY_EXE 指定 codebuddy.exe）', models: [] };
+        if (force) loginCache = null;
         // 独立 codebuddy.exe 直接跑；桌面版那份是 .mjs 脚本，要用它自带的 node 跑
         const runCli = (args: string[], ms: number) =>
           w.standalone ? runToText(w.cli, args, ms) : runToText(w.node, [w.cli, ...args], ms);
-        const v = await runCli(['--version'], 15_000);
-        const version = v.out.trim().split(/\r?\n/).pop();
-        // 模型清单优先级：桌面版快照（真实、带价格）> 登录后的 models 命令 > --help 内置清单
-        let models = readDesktopModels();
-        let modelsReason = models.length
-          ? `来自 WorkBuddy 桌面版的模型配置快照（${models.length} 个，含价格倍率）`
-          : '没找到桌面版模型快照，先用 CLI 内置清单';
-        if (!models.length) {
-          const h = await runCli(['--help'], 20_000);
-          const m = h.out.match(/Currently supported:\s*\(([^)]+)\)/);
-          models = m ? m[1].split(',').map((x) => x.trim()).filter(Boolean).map((id) => ({ id })) : [];
-        }
 
-        // 登录状态：发一句最短的 -p 请求。成功=已登录，报 Authentication=未登录
+        // 版本与登录探测互不依赖，并发跑：串行会把等待时间叠起来，外层先超时
+        const [v, p] = await Promise.all([
+          runCli(['--version'], 15_000),
+          // 这个 CLI 没有 status/whoami 子命令，登录状态只能靠真发一句最短请求判断
+          runCli(['-p', '1', '--output-format', 'json', '--max-turns', '1'], 20_000),
+        ]);
+        const version = v.out.trim().split(/\r?\n/).pop();
+
         const now = Date.now();
-        if (!loginCache || now - loginCache.at > 180_000) {
-          const p = await runCli(['-p', '1', '--output-format', 'json', '--max-turns', '1'], 15_000);
+        if (force || !loginCache || now - loginCache.at > 180_000) {
           const text = `${p.out}\n${p.err}`;
           if (/Authentication required|Please use \/login|not logged/i.test(text)) {
             loginCache = { at: now, value: { login: 'required', detail: 'CLI 未登录：在弹出窗口里输入 /login（桌面版登录不算）' } };
@@ -86,6 +81,12 @@ export class WorkBuddyProvider extends ClaudeStyleCliProvider {
             loginCache = { at: now, value: { login: 'unknown', detail: text.trim().slice(0, 140) || '没拿到明确结果' } };
           }
         }
+
+        // 模型清单优先级：桌面版快照（真实、带价格）> 登录后的 models 命令 > --help 内置清单
+        let models = readDesktopModels();
+        let modelsReason = models.length
+          ? `来自 WorkBuddy 桌面版的模型配置快照（${models.length} 个，含价格倍率）`
+          : '没找到桌面版模型快照，先用 CLI 内置清单';
 
         // 已登录才问真实的模型清单（这条命令没登录会直接报 Authentication required）
         if (loginCache.value.login === 'ok') {
@@ -101,6 +102,12 @@ export class WorkBuddyProvider extends ClaudeStyleCliProvider {
           } else {
             modelsReason = 'models 命令没返回清单，先用 --help 的内置清单';
           }
+        }
+
+        if (!models.length) {
+          const h = await runCli(['--help'], 20_000);
+          const m = h.out.match(/Currently supported:\s*\(([^)]+)\)/);
+          models = m ? m[1].split(',').map((x) => x.trim()).filter(Boolean).map((id) => ({ id })) : [];
         }
 
         return { ...loginCache.value, version, models, modelsReason };

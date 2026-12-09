@@ -31,6 +31,8 @@ interface Props {
   onSelect: (agentId: string, threadId: string) => void;
   onSelectChannel: (channelId: string) => void;
   onAddAgent: () => void;
+  /** 新建 Bot：用 CLI 工具干活的那种 */
+  onAddBot: () => void;
   onCreateChannel: () => void;
   libraryScope: LibraryScope;
   onLibraryScope: (s: LibraryScope) => void;
@@ -67,7 +69,7 @@ const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2
 export function ConversationList(props: Props) {
   const t = useT();
   const { section, onSection, agents, channels, pending, threadsByAgent, selectedAgentId, selectedThreadId, selectedChannelId,
-    onSelect, onSelectChannel, onAddAgent, onCreateChannel, libraryScope, onLibraryScope, libraryQuery, onLibraryQuery, onAgentAction, onDeleteThread, activeIcon, onIcon } = props;
+    onSelect, onSelectChannel, onAddAgent, onAddBot, onCreateChannel, libraryScope, onLibraryScope, libraryQuery, onLibraryQuery, onAgentAction, onDeleteThread, activeIcon, onIcon } = props;
   const [q, setQ] = useState('');
   const [tab, setTab] = useState<'all' | 'unread'>('all');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
@@ -131,6 +133,7 @@ export function ConversationList(props: Props) {
             <div className="conv-title">
               {a.pinned && <PushpinOutlined className="pin-icon" />}
               {a.name}
+              {a.kind === 'bot' && <Tag color="purple" className="qtag" style={{ marginLeft: 6 }}>BOT</Tag>}
               {n > 0 && !a.muted && <Tag color="warning" className="badge" style={{ marginLeft: 6 }}>{n}</Tag>}
               {a.unread && <span className="unread-dot" />}
               {a.muted && <BellOutlined className="mute-icon" />}
@@ -202,9 +205,25 @@ export function ConversationList(props: Props) {
           />
           <Tooltip title={t('conv.search')}><button className="icon-btn"><FilterOutlined /></button></Tooltip>
           {section !== 'library' && (
-            <Tooltip title={section === 'agents' ? t('conv.new') : t('channel.new')}>
-              <button className="icon-btn primary" onClick={section === 'agents' ? onAddAgent : onCreateChannel}><PlusOutlined /></button>
-            </Tooltip>
+            section === 'agents' ? (
+              <Dropdown
+                trigger={['click']}
+                menu={{
+                  items: [
+                    { key: 'assistant', label: t('conv.new'), onClick: onAddAgent },
+                    { key: 'bot', label: t('conv.newBot'), onClick: onAddBot },
+                  ],
+                }}
+              >
+                <Tooltip title={`${t('conv.new')} / ${t('conv.newBot')}`}>
+                  <button className="icon-btn primary"><PlusOutlined /></button>
+                </Tooltip>
+              </Dropdown>
+            ) : (
+              <Tooltip title={t('channel.new')}>
+                <button className="icon-btn primary" onClick={onCreateChannel}><PlusOutlined /></button>
+              </Tooltip>
+            )
           )}
         </div>
         {section !== 'library' && (

@@ -136,7 +136,7 @@ function AppShell() {
       window.removeEventListener('studio:open-browser', onOpen);
     };
   }, []);
-  const [editing, setEditing] = useState<AgentConfig | 'new' | null>(null);
+  const [editing, setEditing] = useState<AgentConfig | 'new' | 'new-bot' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   void setSettingsOpen;
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -517,6 +517,7 @@ function AppShell() {
               onSelect={select}
               onSelectChannel={(id) => { setSection('channels'); setView('chat'); setChannelId(id); }}
               onAddAgent={() => setEditing('new')}
+              onAddBot={() => setEditing('new-bot')}
               onAgentAction={(k, a) => void onAgentAction(k, a)}
               onDeleteThread={(agentId, threadId) => void deleteThread(agentId, threadId)}
               onCreateChannel={() => setChannelCreateOpen(true)}
@@ -596,10 +597,11 @@ function AppShell() {
                   <div className="chat-scroll"><div className="channel-empty"><p>{tt('channel.none')}</p><Button type="primary" onClick={() => setChannelCreateOpen(true)}>{tt('channel.createFirst')}</Button></div></div>
                 </section>
               )
-            ) : editing === 'new' || agents.length === 0 ? (
+            ) : editing === 'new' || editing === 'new-bot' || agents.length === 0 ? (
               settings?.onboarded || agents.length > 0 || settings?.directBaseUrl ? (
                 <CreateAgentView
                   templates={templates}
+                  kind={editing === 'new-bot' ? 'bot' : 'assistant'}
                   defaults={{ provider: settings?.defaultProvider ?? 'direct', model: settings?.defaultModel ?? '' }}
                   empty={agents.length === 0}
                   onCreated={(a) => {
@@ -669,7 +671,7 @@ function AppShell() {
         >
           {editing !== null && (
             <AgentSettings
-              agent={editing === 'new' ? null : editing}
+              agent={editing === 'new' || editing === 'new-bot' ? null : editing}
               defaults={{ provider: settings?.defaultProvider ?? 'direct', model: settings?.defaultModel ?? '' }}
               onSaved={() => { setEditing(null); void refreshAgents(); void refreshThreads(selectedId ?? ''); }}
             />
