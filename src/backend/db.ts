@@ -128,6 +128,32 @@ CREATE TABLE IF NOT EXISTS assignments (
 CREATE INDEX IF NOT EXISTS assignments_assignee ON assignments(assignee_id, status);
 CREATE INDEX IF NOT EXISTS assignments_delivery ON assignments(delivery_id);
 
+-- 任务隔离副本（git worktree）：一个任务一份，任务里的助手都在里面改，主仓库不动
+CREATE TABLE IF NOT EXISTS task_worktrees (
+  task_id TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  path TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (task_id, repo)
+);
+
+-- 改动行内批注：按「文件 + 行」记，老板确认后整批回传给执行者
+CREATE TABLE IF NOT EXISTS diff_notes (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  repo TEXT NOT NULL,
+  file TEXT NOT NULL,
+  side TEXT NOT NULL,
+  line INTEGER NOT NULL,
+  line_text TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  author TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS diff_notes_task ON diff_notes(task_id, status);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

@@ -30,6 +30,10 @@ export interface RuntimeDeps {
     markDeliveryRunning: (deliveryId: string) => void;
     markDeliveryEnded: (deliveryId: string, status: 'completed' | 'failed' | 'interrupted' | 'cancelled', note?: string) => void;
   };
+  /** 这一轮该在哪个目录跑（任务隔离副本）：返回空就用助手自己的 workspacePath */
+  cwdForDelivery?: (deliveryId: string) => string | undefined;
+  /** 任务里派生出来的投递（派活/开线程）继承发起方的目录，整个任务在同一个隔离副本里干 */
+  inheritCwd?: (deliveryId: string, cwd: string) => void;
 }
 
 interface Active {
@@ -39,6 +43,8 @@ interface Active {
   threadId: string;
   /** 被谁打断的（写进结算文案，老板能分清"我按的"和"插队打断的"） */
   reason?: string;
+  /** 这一轮在哪个目录跑（任务隔离副本）；派活时传给被派的人 */
+  cwd?: string;
 }
 
 /** 每轮塞给模型的原始历史总预算（字数，可在设置里改）：超了就从最早的开始丢 */
@@ -84,6 +90,11 @@ export class Runtime {
 
   isRunning(agentId: string): boolean {
     return this.active.has(agentId);
+  }
+
+  /** 这个助手当前这一轮在哪个目录干活（任务隔离副本）；派活时让被派的人也进同一个副本 */
+  activeCwd(agentId: string): string | undefined {
+    return this.active.get(agentId)?.cwd;
   }
 
   liveDeliveryIds(): Set<string> {
@@ -191,6 +202,8 @@ export class Runtime {
       this.deps.mailbox.setStatus(delivery.id, 'failed', { error: '找不到对应消息' });
       return;
     }
+    // 任务隔离副本：这一轮该在哪个目录跑（没接隔离就是空，按助手自己的目录）
+    const turnCwd = this.deps.cwdForDelivery?.(delivery.id);
     const threadId = message.threadId || this.deps.agents.ensureThread(agent.id);
     message.threadId = threadId;
     this.deps.mailbox.setMessageThread(message.id, threadId);
@@ -198,7 +211,7 @@ export class Runtime {
     const turnId = newId('turn');
     const controller = new AbortController();
     this.turnThreads.set(turnId, threadId);
-    this.active.set(agent.id, { turnId, deliveryId: delivery.id, controller, threadId });
+    this.active.set(agent.id, { turnId, deliveryId: delivery.id, controller, threadId, cwd: turnCwd });
     this.deps.mailbox.setStatus(delivery.id, 'starting', { turnId });
     this.deps.db.transact(() => {
       this.deps.db.dispatch('turn', turnId, 'turn-started', { agentId: agent.id, threadId, deliveryId: delivery.id });
@@ -243,13 +256,15 @@ export class Runtime {
         const target = this.deps.resolveAgent(to) ?? this.deps.resolveAgent(to.trim());
         if (!target) throw new Error(`找不到队友「${to}」。可用的队友：${this.deps.agents.list().map((a) => a.name).join('、')}`);
         if (target.id === agent.id) throw new Error('不能给自己发消息');
-        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [target.id], text, expectsReply, priority: opts?.priority, clientMessageId: `${delivery.id}:${Math.random().toString(36).slice(2, 8)}` });
+        const r = this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [target.id], text, expectsReply, priority: opts?.priority, clientMessageId: `${delivery.id}:${Math.random().toString(36).slice(2, 8)}` });
+        if (turnCwd) for (const d of r.deliveries) this.deps.inheritCwd?.(d.id, turnCwd);
         this.kick(target.id);
       },
       interruptAgent: (id) => this.interrupt(this.deps.resolveAgent(id)?.id ?? id, `队友 ${agent.name} 打断`),
       spawnThread: async (title, firstMessage) => {
         const t = this.deps.agents.createThread(agent.id, title.slice(0, 60) || '子任务', turnId);
-        this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [agent.id], text: firstMessage, threadId: t.id, clientMessageId: `spawn:${t.id}` });
+        const r = this.deps.mailbox.enqueue({ sender: { kind: 'agent', agentId: agent.id }, recipientAgentIds: [agent.id], text: firstMessage, threadId: t.id, clientMessageId: `spawn:${t.id}` });
+        if (turnCwd) for (const d of r.deliveries) this.deps.inheritCwd?.(d.id, turnCwd);
         this.pushChat(agent.id, { kind: 'tool', turnId, toolName: 'spawn_thread', toolSummary: `→ 新线程「${t.title}」`, toolOk: true });
         this.deps.onThreadsChanged?.(agent.id);
         return { threadId: t.id };
@@ -328,7 +343,9 @@ export class Runtime {
         : message.author === 'automation'
           ? `[自动化任务] ${message.text}`
           : `[老板] ${message.text}`;
-      const out = await provider.runTurn({ turnId, threadId, agent, text: currentText, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal, attachments: message.attachments }, host, onEvent);
+      // 隔离副本只传给内置模型：CLI 助手的工作目录决定 --resume 的会话归属，中途换目录会让会话找不到，
+      // 所以 CLI 那边靠提示词里的绝对路径干活（任务提示词里已经写明副本路径）。
+      const out = await provider.runTurn({ turnId, threadId, agent, text: currentText, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal, attachments: message.attachments, cwd: agent.provider === 'direct' ? turnCwd : undefined }, host, onEvent);
       answer = out.answer;
       sessionId = out.sessionId;
       if (out.interrupted) status = 'interrupted';

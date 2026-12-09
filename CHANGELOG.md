@@ -8,6 +8,124 @@
 
 ---
 
+## v0.3.2 · 2026-12-09（安装即有：并行隔离 + diff 批注回传；Trae 登录按钮修好）
+
+### 打包内容
+
+- **任务隔离副本（git worktree）**：一任务一分支一副本，助手在副本里改，主仓库不动；任务内派活沿用同一个副本。
+- **diff 行内批注回传**：任务页「代码改动」抽屉，按行看改动、按行写批注，一键整批发回执行者。
+  （实现细节与实测过程见下面 2026-12-09 那一节，本次只是把它打进安装包。）
+
+### 本版新增修复
+
+- **Trae 卡片没有「去登录」按钮**：`providers.ts` 里给 trae 标了 `unusable`（旧结论"企业向构建、个人登录被拒"），
+  界面只要看到 `unusable` 就只显示一句灰字、不渲染安装/登录按钮。实测本机 `traecli 0.219.0` 是 `installation: public`，
+  这条旧结论不成立，已删掉并改写说明，按钮恢复正常。
+- **trae.ts 用 `-p` 调不通**：这一版 `-p` 是 `--profile`（配置档），实测 `traecli -p "say hi"` 报
+  `invalid value 'say hi' for '--profile'`（exit 2）。改为官方非交互入口 `traecli exec`：
+  `exec <提示词> --json -o <临时文件> --cd <工作目录> --skip-git-repo-check --color never`，
+  全权档加 `-y`，其他档 `--permission-mode auto`。
+  实测两个坑已避开：exec 不接受 `permission-mode=default`；`--sandbox` 与 `--permission-mode` 不能同时给。
+- trae 这版不认「跨轮接历史」，改为把最近 12 条对话拼进提示词（每轮不再失忆）。
+- 回答取 `-o` 文件为准，`--json` 只做尽力流式（认不出事件格式就静默，不重复吐字）。
+- `detect.ts` 认 `TRAECLI_INSTALL_DIR` / `TRAECLI_STATE_DIR`（官方脚本的自定义安装位置），
+  不再只能找 `%LOCALAPPDATA%\Programs\TraeCLI\bin`。
+
+### 验证
+
+- `npm run typecheck` 通过；`npm test` 95 项全过；`npm run build` 通过。
+- traecli 参数实测：`exec ... --permission-mode auto` 参数被接受，当前卡在**未登录**
+  （报 `headless Codebase Git authentication failed`，域名 code.byted.org 解析不到）。点「去登录」后需再实测一轮。
+- **未验证**：登录后 exec 的实际输出事件格式、以及个人账号能否跑通 headless（这版仍可能要求企业 Codebase 认证）。
+
+---
+
+## 任务隔离副本（git worktree）+ 改动行内批注 · 2026-12-09
+
+老板看过 Orca（stablyai/orca）后要求「咱也增加一个这个功能」，确认档位是**隔离副本 + diff 批注回传**，
+粒度**按任务**（一个任务一个副本，任务内多个助手共用）。另一个问题「Trae / WorkBuddy 能不能像 Claude Code 一样」
+查证结论是**早就接好了**（`providers/trae.ts`、`providers/workbuddy.ts`），本次没动。
+
+### 改动
+
+新增 `src/backend/worktrees.ts`：
+
+- `git worktree add` 建副本，路径 `<数据目录>/worktrees/<taskId>/<仓库名>-<hash>`，分支 `botstudio/<taskId>-<hash>`；
+  已存在就复用，删过的副本重建时接回原分支（之前的提交不丢）。仓库还没有提交时如实报「先提交一次」。
+- 建不出来一律返回原因（不是 git 仓库 / 仓库没提交 / 目录被占用），不假装成功；`list` 里把跳过的文件夹和原因列出来。
+- `git diff HEAD` + `git ls-files --others --exclude-standard` 解析成按行的结构：含新文件、rename、删除、二进制；
+  单次最多 3000 行、单个新文件最多 400 行，超出标 `truncated`。
+- 批注落库到新表 `diff_notes`；`compose()` 拼成「文件:行 + 当前这行 + 批注正文」的指令，回传后标记 `sent`。
+
+接线：
+
+- `channels.send` 改为 async：派活前 `worktrees.ensure()`，副本路径写进任务提示词；副本目录记到「投递 → 目录」。
+- 老板直接跟任务负责人聊天（`chat.send`）时也会 `isolateForAgent()`：是负责人（或那任务唯一的活人）就用那个任务的副本。
+- 隔离只影响「命令与文件工具 + 提示词里的工作目录」：新增 `TurnInput.cwd`，内置模型按它跑工具、并在系统提示词第 4 条写明
+  「这一轮在任务隔离副本里干活」。**助手自己的记忆、技能、知识库仍在 `agent.workspacePath`**（不跟着副本走，避免丢记忆）。
+- `runtime` 新增 `cwdForDelivery` / `inheritCwd` / `activeCwd`：任务里派生的活动（`send_message`、`assign_task`、开线程）
+  继承同一个副本目录。**只传给内置模型（direct）**——CLI 助手的工作目录决定 `--resume` 的会话归属，中途换目录会让会话找不到，
+  所以 Trae / Claude / WorkBuddy 这类靠提示词里的绝对路径干活（任务提示词已写明副本路径）。
+- 新 API：`worktrees.list / ensure / remove`、`tasks.diff`、`diff.notes.list / add / remove / send`；
+  发批注走 `channels.send`，和老板自己打字是同一条路。
+- 界面：任务页新增「代码改动」按钮 → 右侧抽屉：分支与副本路径、改动量、按文件折叠的逐行 diff、行上「批注」、
+  批注列表与「发回执行者（n 条）」。中英文案已补，样式只新增 `.diff-*` 一组（未改原有用 `//` 注释）。
+
+### 验证
+
+- 真跑 git（临时仓库，不碰项目自己的 git）：建副本 → 二次调用复用不重建 → 改 1 行 + 加 1 行 + 新建文件，
+  统计 `+4/-1`、文件列表 `modified:app.ts` / `untracked:new-file.md` → 批注回传文本正确 →
+  删副本后目录消失、**主仓库文件内容未被改动**。
+- 新增 `src/backend/worktrees.test.ts` 3 个用例：完整流程、非 git 文件夹如实跳过、diff 解析（rename / 删除 / 二进制 / 行号）。
+- `npm run typecheck` 通过；`npm test` 95 项全过；`npm run build` 通过。
+- **未验证**：桌面程序里手动点开抽屉的最终显示效果——本轮只做了类型检查、单测、构建和 git 实测，没有启动界面逐屏看。
+
+---
+
+## 建模工艺技能包 5 个插件 · 2026-12-08
+
+老板要「更多的建模插件」。按定好的红线做成**纯技能包**：不装工具、不下载任何东西、不写 `requires`，
+只给能直接执行的作业说明书 + Blender Python 脚本 + 验收标准。5 个独立可装，都放 `paid-plugins/`（不进公开仓库）。
+
+### 新增插件（均在 `paid-plugins/`）
+
+| id | 名称 | 内容 |
+| --- | --- | --- |
+| `model-character` | 角色建模与绑定 | 单位/比例/朝向四定、面数预算、骨骼层级与命名、自动权重脚本、6 个必查位置（腋下·肘·膝·胯·手指·面部）、逐项验收表 |
+| `model-uv-texture` | UV 拆分与 PBR 贴图烘焙 | texel density 先算再拆、接缝与硬边规则、按角度标接缝+unwrap+pack 脚本、密度与利用率计算、Cycles 高模烘低模参数、贴图命名与色彩空间表 |
+| `model-optimize` | 低模 / 硬表面 / LOD 优化 | 预算表、优化顺序（材质→合批→减面→LOD→剔除）、Decimate/Planar 适用与禁忌、硬表面倒角与 Boolean 清理、LOD 比例与切换距离、场景体检脚本 |
+| `model-prop-scene` | 道具与场景搭建 | 真实尺寸锚点表、模块化 Kit 规矩、贴地/只绕 Z 旋转/禁非均匀缩放、lightmap 第二套 UV、贴地与场景审计脚本 |
+| `model-qc-export` | 模型质检与 glTF / FBX 导出 | 命名前缀与单位约定、**一段质检脚本**（命名/变换/拓扑/材质/贴图色彩空间/骨骼影响数），输出 JSON 且 error 非零退出；glTF 与 FBX 导出参数表、导入引擎后三查 |
+
+### 验证（本机 Blender 4.5.17 LTS 实跑）
+
+- `qc.py` 从 SKILL.md 原文抽出直接跑：干净场景 **PASS、退出码 0**；故意做脏的场景（改名 `bad name`、
+  负缩放、颜色贴图设成 Non-Color、孤顶点）**FAIL、退出码 1**，5 条 error + 1 条 warn 全部命中预期。
+- 其余脚本逐条实跑通过：`unwrap + average_islands_scale + pack_islands`、`uv.select_overlap`、
+  `uv.lightmap_pack`、`shade_auto_smooth(30°)`、Decimate collapse、`ARMATURE_AUTO` + 权重
+  clean/limit4/normalize、texel density 计算、批量贴地、场景三角面统计。
+- glTF 导出 7,488 字节、FBX 导出 19,196 字节，均成功。
+- 实测中修掉两处 Blender 4.5 不认的写法：`uv.lightmap_pack` 的 `PREF_CONTEXT` 只有
+  `SEL_FACES / ALL_FACES`（没有 `ALL_OBJECTS`），`PREF_MARGIN_DILATE` 已不存在；
+  贴地脚本补了 `view_layer.update()`（否则紧接着读 `matrix_world` 拿到旧值，会把已贴地的物体误报悬空）。
+- `node scripts/check-plugin-policy.mjs` 通过；市场 20 个插件全部打包上传。
+
+### 发布结果
+
+- `node scripts/publish-market.mjs --upload` → `root@43.139.206.9:/root/botstudio-market/public`，共 21 个文件。
+- 远端 `index.json` 共 **20 个插件**；5 个新条目均 1.0.0，包体 8,158~14,327 字节，
+  HTTP 200 且实际字节数与索引 `size` 完全一致。
+
+### 未做 / 未验证
+
+- 没在 Bot Studio 界面里点「安装」装这 5 个插件（本机已开着一个实例，第二个实例拿不到锁），
+  只验证了包结构与市场分发。
+- 质检脚本在**带骨架 + Shape Key + 多 UV** 的完整角色上没跑过（只在立方体/球体场景验证逻辑）。
+- 导出参数表里的 Unity / UE 导入结果未实测，只按官方参数口径写死。
+- 烘焙脚本（`model-uv-texture` 的 `bake.py`）未实跑：要高低模一对资产才有意义，本机没有现成高低模。
+
+---
+
 ## Blender 插件改为「只检测不下载」0.2.1 · 2026-12-08
 
 老板决定：**市场不再提供任何工具包下载**，Blender 与 uv 也改成提示用户自己装。

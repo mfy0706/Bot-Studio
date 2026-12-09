@@ -45,7 +45,18 @@ export interface ChannelDeps {
   bus: Bus;
   kick: (agentId: string) => void;
   log: (s: string) => void;
+  /** 任务隔离副本（git worktree）：派活前确保建好，工作目录指过去 */
+  worktrees?: {
+    ensure: (taskId: string) => Promise<{
+      items: Array<{ path: string; branch: string; repo: string }>;
+      skipped: Array<{ folder: string; reason: string }>;
+      error?: string;
+    }>;
+  };
 }
+
+/** 这一轮该在哪干活：正常 = 副本；failed = 试过但没建成（如实告诉助手） */
+type Isolation = { path: string; branch: string; repo: string } | { failed: string } | undefined;
 
 const MAX_SEEN = 20;
 const MAX_CHANNEL_MESSAGE = 20_000;
@@ -53,8 +64,29 @@ const MAX_CHANNEL_MESSAGE = 20_000;
 export class Channels {
   /** deliveryId → 这次派发属于哪个任务 */
   private readonly dispatches = new Map<string, { channelId: string; agentId: string; mode: 'reply' | 'compress' }>();
+  /** deliveryId → 这一轮该在哪个目录跑（任务隔离副本）；任务里派生的投递沿用发起方的目录 */
+  private readonly cwdByDelivery = new Map<string, string>();
 
   constructor(private readonly deps: ChannelDeps) {}
+
+  /** 这条投递该在哪个目录跑（隔离副本）；没有就返回空，按助手自己的目录 */
+  cwdForDelivery(deliveryId: string): string | undefined {
+    return this.cwdByDelivery.get(deliveryId);
+  }
+
+  /** 任务里派生活动（派活、开线程）继承同一个副本目录，整个任务在同一个隔离区里干 */
+  inheritCwd(deliveryId: string, cwd: string): void {
+    this.cwdByDelivery.set(deliveryId, cwd);
+    if (this.cwdByDelivery.size > 4_000) {
+      // 只留最近的，长跑进程别把内存撑大（Map 按插入顺序，删最老的）
+      const drop = this.cwdByDelivery.size - 3_000;
+      let i = 0;
+      for (const k of this.cwdByDelivery.keys()) {
+        if (i++ >= drop) break;
+        this.cwdByDelivery.delete(k);
+      }
+    }
+  }
 
   list(): Channel[] {
     return this.deps.db
@@ -67,6 +99,16 @@ export class Channels {
   /** 只看某个助手参与的任务：不跟别人一个组，就不该看到人家的任务内容 */
   listForAgent(agentId: string): Channel[] {
     return this.list().filter((c) => c.members.includes(agentId));
+  }
+
+  /** 老板直接跟某个助手说话时：它是任务负责人（或那任务里唯一的活人）就在这一任务的副本里干 */
+  async isolateForAgent(agentId: string): Promise<string | undefined> {
+    if (!this.deps.worktrees) return undefined;
+    const mine = this.listForAgent(agentId);
+    const c = mine.find((x) => x.leadAgentId === agentId) ?? (mine.length === 1 ? mine[0] : undefined);
+    if (!c || c.folders.length === 0) return undefined;
+    const wt = await this.#isolate(c);
+    return wt && 'path' in wt ? wt.path : undefined;
   }
 
 
@@ -228,7 +270,7 @@ export class Channels {
   }
 
   /** 老板在任务里说话：写进任务，派给负责人（或 @ 的成员）。 */
-  send(id: string, text: string, mentionAgentId?: string): ChannelMessage {
+  async send(id: string, text: string, mentionAgentId?: string): Promise<ChannelMessage> {
     const c = this.get(id);
     const body = asString(text, MAX_CHANNEL_MESSAGE).trim();
     if (!body) throw new Error('消息不能为空');
@@ -238,9 +280,14 @@ export class Channels {
     const msg = this.#append(c.id, { kind: 'owner', id: 'owner', name: '老板' }, body);
     const agent = this.#agent(target);
     if (!agent) throw new Error('任务里的助手已被删除');
-    const prompt = this.#prompt(c, body, agent);
+    // 隔离副本：主仓库不动，助手在副本里改；建不出来就如实写进提示词，不假装隔离了
+    const wt = await this.#isolate(c);
+    const prompt = this.#prompt(c, body, agent, wt);
     const r = this.deps.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: [agent.id], text: prompt, expectsReply: false });
-    for (const d of r.deliveries) this.dispatches.set(d.id, { channelId: c.id, agentId: agent.id, mode: 'reply' });
+    for (const d of r.deliveries) {
+      this.dispatches.set(d.id, { channelId: c.id, agentId: agent.id, mode: 'reply' });
+      if (wt && 'path' in wt) this.inheritCwd(d.id, wt.path);
+    }
     this.deps.kick(agent.id);
     this.#touch(c.id);
     return msg;
@@ -313,7 +360,22 @@ export class Channels {
   }
 
   // ===== 内部 =====
-  #prompt(c: Channel, text: string, agent: AgentConfig): string {
+
+  /** 确保这个任务有隔离副本（一个任务一份，任务内所有助手共用）；没有 git 仓库/没建成都会如实说明 */
+  async #isolate(c: Channel): Promise<Isolation> {
+    if (!this.deps.worktrees || c.folders.length === 0) return undefined;
+    try {
+      const st = await this.deps.worktrees.ensure(c.id);
+      const one = st.items[0];
+      if (one) return { path: one.path, branch: one.branch, repo: one.repo };
+      return { failed: st.error ?? st.skipped[0]?.reason ?? '任务的文件夹里没有可用的 git 仓库' };
+    } catch (e) {
+      this.deps.log(`隔离副本没建成（${c.name}）：${(e as Error).message}`);
+      return { failed: (e as Error).message };
+    }
+  }
+
+  #prompt(c: Channel, text: string, agent: AgentConfig, wt?: Isolation): string {
     const history = this.messages(c.id, MAX_SEEN);
     const names = c.members.map((m) => this.#agent(m)?.name ?? m);
     const lead = c.leadAgentId ? this.#agent(c.leadAgentId)?.name ?? c.leadAgentId : '（未指定）';
@@ -323,6 +385,9 @@ export class Channels {
       c.instructions ? `任务指令：${c.instructions}` : '',
       `成员：${names.join('、')}；负责人：${lead}`,
       c.folders.length ? `工作文件夹：${c.folders.join('；')}（读写这些目录内的文件是允许的）` : '工作文件夹：未指定',
+      // 隔离副本：能建就明说在哪干活；建不出来也照实说，不让助手以为自己在改隔离区其实是主仓库
+      wt && 'path' in wt ? `隔离副本（就在这里面改）：${wt.path}（分支 ${wt.branch}）；主仓库 ${wt.repo} 不要动，读写文件、跑命令都用这个目录` : '',
+      wt && 'failed' in wt ? `隔离副本：这次没建成（${wt.failed}），就在上面的任务文件夹里干活，不要自己乱建目录` : '',
       c.summary ? `此前对话摘要：${c.summary}` : '',
       '',
       history.length ? `最近对话：\n${history.map((m) => `${m.author.name}：${m.text}`).join('\n')}` : '',

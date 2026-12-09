@@ -2,12 +2,13 @@
 // 老板在助手页里跟助手说话；任务页只展示这个任务自己的沟通记录，任务之间互不串台。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Avatar as AntAvatar, Button, Segmented, Tag, Tooltip } from 'antd';
-import { CrownOutlined, ReloadOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';
+import { CrownOutlined, DiffOutlined, ReloadOutlined, SettingOutlined, TeamOutlined } from '@ant-design/icons';
 import type { AgentView, Channel, ChannelMessage, Routine, TeamMessageView } from '@shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { avatarColor } from '../avatarColor';
 import { ChannelSettings } from './ChannelSettings';
+import { DiffPanel } from './DiffPanel';
 
 interface Props {
   channel: Channel;
@@ -32,6 +33,7 @@ export function ChannelView({ channel, agents, routines, messages, onChanged, on
   const [settingsOpen, setSettingsOpen] = useState(() => new URLSearchParams(location.hash.replace(/^#/, '')).get('settings') === '1');
   const [team, setTeam] = useState<TeamMessageView[]>([]);
   const [scope, setScope] = useState<'all' | 'team'>('all');
+  const [diffOpen, setDiffOpen] = useState(false);
 
   const members = useMemo(
     () => channel.members.map((id) => agents.find((a) => a.id === id)).filter(Boolean) as AgentView[],
@@ -96,6 +98,7 @@ export function ChannelView({ channel, agents, routines, messages, onChanged, on
           <Tooltip title={t('channel.reload')}>
             <Button size="small" icon={<ReloadOutlined />} onClick={() => { onReload(); void loadTeam(); }} />
           </Tooltip>
+          <Button size="small" icon={<DiffOutlined />} onClick={() => setDiffOpen(true)}>{t('diff.button')}</Button>
           <Button size="small" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)}>{t('channel.settings')}</Button>
         </div>
       </div>
@@ -152,6 +155,8 @@ export function ChannelView({ channel, agents, routines, messages, onChanged, on
           );
         })}
       </div>
+
+      <DiffPanel open={diffOpen} channel={channel} onClose={() => setDiffOpen(false)} />
 
       <ChannelSettings
         open={settingsOpen}

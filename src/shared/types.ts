@@ -158,6 +158,78 @@ export interface Assignment {
   updatedAt: string;
 }
 
+/** 任务隔离副本（git worktree）：一个任务一份，任务里的助手都在里面改，主仓库不动 */
+export interface TaskWorktree {
+  taskId: string;
+  /** 主仓库根目录 */
+  repo: string;
+  /** 隔离副本目录 */
+  path: string;
+  branch: string;
+  createdAt: string;
+}
+
+export interface TaskWorktreeStatus {
+  items: TaskWorktree[];
+  /** 建不了隔离副本的文件夹及原因（不是 git 仓库等），如实列出来，不假装成功 */
+  skipped: Array<{ folder: string; reason: string }>;
+  /** 上一次操作失败的原因 */
+  error?: string;
+}
+
+/** 改动里的一行：ctx = 上下文，add = 新增，del = 删除 */
+export interface DiffLine {
+  kind: 'ctx' | 'add' | 'del';
+  oldLine?: number;
+  newLine?: number;
+  text: string;
+}
+
+export interface DiffHunk {
+  header: string;
+  lines: DiffLine[];
+}
+
+export type DiffFileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'binary';
+
+export interface DiffFile {
+  path: string;
+  status: DiffFileStatus;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+  /** 改动太大被截断（只显示前面一部分） */
+  truncated?: boolean;
+}
+
+export interface TaskDiff {
+  taskId: string;
+  repo: string;
+  worktree: string;
+  branch: string;
+  files: DiffFile[];
+  additions: number;
+  deletions: number;
+  error?: string;
+}
+
+/** 某一行上的批注：确认后整批回传给执行者 */
+export interface DiffNote {
+  id: string;
+  taskId: string;
+  repo: string;
+  file: string;
+  /** old = 删掉的那一侧，new = 新增/保留的那一侧 */
+  side: 'old' | 'new';
+  line: number;
+  /** 那一行的原始内容（回传时带上，助手不用猜） */
+  lineText: string;
+  body: string;
+  author: string;
+  status: 'open' | 'sent';
+  createdAt: string;
+}
+
 export interface Turn {
   id: string;
   threadId: string;
@@ -269,6 +341,11 @@ export interface TurnInput {
   signal: AbortSignal;
   /** 本条用户消息携带的附件（图片、PDF 等） */
   attachments?: AttachmentMeta[];
+  /**
+   * 这一轮的实际工作目录（任务隔离副本）。只影响命令/文件工具和提示词里的"工作目录"，
+   * 不影响助手自己的记忆、技能、知识库（那些始终在 agent.workspacePath）。
+   */
+  cwd?: string;
 }
 
 export type ProviderEvent =
@@ -726,6 +803,14 @@ export const API_METHODS = [
   'channels.send',
   'channels.clear',
   'channels.compress',
+  'worktrees.list',
+  'worktrees.ensure',
+  'worktrees.remove',
+  'tasks.diff',
+  'diff.notes.list',
+  'diff.notes.add',
+  'diff.notes.remove',
+  'diff.notes.send',
   'library.list',
   'library.archive',
   'library.unarchive',

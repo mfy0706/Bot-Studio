@@ -123,6 +123,20 @@ export function findTraeCliExe(): string | null {
     path.join(home, '.local', 'bin', 'traecli'),
   ];
   for (const p of known) if (exists(p)) return p;
+  // 老板可能把安装目录改到别的盘（官方脚本支持 TRAECLI_INSTALL_DIR / TRAECLI_STATE_DIR），这两个变量也要认
+  const customDirs = [
+    process.env.TRAECLI_INSTALL_DIR,
+    process.env.TRAECLI_STATE_DIR,
+    process.env.TRAECLI_INSTALL_DIR ? path.join(process.env.TRAECLI_INSTALL_DIR, 'bin') : undefined,
+    process.env.TRAECLI_STATE_DIR ? path.join(process.env.TRAECLI_STATE_DIR, 'bin') : undefined,
+    path.join(localApp, 'TraeCLI', 'bin'),
+  ].filter((x): x is string => Boolean(x));
+  for (const dir of customDirs) {
+    for (const name of ['traecli.cmd', 'traecli.exe', 'traex.exe']) {
+      const p = path.join(dir, name);
+      if (exists(p)) return p;
+    }
+  }
   for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     for (const name of ['traecli.exe', 'traecli.cmd', 'traecli']) {
       const p = path.join(dir.trim(), name);

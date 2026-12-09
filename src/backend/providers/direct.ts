@@ -290,7 +290,8 @@ export class DirectProvider implements ProviderAdapter {
       '1. 实事求是：只陈述你用工具亲眼确认的事；没确认的明确写"未核实"，不要猜。',
       '2. 缺信息时，用工具去查，或用 ask_owner 问老板；不要想当然地继续。',
       '3. 完成与否由系统检查决定，不要自称"已完成"除非你真的跑过验证。',
-      `4. 你的工作目录是 ${a.workspacePath}；写文件只能落在工作区与允许目录内。`,
+      `4. 你的工作目录是 ${input.cwd ?? a.workspacePath}；写文件只能落在工作区与允许目录内。`,
+      input.cwd && input.cwd !== a.workspacePath ? `（这一轮在任务的隔离副本里干活：读写文件和跑命令都在 ${input.cwd}，主仓库不要动；改完的改动老板会按行批注回传给你。）` : '',
       '5. 需要其他队友配合时用 send_message 给对方发消息（写清要什么、什么时候要）；需要回复就设 expects_reply=true。正式派活（要交付物、要验收）用 assign_task，不要混着用。',
       '6. 回答老板时用简洁中文，先给结论，再给依据（哪个文件、哪条命令、什么结果）。',
       '7. 需要独立推进的子任务，用 spawn_thread 开一个新线程（写清标题和第一条指令），不要把主线对话塞满。',
@@ -1181,7 +1182,7 @@ export class DirectProvider implements ProviderAdapter {
   }
 
   async #dispatch(input: TurnInput, host: ProviderHost, policy: Policy, name: string, args: Record<string, unknown>, summary: string, mcpMap?: Map<string, { server: string; tool: string }>): Promise<string> {
-    const cwd = input.agent.workspacePath;
+    const cwd = input.cwd ?? input.agent.workspacePath;
     switch (name) {
       case 'read_file': {
         const p = path.resolve(cwd, String(args.path));

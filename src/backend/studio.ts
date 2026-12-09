@@ -31,6 +31,7 @@ import { Routines } from './routines.js';
 import { AGENT_DIR, Knowledge } from './knowledge.js';
 import { AgentTemplates } from './templates.js';
 import { Channels } from './channels.js';
+import { Worktrees } from './worktrees.js';
 import { Library } from './library.js';
 import { Workflows, pipelineGraph, pipelineSpecOf } from './workflows.js';
 import { Plugins, type PipelineModule } from './plugins.js';
@@ -155,6 +156,8 @@ export class Studio {
   readonly market: PluginMarket;
   readonly templates: AgentTemplates;
   readonly channels: Channels;
+  /** 任务隔离副本（git worktree）+ 改动行内批注 */
+  readonly worktrees: Worktrees;
   readonly library: Library;
   readonly workflows: Workflows;
   private pipelineMod: (PipelineModule & { stages?: Array<{ id: string; name: string }>; tools?: () => unknown }) | null = null;
@@ -347,6 +350,9 @@ export class Studio {
       },
       onAgentsChanged: () => this.#emitAgents(),
       onThreadsChanged: (agentId) => this.#emitThreads(agentId),
+      // 任务隔离副本：派活时把这一轮的工作目录指到副本（任务内派生的投递沿用同一个副本）
+      cwdForDelivery: (deliveryId) => this.channels.cwdForDelivery(deliveryId),
+      inheritCwd: (deliveryId, cwd) => this.channels.inheritCwd(deliveryId, cwd),
     });
     this.routines = new Routines(this.db, (agentId, routines) => this.bus.emit({ type: 'routines-changed', agentId, routines }), async (r) => {
       const agent = this.agents.get(r.agentId);
@@ -361,6 +367,7 @@ export class Studio {
       this.runtime.kick(r.agentId);
       return receipt.deliveries.map((d) => d.id);
     }, (agentId) => this.mailbox.listDeliveries(agentId));
+    this.worktrees = new Worktrees({ db: this.db, root: path.join(this.paths.dataDir, 'worktrees'), log: (s) => this.log(s) });
     this.channels = new Channels({
       db: this.db,
       agents: this.agents,
@@ -368,6 +375,7 @@ export class Studio {
       bus: this.bus,
       kick: (id) => this.runtime.kick(id),
       log: (s) => this.log(s),
+      worktrees: this.worktrees,
     });
     this.library = new Library(this.db, this.agents);
     this.workflows = new Workflows({
@@ -855,7 +863,12 @@ export class Studio {
       clientMessageId: `assign:${asg.id}`,
     });
     const dlv = r.deliveries[0];
-    if (dlv) this.assignments.setStatus(asg.id, 'todo', { deliveryId: dlv.id });
+    if (dlv) {
+      this.assignments.setStatus(asg.id, 'todo', { deliveryId: dlv.id });
+      // 派活时把发起方当前的副本目录一起带过去：整个任务在同一个隔离区里干
+      const cwd = this.runtime.activeCwd(assigner.id);
+      if (cwd) this.channels.inheritCwd(dlv.id, cwd);
+    }
     this.runtime.arm();
     this.runtime.kick(target.id);
     return { id: asg.id, title: asg.title };
@@ -1293,6 +1306,12 @@ export class Studio {
         const threadId = asOptionalString(a.threadId, 200);
         const attachments = files.length ? this.transfers.importFiles(undefined, files) : undefined;
         const r = this.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: ids, text, threadId, expectsReply: a.expectsReply === true, replyToMessageId: asOptionalString(a.replyToMessageId, 200), attachments, front: a.front === true });
+        // 任务隔离副本：老板直接跟任务负责人说话时，这一轮就在任务的副本里干（副本建不出来就按原目录，不硬来）
+        for (const id of ids) {
+          const cwd = await this.channels.isolateForAgent(id);
+          if (!cwd) continue;
+          for (const d of r.deliveries) if (d.recipientAgentId === id) this.channels.inheritCwd(d.id, cwd);
+        }
         // 老板发话 = 授权开跑：把一直按着没动的队列放出来（重启后不会自己动）
         this.runtime.arm();
         // 插队：新消息排到队首；如果这个助手正在跑，先停掉当前回合，让新指令立刻接上。
@@ -1727,6 +1746,31 @@ export class Studio {
       }
       case 'channels.compress':
         return this.channels.compress(asString(args[0], 200));
+      case 'worktrees.list':
+        return this.worktrees.list(asString(args[0], 200));
+      case 'worktrees.ensure':
+        return this.worktrees.ensure(asString(args[0], 200));
+      case 'worktrees.remove':
+        return this.worktrees.remove(asString(args[0], 200), asOptionalString(args[1], 1_000));
+      case 'tasks.diff':
+        return this.worktrees.diff(asString(args[0], 200));
+      case 'diff.notes.list':
+        return this.worktrees.notes(asString(args[0], 200));
+      case 'diff.notes.add':
+        return this.worktrees.addNote((args[0] ?? {}) as Record<string, unknown>);
+      case 'diff.notes.remove':
+        return this.worktrees.removeNote(asString(args[0], 200));
+      case 'diff.notes.send': {
+        const id = asString(args[0], 200);
+        const c = this.channels.get(id);
+        const composed = this.worktrees.compose(id, c.name);
+        if (!composed) throw new Error('还没有待回传的批注');
+        // 走任务消息：批注作为一条指令发给负责人，和老板自己打字一样（副本目录也一并带过去）
+        this.runtime.arm();
+        await this.channels.send(id, composed.text);
+        this.worktrees.markSent(composed.ids);
+        return { sent: composed.ids.length };
+      }
       case 'library.list':
         return this.library.list((args[0] ?? {}) as LibraryQuery);
       case 'library.archive':
