@@ -42,7 +42,7 @@ import { resolvePaths, type StudioPaths } from './paths.js';
 import { McpHost } from './mcpHost.js';
 import { PlainCliProvider } from './providers/plainCli.js';
 import { setExtraPaths } from './providers/pathEnv.js';
-import { findWorkBuddy, findQwenWorkCli } from './providers/detect.js';
+import { findTraeCliExe, findWorkBuddy, findQwenWorkCli } from './providers/detect.js';
 import { killAllTrees, track } from './procs.js';
 import { QWENWORK_CONFIG_DIR } from './providers/qwenwork.js';
 import { detectLocalServers } from './localModels.js';
@@ -625,6 +625,12 @@ export class Studio {
           };
         }
         return { command: `"${path.join(scripts, 'login-qwenwork.cmd')}"`, note: '在弹出的窗口里按提示登录' };
+      }
+      if (id === 'trae') {
+        // traecli 可能装在非默认盘（官方脚本认 TRAECLI_INSTALL_DIR），这里按实测到的绝对路径开终端，
+        // 免得新终端 PATH 没刷新导致「点了登录却没反应」
+        const exe = findTraeCliExe();
+        if (exe) return { command: `"${exe}" login`, note: '在弹出的窗口里用浏览器完成登录，完事回来点「探测」' };
       }
       const meta = providerMeta(id as Parameters<typeof providerMeta>[0]);
       if (!meta) throw new Error(`未知服务商：${id}`);

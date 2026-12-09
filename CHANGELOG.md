@@ -21,6 +21,7 @@
 - **Trae 卡片没有「去登录」按钮**：`providers.ts` 里给 trae 标了 `unusable`（旧结论"企业向构建、个人登录被拒"），
   界面只要看到 `unusable` 就只显示一句灰字、不渲染安装/登录按钮。实测本机 `traecli 0.219.0` 是 `installation: public`，
   这条旧结论不成立，已删掉并改写说明，按钮恢复正常。
+  「去登录」现在按探测到的绝对路径起终端（`"<traecli>" login`），不吃"新终端 PATH 有没有刷新"的运气。
 - **trae.ts 用 `-p` 调不通**：这一版 `-p` 是 `--profile`（配置档），实测 `traecli -p "say hi"` 报
   `invalid value 'say hi' for '--profile'`（exit 2）。改为官方非交互入口 `traecli exec`：
   `exec <提示词> --json -o <临时文件> --cd <工作目录> --skip-git-repo-check --color never`，
