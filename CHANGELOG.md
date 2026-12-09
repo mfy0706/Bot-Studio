@@ -8,6 +8,24 @@
 
 ---
 
+## v0.3.6 · 2026-12-09（把 `undefined` 堵死：工具参数统一取值）
+
+v0.3.5 只堵了 `send_message` / `remember` / `knowledge_write` 三个写操作和 `mailbox.enqueue`，
+工具卡片标题等地方仍可能显示 "undefined"。本版做统一收口：
+
+- 新增 `argStr()`：工具参数缺省 / `undefined` / `null` 一律当空串，不再走 `String(undefined)`。
+- `direct.ts` 里所有 `String(args.x)` 全部替换为 `argStr(args.x)`（含工具摘要：`发消息给 xxx`、`记住：xxx`、
+  `派活给 xxx`、`查知识库：xxx` 等），界面上不会再出现 "发消息给 undefined" 这类标题。
+- 校验仍保留在出口：`send_message` 正文为空不发、`assign_task` 三要素缺一不派、`remember` / `knowledge_write` 空内容不写、
+  `mailbox.enqueue` 拒收空正文。
+
+### 验证
+
+- `npm run typecheck` 过；`npm test` 95 项全过。
+- **未端到端复现**：没有让真模型再漏一次参数来验证拦截效果；改动是同步取值/校验分支。
+
+---
+
 ## v0.3.5 · 2026-12-09（修"undefined"消息：正文缺失不再发出去）
 
 ### 现象

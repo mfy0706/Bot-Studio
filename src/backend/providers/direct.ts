@@ -156,6 +156,13 @@ export function isOwnerOnlyCommand(command: string): boolean {
   return OWNER_ONLY.some((re) => re.test(command.trim()));
 }
 
+/** 工具参数统一取值：缺省/undefined 一律当空串，别让 String(undefined) 变成字面 "undefined" 漏进消息、派活和界面 */
+function argStr(v: unknown): string {
+  if (typeof v === 'string') return v;
+  if (v === undefined || v === null) return '';
+  return String(v);
+}
+
 export class DirectProvider implements ProviderAdapter {
   readonly id: ProviderId = 'direct';
   constructor(private readonly deps: DirectDeps) {}
@@ -1094,25 +1101,25 @@ export class DirectProvider implements ProviderAdapter {
   #summarize(name: string, args: Record<string, unknown>): string {
     switch (name) {
       case 'read_file':
-        return `读取 ${String(args.path)}`;
+        return `读取 ${argStr(args.path)}`;
       case 'write_file':
-        return `写入 ${String(args.path)}（${String(args.content ?? '').length} 字）`;
+        return `写入 ${argStr(args.path)}（${argStr(args.content ?? '').length} 字）`;
       case 'list_dir':
-        return `列出 ${String(args.path)}`;
+        return `列出 ${argStr(args.path)}`;
       case 'run_command':
-        return `执行：${String(args.command).slice(0, 120)}`;
+        return `执行：${argStr(args.command).slice(0, 120)}`;
       case 'send_message':
-        return `发消息给 ${String(args.to)}${args.priority === 'high' ? '（插队）' : ''}`;
+        return `发消息给 ${argStr(args.to)}${args.priority === 'high' ? '（插队）' : ''}`;
       case 'read_teammate_message':
-        return `查 ${String(args.agent)} 说过的话${args.keyword ? `（关键词：${String(args.keyword)}）` : ''}`;
+        return `查 ${argStr(args.agent)} 说过的话${args.keyword ? `（关键词：${argStr(args.keyword)}）` : ''}`;
       case 'interrupt_agent':
-        return `打断 ${String(args.agent)}${args.instruction ? ' 并改方向' : ''}`;
+        return `打断 ${argStr(args.agent)}${args.instruction ? ' 并改方向' : ''}`;
       case 'team_status':
         return '看全队状态';
       case 'assign_task':
-        return `派活给 ${String(args.to)}：${String(args.title ?? '').slice(0, 60)}`;
+        return `派活给 ${argStr(args.to)}：${argStr(args.title ?? '').slice(0, 60)}`;
       case 'review_task':
-        return `验收${args.agent ? ` ${String(args.agent)}` : ''}${args.id ? ` ${String(args.id)}` : ''}：${args.verdict === 'pass' ? '收下' : '打回'}`;
+        return `验收${args.agent ? ` ${argStr(args.agent)}` : ''}${args.id ? ` ${argStr(args.id)}` : ''}：${args.verdict === 'pass' ? '收下' : '打回'}`;
       case 'hold_team':
         return `让全队停下来${args.cancelQueued ? '（连排队的也撤）' : ''}`;
       case 'resume_team':
@@ -1120,51 +1127,51 @@ export class DirectProvider implements ProviderAdapter {
       case 'ask_owner':
         return `向老板提问`;
       case 'remember':
-        return `记住：${String(args.text ?? '').slice(0, 80)}`;
+        return `记住：${argStr(args.text ?? '').slice(0, 80)}`;
       case 'load_skill':
-        return `读取技能 ${String(args.name)}`;
+        return `读取技能 ${argStr(args.name)}`;
       case 'knowledge_write':
-        return `记进知识库：${String(args.title)}`;
+        return `记进知识库：${argStr(args.title)}`;
       case 'knowledge_search':
-        return `查知识库：${String(args.query)}`;
+        return `查知识库：${argStr(args.query)}`;
       case 'knowledge_list':
         return '列出知识库';
       case 'github_search':
-        return `搜 GitHub：${String(args.query).slice(0, 80)}`;
+        return `搜 GitHub：${argStr(args.query).slice(0, 80)}`;
       case 'web_fetch':
-        return `读网页：${String(args.url).slice(0, 80)}`;
+        return `读网页：${argStr(args.url).slice(0, 80)}`;
       case 'create_agent':
-        return `新建助手「${String(args.name)}」`;
+        return `新建助手「${argStr(args.name)}」`;
       case 'create_task':
-        return `建任务「${String(args.name)}」`;
+        return `建任务「${argStr(args.name)}」`;
       case 'add_to_task':
-        return `把 ${String(args.agent)} 加进任务「${String(args.task)}」`;
+        return `把 ${argStr(args.agent)} 加进任务「${argStr(args.task)}」`;
       case 'list_tasks':
         return '看现有任务';
       case 'spawn_thread':
-        return `开子线程「${String(args.title)}」`;
+        return `开子线程「${argStr(args.title)}」`;
       case 'schedule_routine':
-        return `建定时任务「${String(args.name)}」${args.cron ? `（${String(args.cron)}）` : ''}`;
+        return `建定时任务「${argStr(args.name)}」${args.cron ? `（${argStr(args.cron)}）` : ''}`;
       case 'list_workflows':
         return '看现有工作流';
       case 'create_workflow':
-        return `建工作流「${String(args.name)}」`;
+        return `建工作流「${argStr(args.name)}」`;
       case 'run_workflow':
-        return `跑工作流「${String(args.workflow)}」`;
+        return `跑工作流「${argStr(args.workflow)}」`;
       case 'get_workflow':
-        return `看工作流「${String(args.workflow)}」`;
+        return `看工作流「${argStr(args.workflow)}」`;
       case 'update_workflow':
-        return `改工作流「${String(args.workflow)}」`;
+        return `改工作流「${argStr(args.workflow)}」`;
       case 'browser_open':
-        return `打开网页 ${String(args.url).slice(0, 100)}`;
+        return `打开网页 ${argStr(args.url).slice(0, 100)}`;
       case 'browser_read':
         return '读网页正文';
       case 'browser_snapshot':
         return '看页面可点元素';
       case 'browser_click':
-        return `点击 ${String(args.ref)}`;
+        return `点击 ${argStr(args.ref)}`;
       case 'browser_type':
-        return `在 ${String(args.ref)} 输入 ${String(args.text).slice(0, 40)}`;
+        return `在 ${argStr(args.ref)} 输入 ${argStr(args.text).slice(0, 40)}`;
       case 'browser_scroll':
         return `页面${args.direction === 'up' ? '上' : '下'}滚`;
       case 'browser_back':
@@ -1174,11 +1181,11 @@ export class DirectProvider implements ProviderAdapter {
       case 'browser_reload':
         return '刷新网页';
       case 'browser_wait_for':
-        return `等页面出现 ${String(args.ref ?? args.text ?? '')}`;
+        return `等页面出现 ${argStr(args.ref ?? args.text ?? '')}`;
       case 'browser_screenshot':
         return '截网页图';
       case 'browser_eval':
-        return `在页面执行脚本：${String(args.code).slice(0, 80)}`;
+        return `在页面执行脚本：${argStr(args.code).slice(0, 80)}`;
       default:
         return name.startsWith('mcp_') ? `MCP：${name.slice(4)}` : name;
     }
@@ -1188,7 +1195,7 @@ export class DirectProvider implements ProviderAdapter {
     const cwd = input.cwd ?? input.agent.workspacePath;
     switch (name) {
       case 'read_file': {
-        const p = path.resolve(cwd, String(args.path));
+        const p = path.resolve(cwd, argStr(args.path));
         if (!fs.existsSync(p) || !fs.statSync(p).isFile()) return `文件不存在：${p}`;
         let text: string;
         try {
@@ -1204,7 +1211,7 @@ export class DirectProvider implements ProviderAdapter {
         return end < text.length ? `${part}\n…（已截断：本次 ${offset}-${end} 字，全文 ${text.length} 字；用 offset=${end} 继续读）` : part;
       }
       case 'list_dir': {
-        const p = path.resolve(cwd, String(args.path));
+        const p = path.resolve(cwd, argStr(args.path));
         if (!fs.existsSync(p)) return `目录不存在：${p}`;
         const out: string[] = [];
         const walk = (dir: string, depth: number) => {
@@ -1219,18 +1226,18 @@ export class DirectProvider implements ProviderAdapter {
         return out.slice(0, 500).join('\n') || '（空目录）';
       }
       case 'write_file': {
-        const p = path.resolve(cwd, String(args.path));
+        const p = path.resolve(cwd, argStr(args.path));
         const d = policy.checkWrite(p);
         if (d.approval === 'ask') {
           const v = await host.requestApproval({ agentId: input.agent.id, turnId: input.turnId, kind: 'file-change', path: p, reason: d.reason, ownerOnly: false });
           if (v !== 'accept') return `被老板拒绝：${d.reason}`;
         }
         fs.mkdirSync(path.dirname(p), { recursive: true });
-        fs.writeFileSync(p, String(args.content ?? ''), 'utf8');
-        return `已写入 ${p}（${String(args.content ?? '').length} 字）`;
+        fs.writeFileSync(p, argStr(args.content ?? ''), 'utf8');
+        return `已写入 ${p}（${argStr(args.content ?? '').length} 字）`;
       }
       case 'run_command': {
-        const command = String(args.command);
+        const command = argStr(args.command);
         const d = policy.checkCommand(command);
         const ownerOnly = isOwnerOnlyCommand(command);
         if (d.approval === 'ask' || ownerOnly) {
@@ -1268,7 +1275,7 @@ export class DirectProvider implements ProviderAdapter {
           (name === 'browser_open' && policy.level !== 'full') ||
           (name === 'browser_type' && args.submit === true && policy.level === 'ask');
         if (needApproval) {
-          const what = name === 'browser_open' ? `打开 ${String(args.url)}` : name === 'browser_eval' ? `执行脚本 ${String(args.code).slice(0, 120)}` : `提交表单 ${String(args.text).slice(0, 40)}`;
+          const what = name === 'browser_open' ? `打开 ${argStr(args.url)}` : name === 'browser_eval' ? `执行脚本 ${argStr(args.code).slice(0, 120)}` : `提交表单 ${argStr(args.text).slice(0, 40)}`;
           const v = await host.requestApproval({
             agentId: input.agent.id,
             turnId: input.turnId,
@@ -1292,8 +1299,8 @@ export class DirectProvider implements ProviderAdapter {
         const kb = this.deps.knowledgeBase;
         if (!kb) return '当前环境没接知识库';
         try {
-          const title = String(args.title ?? '').trim();
-          const body = String(args.body ?? '').trim();
+          const title = argStr(args.title ?? '').trim();
+          const body = argStr(args.body ?? '').trim();
           if (!title || !body) return '写知识库要写清 title 和 body（内容为空不写）。';
           const e = kb.write(cwd, { title, body, tags: args.tags });
           return `已记进你的知识库：「${e.title}」（id=${e.id}）`;
@@ -1305,7 +1312,7 @@ export class DirectProvider implements ProviderAdapter {
         const kb = this.deps.knowledgeBase;
         if (!kb) return '当前环境没接知识库';
         const limit = Math.min(8, Math.max(1, Number(args.limit) || 5));
-        const hits = kb.search(cwd, String(args.query ?? ''), limit);
+        const hits = kb.search(cwd, argStr(args.query ?? ''), limit);
         if (!hits.length) return '知识库里没有相关内容（可以先用 knowledge_write 记一条）';
         return hits.map((h) => `【${h.title}】(相关度 ${h.score})\n${h.body.slice(0, 900)}`).join('\n\n---\n\n');
       }
@@ -1317,7 +1324,7 @@ export class DirectProvider implements ProviderAdapter {
         return all.map((e, i) => `${i + 1}. ${e.title}（更新于 ${e.updatedAt.slice(0, 10)}，命中 ${e.hits} 次）`).join('\n');
       }
       case 'github_search': {
-        const q = String(args.query ?? '').trim();
+        const q = argStr(args.query ?? '').trim();
         if (!q) return '检索词不能为空';
         const found = await githubSearch(q, Number(args.limit) || 5, process.env.GITHUB_TOKEN);
         if (!found.length) return 'GitHub 上没搜到相关项目，换个关键词再试';
@@ -1329,15 +1336,15 @@ export class DirectProvider implements ProviderAdapter {
           .join('\n');
       }
       case 'web_fetch': {
-        const url = String(args.url ?? '').trim();
+        const url = argStr(args.url ?? '').trim();
         if (!url) return '地址不能为空';
         const text = await fetchReadableText(url, Number(args.maxChars) || 12_000);
         return text.length > 12_000 ? `${text.slice(0, 12_000)}\n…（已截断）` : text;
       }
       case 'schedule_routine': {
-        const rname = String(args.name ?? '').trim().slice(0, 60);
-        const cron = String(args.cron ?? '').trim().slice(0, 100);
-        const rprompt = String(args.prompt ?? '').trim().slice(0, 5000);
+        const rname = argStr(args.name ?? '').trim().slice(0, 60);
+        const cron = argStr(args.cron ?? '').trim().slice(0, 100);
+        const rprompt = argStr(args.prompt ?? '').trim().slice(0, 5000);
         if (!rname || !cron || !rprompt) return '名字、cron、要发的指令都要写清楚（name / cron / prompt）';
         if (!this.deps.createRoutine) return '当前环境不支持建定时任务';
         // 全权档：直接建，不再弹审批；其它档位仍然要老板点头
@@ -1367,7 +1374,7 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'create_workflow': {
         if (!this.deps.workflows) return '当前环境不支持建工作流';
-        const name = String(args.name ?? '').trim().slice(0, 80);
+        const name = argStr(args.name ?? '').trim().slice(0, 80);
         if (!name) return '工作流名不能空';
         const rawSteps = Array.isArray(args.steps) ? (args.steps as Array<Record<string, unknown>>) : [];
         const steps = rawSteps
@@ -1404,7 +1411,7 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'run_workflow': {
         if (!this.deps.workflows) return '当前环境不支持跑工作流';
-        const key = String(args.workflow ?? '').trim();
+        const key = argStr(args.workflow ?? '').trim();
         if (!key) return '要给工作流名字或 id';
         const wfs = this.deps.workflows.list();
         const hit = wfs.find((w) => w.id === key) ?? wfs.find((w) => w.title === key) ?? wfs.find((w) => w.title.includes(key));
@@ -1428,7 +1435,7 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'get_workflow': {
         if (!this.deps.workflows) return '当前环境不支持工作流';
-        const key = String(args.workflow ?? '').trim();
+        const key = argStr(args.workflow ?? '').trim();
         if (!key) return '要给工作流名字或 id';
         const wfs = this.deps.workflows.list();
         const hit = wfs.find((w) => w.id === key) ?? wfs.find((w) => w.title === key) ?? wfs.find((w) => w.title.includes(key));
@@ -1440,7 +1447,7 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'update_workflow': {
         if (!this.deps.workflows) return '当前环境不支持改工作流';
-        const key = String(args.workflow ?? '').trim();
+        const key = argStr(args.workflow ?? '').trim();
         if (!key) return '要给工作流名字或 id';
         const wfs = this.deps.workflows.list();
         const hit = wfs.find((w) => w.id === key) ?? wfs.find((w) => w.title === key) ?? wfs.find((w) => w.title.includes(key));
@@ -1478,7 +1485,7 @@ export class DirectProvider implements ProviderAdapter {
         }
       }
       case 'create_task': {
-        const name = String(args.name ?? '').trim().slice(0, 60);
+        const name = argStr(args.name ?? '').trim().slice(0, 60);
         if (!name) return '任务名不能空';
         if (!this.deps.createTask) return '当前环境不支持建任务';
         const purpose = typeof args.purpose === 'string' ? args.purpose.slice(0, 600) : '';
@@ -1505,8 +1512,8 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'add_to_task': {
         if (!this.deps.addToTask) return '当前环境不支持加人进任务';
-        const task = String(args.task ?? '').trim();
-        const agent = String(args.agent ?? '').trim();
+        const task = argStr(args.task ?? '').trim();
+        const agent = argStr(args.agent ?? '').trim();
         if (!task || !agent) return '任务名和助手名都要给';
         try {
           const r = this.deps.addToTask({ task, agent });
@@ -1522,8 +1529,8 @@ export class DirectProvider implements ProviderAdapter {
         return list.map((t) => `- ${t.name}｜负责人 ${t.lead}｜成员 ${t.members.join('、') || '（空）'}`).join('\n');
       }
       case 'create_agent': {
-        const name = String(args.name ?? '').trim().slice(0, 30);
-        const duty = String(args.duty ?? '').trim().slice(0, 600);
+        const name = argStr(args.name ?? '').trim().slice(0, 30);
+        const duty = argStr(args.duty ?? '').trim().slice(0, 600);
         if (!name || !duty) return '名字和岗位都要写清楚（name / duty）';
         if (!this.deps.createAgent) return '当前环境不支持自动建助手，请让老板在界面上手动建。';
         const access = args.access === 'workspace' || args.access === 'full' ? args.access : 'ask';
@@ -1560,8 +1567,8 @@ export class DirectProvider implements ProviderAdapter {
         }
       }
       case 'send_message': {
-        const to = String(args.to ?? '').trim();
-        const text = String(args.text ?? '').trim();
+        const to = argStr(args.to ?? '').trim();
+        const text = argStr(args.text ?? '').trim();
         // 模型漏传 text 时 String(undefined) 会变成字面 "undefined" 发进对方队列，
         // 对方只能看到一条 "undefined"，还得浪费一轮去猜——这里直接拒发。
         if (!to) return '要指定收件人（to）';
@@ -1572,9 +1579,9 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'read_teammate_message': {
         if (!this.deps.readMateMessages) return '这个环境读不了队友的对话';
-        const who = String(args.agent ?? '').trim();
+        const who = argStr(args.agent ?? '').trim();
         if (!who) return '要指定队友名字或 ID';
-        const kw = String(args.keyword ?? '');
+        const kw = argStr(args.keyword ?? '');
         const n = Number(args.limit ?? 3);
         const rows = this.deps.readMateMessages(who, kw, Number.isFinite(n) ? n : 3);
         if (!rows.length) return `没查到「${who}」${kw ? `提到"${kw}"的` : '最近的'}留言`;
@@ -1583,9 +1590,9 @@ export class DirectProvider implements ProviderAdapter {
           .join('\n\n---\n\n');
       }
       case 'interrupt_agent': {
-        const target = String(args.agent ?? '');
+        const target = argStr(args.agent ?? '');
         const interrupted = host.interruptAgent(target);
-        const instruction = String(args.instruction ?? '').trim();
+        const instruction = argStr(args.instruction ?? '').trim();
         if (instruction) {
           // 必须插到队首：否则被打断的助手跑完收尾就捡起它原来的旧待办，等于白打断
           await host.sendMessage(target, instruction, false, { priority: 'high' });
@@ -1612,12 +1619,12 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'assign_task': {
         if (!this.deps.assignTask) return '这个环境不支持派活，直接用 send_message 说清要什么。';
-        const to = String(args.to ?? '').trim();
-        const title = String(args.title ?? '').trim();
-        const spec = String(args.spec ?? '').trim();
+        const to = argStr(args.to ?? '').trim();
+        const title = argStr(args.title ?? '').trim();
+        const spec = argStr(args.spec ?? '').trim();
         if (!to || !title || !spec) return '派活要写清三样：to（给谁）、title（做什么）、spec（要什么 + 验收标准）';
         try {
-          const r = this.deps.assignTask({ from: input.agent.id, to, title, spec, task: args.task ? String(args.task) : undefined, priority: args.priority === 'high' ? 'high' : undefined });
+          const r = this.deps.assignTask({ from: input.agent.id, to, title, spec, task: args.task ? argStr(args.task) : undefined, priority: args.priority === 'high' ? 'high' : undefined });
           return `已派活给 ${to}：《${r.title}》（编号 ${r.id}，现在状态"待做"）。系统会在它开跑时置"在做"、跑完置"待验收"，你再 review_task 验收。`;
         } catch (e) {
           return `派活失败：${(e as Error).message.slice(0, 200)}`;
@@ -1626,13 +1633,13 @@ export class DirectProvider implements ProviderAdapter {
       case 'review_task': {
         if (!this.deps.reviewTask) return '这个环境不支持验收';
         const verdict = args.verdict === 'pass' ? 'pass' : 'reject';
-        const note = args.note ? String(args.note) : undefined;
+        const note = args.note ? argStr(args.note) : undefined;
         if (verdict === 'reject' && !note) return '打回必须写 note：差在哪、改成什么样才算合格';
         try {
           const r = this.deps.reviewTask({
             from: input.agent.id,
-            id: args.id ? String(args.id) : undefined,
-            agent: args.agent ? String(args.agent) : undefined,
+            id: args.id ? argStr(args.id) : undefined,
+            agent: args.agent ? argStr(args.agent) : undefined,
             verdict,
             note,
             redo: args.redo !== false,
@@ -1645,7 +1652,7 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'hold_team': {
         if (!this.deps.holdTeam) return '这个环境不支持停全队';
-        const r = this.deps.holdTeam({ from: input.agent.id, cancelQueued: args.cancelQueued === true, note: args.note ? String(args.note) : undefined });
+        const r = this.deps.holdTeam({ from: input.agent.id, cancelQueued: args.cancelQueued === true, note: args.note ? argStr(args.note) : undefined });
         const who = r.paused.length ? r.paused.join('、') : '（没有别人）';
         return `已让全队停下：${who}${r.cancelled ? `，撤掉排队中的 ${r.cancelled} 条` : '，排队中的活保留'}。正在跑的那一轮会跑完。老板说继续时用 resume_team。`;
       }
@@ -1670,17 +1677,17 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'remember': {
         if (!this.deps.knowledge) return '这个部署没有记忆功能';
-        const memo = String(args.text ?? '').trim();
+        const memo = argStr(args.text ?? '').trim();
         if (!memo || /^(undefined|null)$/i.test(memo)) return '要记的内容（text）是空的，没写进记忆。';
         this.deps.knowledge.appendMemory(input.agent, memo);
         return `已记入 ${AGENT_DIR}/MEMORY.md`;
       }
       case 'load_skill': {
         if (!this.deps.knowledge) return '这个部署没有技能功能';
-        return this.deps.knowledge.readSkillRef(input.agent, String(args.name ?? '')).content;
+        return this.deps.knowledge.readSkillRef(input.agent, argStr(args.name ?? '')).content;
       }
       case 'spawn_thread': {
-        const t = await host.spawnThread(String(args.title ?? '子任务'), String(args.first_message ?? ''));
+        const t = await host.spawnThread(argStr(args.title ?? '子任务'), argStr(args.first_message ?? ''));
         return `已开子任务线程 ${t.threadId}，它会排在你当前这轮结束后执行`;
       }
       default: {
