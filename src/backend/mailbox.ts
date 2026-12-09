@@ -71,6 +71,10 @@ export class MailboxStore {
 
   enqueue(input: EnqueueInput): Receipt {
     if (!input.recipientAgentIds.length) throw new Error('至少要有一个收件人');
+    // 兜底：正文缺失时 String(undefined) 会变成字面 "undefined" 发进对方队列，
+    // 对方只能看到一条 "undefined" 并浪费一轮去猜，这里直接拒收。
+    const body = typeof input.text === 'string' ? input.text.trim() : '';
+    if (!body || /^(undefined|null)$/i.test(body)) throw new Error('消息正文为空（text 缺失或为 undefined），拒绝入队');
     const at = now();
     const receipt: Receipt = { messageId: '', deliveries: [] };
     this.db.transact(() => {

@@ -1292,7 +1292,10 @@ export class DirectProvider implements ProviderAdapter {
         const kb = this.deps.knowledgeBase;
         if (!kb) return '当前环境没接知识库';
         try {
-          const e = kb.write(cwd, { title: String(args.title ?? ''), body: String(args.body ?? ''), tags: args.tags });
+          const title = String(args.title ?? '').trim();
+          const body = String(args.body ?? '').trim();
+          if (!title || !body) return '写知识库要写清 title 和 body（内容为空不写）。';
+          const e = kb.write(cwd, { title, body, tags: args.tags });
           return `已记进你的知识库：「${e.title}」（id=${e.id}）`;
         } catch (err) {
           return `写知识库失败：${(err as Error).message.slice(0, 160)}`;
@@ -1557,9 +1560,14 @@ export class DirectProvider implements ProviderAdapter {
         }
       }
       case 'send_message': {
-        const to = String(args.to);
+        const to = String(args.to ?? '').trim();
+        const text = String(args.text ?? '').trim();
+        // 模型漏传 text 时 String(undefined) 会变成字面 "undefined" 发进对方队列，
+        // 对方只能看到一条 "undefined"，还得浪费一轮去猜——这里直接拒发。
+        if (!to) return '要指定收件人（to）';
+        if (!text || /^(undefined|null)$/i.test(text)) return '消息正文（text）是空的，这条没有发出去：写清要对方做什么、什么时候要。';
         const high = args.priority === 'high';
-        await host.sendMessage(to, String(args.text), Boolean(args.expects_reply), high ? { priority: 'high' } : undefined);
+        await host.sendMessage(to, text, Boolean(args.expects_reply), high ? { priority: 'high' } : undefined);
         return `已把消息送进 ${to} 的队列${high ? '（已插到队首）' : ''}`;
       }
       case 'read_teammate_message': {
@@ -1662,7 +1670,9 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'remember': {
         if (!this.deps.knowledge) return '这个部署没有记忆功能';
-        this.deps.knowledge.appendMemory(input.agent, String(args.text ?? ''));
+        const memo = String(args.text ?? '').trim();
+        if (!memo || /^(undefined|null)$/i.test(memo)) return '要记的内容（text）是空的，没写进记忆。';
+        this.deps.knowledge.appendMemory(input.agent, memo);
         return `已记入 ${AGENT_DIR}/MEMORY.md`;
       }
       case 'load_skill': {
