@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AgentConfig, AgentView, ApiMethod, ChatItem, LibraryQuery, PendingResponse, PipelineView, ProviderAdapter, ProviderId, Settings, StudioEvent } from '../shared/types.js';
+import type { AgentConfig, AgentView, ApiMethod, ChatItem, LearnCandidate, LibraryQuery, PendingResponse, PipelineView, ProviderAdapter, ProviderId, Settings, StudioEvent } from '../shared/types.js';
 import { ACCESS_LABELS, asOptionalString, asString, asStringArray, isAccessLevel, isProviderId, newId } from '../shared/utils.js';
 import { openDb, type Db } from './db.js';
 import { AgentStore, type CreateAgentInput } from './agents.js';
@@ -32,6 +32,7 @@ import { AGENT_DIR, Knowledge } from './knowledge.js';
 import { AgentTemplates } from './templates.js';
 import { Channels } from './channels.js';
 import { Worktrees } from './worktrees.js';
+import { LearnStore } from './learn.js';
 import { Library } from './library.js';
 import { Workflows, pipelineGraph, pipelineSpecOf } from './workflows.js';
 import { Plugins, type PipelineModule } from './plugins.js';
@@ -151,6 +152,8 @@ export class Studio {
   private mcpConfigPath: string | null = null;
   /** 按助手生成的 MCP 配置缓存：每个助手一个文件，浏览器才落到它自己那一页 */
   private readonly mcpConfigByAgent = new Map<string, string>();
+  /** 会话沙箱建不成的临时备忘（agentId:工作目录 → 重试时间戳），避免每轮都白跑 git */
+  #sandboxMissAt = new Map<string, number>();
   readonly plugins: Plugins;
   /** 插件依赖的工具（Blender 便携版等）：下载/校验/解压/复检 */
   readonly toolchain: Toolchain;
@@ -159,6 +162,8 @@ export class Studio {
   readonly channels: Channels;
   /** 任务隔离副本（git worktree）+ 改动行内批注 */
   readonly worktrees: Worktrees;
+  /** 自动学习：老板纠正/打回原因 → 候选规则（确认后才写进长期记忆） */
+  readonly learn: LearnStore;
   readonly library: Library;
   readonly workflows: Workflows;
   private pipelineMod: (PipelineModule & { stages?: Array<{ id: string; name: string }>; tools?: () => unknown }) | null = null;
@@ -353,7 +358,7 @@ export class Studio {
       onAgentsChanged: () => this.#emitAgents(),
       onThreadsChanged: (agentId) => this.#emitThreads(agentId),
       // 任务隔离副本：派活时把这一轮的工作目录指到副本（任务内派生的投递沿用同一个副本）
-      cwdForDelivery: (deliveryId) => this.channels.cwdForDelivery(deliveryId),
+      cwdForDelivery: (deliveryId, agentId) => this.#cwdForTurn(deliveryId, agentId),
       inheritCwd: (deliveryId, cwd) => this.channels.inheritCwd(deliveryId, cwd),
     });
     this.routines = new Routines(this.db, (agentId, routines) => this.bus.emit({ type: 'routines-changed', agentId, routines }), async (r) => {
@@ -370,6 +375,7 @@ export class Studio {
       return receipt.deliveries.map((d) => d.id);
     }, (agentId) => this.mailbox.listDeliveries(agentId));
     this.worktrees = new Worktrees({ db: this.db, root: path.join(this.paths.dataDir, 'worktrees'), log: (s) => this.log(s) });
+    this.learn = new LearnStore({ db: this.db, log: (s) => this.log(s) });
     this.channels = new Channels({
       db: this.db,
       agents: this.agents,
@@ -720,6 +726,65 @@ export class Studio {
     return list.find((a) => a.id === idOrName) ?? list.find((a) => a.name === idOrName);
   }
 
+  /** 采纳一条候选规则：原样追加到该助手的 MEMORY.md，再标记已采纳（写失败就不标记） */
+  #acceptLearnCandidate(id: string): LearnCandidate {
+    const c = this.learn.get(id);
+    if (!c) throw new Error('这条候选规则不存在（可能已被处理）');
+    const agent = this.agents.require(c.agentId);
+    const cur = this.knowledge.getMemory(agent).trimEnd();
+    const head = '## 学到的规矩（老板确认过）';
+    const quote = c.quote.replace(/\s+/g, ' ').trim().slice(0, 300);
+    const entry = [
+      `- ${c.text}`,
+      quote ? `  > 原文：「${quote}」 · 来源：${c.source}` : `  > 来源：${c.source}`,
+    ].join('\n');
+    const next = cur.includes(head) ? `${cur}\n${entry}` : `${cur ? `${cur}\n\n` : ''}${head}\n${entry}`;
+    this.knowledge.setMemory(agent, `${next}\n`);
+    this.db.dispatch('agent', agent.id, 'memory-updated', { bytes: next.length });
+    return this.learn.decide(id, 'accepted');
+  }
+
+  /**
+   * 老板直接跟助手说话时，如果是在纠偏（不对 / 改成 / 以后别…），把这句话提成候选规则。
+   * 只提候选，不动记忆、不动技能——确认是老板的事。
+   */
+  #learnFromUserMessage(agentId: string, text: string, threadId?: string) {
+    const rule = LearnStore.fromCorrection(text);
+    if (!rule) return;
+    if (!this.agents.get(agentId)) return;
+    this.learn.add({ agentId, text: rule, quote: text, source: '老板纠偏', sourceRef: threadId ?? '' });
+  }
+
+  /**
+   * 这一轮该在哪个目录跑：任务副本优先；没进任务的助手/Bot 用它自己的会话沙箱。
+   * 会话沙箱每人一个、跨轮复用（每轮新建会让下一轮看不到上一轮的改动）。
+   * 不是 git 仓库 / 仓库没提交 / 老板关掉了开关，都如实降级成助手自己的工作目录。
+   */
+  async #cwdForTurn(deliveryId: string, agentId: string): Promise<string | undefined> {
+    const task = this.channels.cwdForDelivery(deliveryId);
+    if (task) return task;
+    if (this.settings.get().sessionSandbox === false) return undefined;
+    const agent = this.agents.get(agentId);
+    if (!agent || !agent.workspacePath) return undefined;
+    // CLI 类助手/Bot 换工作目录会切断 --resume 的会话归属（历史直接找不到），
+    // 而且它们本来就在各自独立的 workspacePath 里干活，所以只给内置模型建沙箱。
+    if (agent.provider !== 'direct') return undefined;
+    // 不是 git 仓库时建不成，而且每次都要起几个 git 子进程（Windows 上要一秒多）：
+    // 失败后 5 分钟内不再重试，避免每一轮都被拖慢
+    const missKey = agentId + ':' + agent.workspacePath;
+    if ((this.#sandboxMissAt.get(missKey) ?? 0) > Date.now()) return undefined;
+    const made = await this.worktrees.ensureForAgent(agentId, agent.workspacePath);
+    // 建成后清掉失败缓存；没建成会在下面重新记上
+    if (made.error) {
+      // 降级不静默：日志里写清是谁、为什么没建成
+      this.#sandboxMissAt.set(missKey, Date.now() + 300000);
+      this.log(`会话沙箱没建成（${agent.name}）：${made.error}`);
+      return undefined;
+    }
+    this.#sandboxMissAt.delete(missKey);
+    return made.path;
+  }
+
   /**
    * 老板改了权限档位后，把"按新档位本来就不该问"的挂起审批直接放行。
    * 不这么做的话会僵住：老板已经点了「全权」，但那条命令还在等他点第二下。
@@ -918,6 +983,8 @@ export class Studio {
       return { id: asg.id, title: asg.title, status: done?.status ?? 'accepted', note: input.note };
     }
     const note = input.note?.trim() || '打回：没达到验收标准';
+    // 自动学习（只提候选）：打回原因往往就是老板真正的验收标准，先记成待确认的规矩
+    if (input.note?.trim()) this.learn.add({ agentId: asg.assigneeId, text: note, quote: note, source: '验收打回', sourceRef: asg.id });
     if (input.redo === false) {
       const done = this.assignments.setStatus(asg.id, 'rejected', { note });
       return { id: asg.id, title: asg.title, status: done?.status ?? 'rejected', note };
@@ -1340,6 +1407,8 @@ export class Studio {
         const threadId = asOptionalString(a.threadId, 200);
         const attachments = files.length ? this.transfers.importFiles(undefined, files) : undefined;
         const r = this.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: ids, text, threadId, expectsReply: a.expectsReply === true, replyToMessageId: asOptionalString(a.replyToMessageId, 200), attachments, front: a.front === true });
+        // 自动学习（只提候选）：老板这句话要是在纠偏，就记成待确认的规矩
+        for (const id of ids) this.#learnFromUserMessage(id, text, threadId);
         // 任务隔离副本：老板直接跟任务负责人说话时，这一轮就在任务的副本里干（副本建不出来就按原目录，不硬来）
         for (const id of ids) {
           const cwd = await this.channels.isolateForAgent(id);
@@ -1786,6 +1855,12 @@ export class Studio {
         return this.worktrees.ensure(asString(args[0], 200));
       case 'worktrees.remove':
         return this.worktrees.remove(asString(args[0], 200), asOptionalString(args[1], 1_000));
+      case 'worktrees.session':
+        return this.worktrees.diffForAgent(asString(args[0], 200));
+      case 'worktrees.session.remove':
+        return this.worktrees.removeForAgent(asString(args[0], 200)).then(() => ({ ok: true }));
+      case 'worktrees.session.merge':
+        return this.worktrees.mergeForAgent(asString(args[0], 200));
       case 'tasks.diff':
         return this.worktrees.diff(asString(args[0], 200));
       case 'diff.notes.list':
@@ -1805,6 +1880,12 @@ export class Studio {
         this.worktrees.markSent(composed.ids);
         return { sent: composed.ids.length };
       }
+      case 'learn.list':
+        return this.learn.list(asOptionalString(args[0], 200), (asOptionalString(args[1], 20) as 'pending' | 'accepted' | 'ignored' | undefined));
+      case 'learn.accept':
+        return this.#acceptLearnCandidate(asString(args[0], 200));
+      case 'learn.ignore':
+        return this.learn.decide(asString(args[0], 200), 'ignored');
       case 'library.list':
         return this.library.list((args[0] ?? {}) as LibraryQuery);
       case 'library.archive':

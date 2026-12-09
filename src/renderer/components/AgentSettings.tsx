@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { App as AntApp, Alert, AutoComplete, Button, Form, Input, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
-import type { AccessLevel, AgentConfig, DirectProfile, ProviderId, SkillFile, SkillSummary, UsageOverview } from '@shared/types';
+import type { AccessLevel, AgentConfig, DirectProfile, LearnCandidate, ProviderId, SkillFile, SkillSummary, TaskDiff, UsageOverview } from '@shared/types';
 import { SELECTABLE_PROVIDERS } from '@shared/labels';
 import { accessLabel, providerLabel, useT } from '../i18n';
 import { api, errorText } from '../api';
@@ -23,6 +23,7 @@ export function AgentSettings({ agent, defaults, onSaved, initialTab }: Props) {
         ...(agent ? [
           { key: 'memory', label: t('agent.tabMemory'), children: <MemoryTab agent={agent} /> },
           { key: 'skills', label: t('agent.tabSkills'), children: <SkillsTab agent={agent} /> },
+          { key: 'sandbox', label: t('agent.tabSandbox'), children: <SandboxTab agent={agent} /> },
         ] : []),
       ]}
     />
@@ -159,16 +160,119 @@ function MemoryTab({ agent }: { agent: AgentConfig }) {
   const [path, setPath] = useState('');
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [cands, setCands] = useState<LearnCandidate[]>([]);
+  const loadMemory = () => api.call<{ path: string; content: string }>('agents.memory.get', agent.id).then((r) => { setPath(r.path); setText(r.content); }).catch((e) => message.error(errorText(e)));
+  const loadCands = () => api.call<LearnCandidate[]>('learn.list', agent.id, 'pending').then(setCands).catch(() => setCands([]));
   useEffect(() => {
-    void api.call<{ path: string; content: string }>('agents.memory.get', agent.id).then((r) => { setPath(r.path); setText(r.content); }).catch((e) => message.error(errorText(e)));
-  }, [agent.id, message]);
+    void loadMemory();
+    void loadCands();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agent.id]);
+  const decide = async (id: string, kind: 'accept' | 'ignore') => {
+    try {
+      await api.call(kind === 'accept' ? 'learn.accept' : 'learn.ignore', id);
+      message.success(kind === 'accept' ? t('agent.learnAccepted') : t('agent.learnIgnored'));
+      await Promise.all([loadCands(), loadMemory()]);
+    } catch (e) {
+      message.error(errorText(e));
+    }
+  };
   return (
     <div>
+      {cands.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('agent.learnHelp')}</Typography.Paragraph>
+          {cands.map((c) => (
+            <div key={c.id} style={{ border: '1px solid var(--line, rgba(128,128,128,0.25))', borderRadius: 8, padding: 10, marginBottom: 8 }}>
+              <Typography.Text>{c.text}</Typography.Text>
+              <div style={{ marginTop: 4 }}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('agent.learnFrom')}{c.source}{c.quote ? ` · ${c.quote}` : ''}</Typography.Text>
+              </div>
+              <Space style={{ marginTop: 8 }}>
+                <Button size="small" type="primary" onClick={() => void decide(c.id, 'accept')}>{t('agent.learnAccept')}</Button>
+                <Button size="small" onClick={() => void decide(c.id, 'ignore')}>{t('agent.learnIgnore')}</Button>
+              </Space>
+            </div>
+          ))}
+        </div>
+      )}
       <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('agent.memoryHelp')}<br />{t('agent.memoryPath')}{path}</Typography.Paragraph>
       <Input.TextArea rows={16} value={text} onChange={(e) => setText(e.target.value)} placeholder={t('agent.memoryEmpty')} />
       <div style={{ marginTop: 12, textAlign: 'right' }}>
         <Button type="primary" loading={saving} onClick={async () => { setSaving(true); try { await api.call('agents.memory.set', agent.id, text); message.success(t('settings.saved')); } catch (e) { message.error(errorText(e)); } finally { setSaving(false); } }}>{t('agent.save')}</Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * 会话沙箱：没进任务的助手/Bot，干活在一个跨轮复用的 git 副本里，主仓库不动。
+ * 这里只做三件事：看改了哪些文件、把改动合并回主仓库、丢弃这个沙箱。
+ */
+function SandboxTab({ agent }: { agent: AgentConfig }) {
+  const t = useT();
+  const { message } = AntApp.useApp();
+  const [diffs, setDiffs] = useState<TaskDiff[]>([]);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.call<TaskDiff[]>('worktrees.session', agent.id).then(setDiffs).catch((e) => message.error(errorText(e)));
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agent.id]);
+  const act = async (kind: 'merge' | 'remove') => {
+    setBusy(true);
+    try {
+      if (kind === 'merge') {
+        const r = await api.call<{ ok: boolean; detail: string }>('worktrees.session.merge', agent.id);
+        if (r.ok) message.success(r.detail || t('agent.sandboxMerged'));
+        else message.error(r.detail || t('agent.sandboxMergeFailed'));
+      } else {
+        await api.call('worktrees.session.remove', agent.id);
+        message.success(t('agent.sandboxRemoved'));
+      }
+      await load();
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div>
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('agent.sandboxHelp')}</Typography.Paragraph>
+      {diffs.length === 0 && <Alert type="info" showIcon message={t('agent.sandboxNone')} />}
+      {diffs.map((d) => (
+        <div key={d.repo} style={{ marginBottom: 16 }}>
+          <Space direction="vertical" size={2} style={{ width: '100%' }}>
+            <Typography.Text strong>{d.repo}</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('agent.sandboxBranch')}{d.branch}</Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('agent.sandboxPath')}{d.worktree}</Typography.Text>
+            {d.error ? (
+              <Alert type="warning" showIcon message={d.error} />
+            ) : (
+              <>
+                <Space size={8} wrap>
+                  <Tag color="green">+{d.additions}</Tag>
+                  <Tag color="red">-{d.deletions}</Tag>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('agent.sandboxFiles', { n: d.files.length })}</Typography.Text>
+                </Space>
+                {d.files.slice(0, 20).map((f) => (
+                  <Typography.Text key={f.path} style={{ fontSize: 12 }}>{f.path} <Tag>{f.status}</Tag> +{f.additions} -{f.deletions}</Typography.Text>
+                ))}
+                {d.files.length > 20 && <Typography.Text type="secondary" style={{ fontSize: 12 }}>…{t('agent.sandboxMore', { n: d.files.length - 20 })}</Typography.Text>}
+              </>
+            )}
+          </Space>
+        </div>
+      ))}
+      {diffs.length > 0 && (
+        <Space>
+          <Button type="primary" loading={busy} onClick={() => void act('merge')}>{t('agent.sandboxMerge')}</Button>
+          <Popconfirm title={t('agent.sandboxRemoveConfirm')} onConfirm={() => void act('remove')}>
+            <Button danger loading={busy}>{t('agent.sandboxRemove')}</Button>
+          </Popconfirm>
+        </Space>
+      )}
     </div>
   );
 }

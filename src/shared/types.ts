@@ -215,6 +215,25 @@ export interface TaskDiff {
   error?: string;
 }
 
+export type LearnCandidateStatus = 'pending' | 'accepted' | 'ignored';
+
+/** 候选规则：从老板的纠正/打回原因里提炼出来，等老板逐条确认后才写进长期记忆 */
+export interface LearnCandidate {
+  id: string;
+  agentId: string;
+  /** 提炼后的规则正文（采纳后原样追加到 MEMORY.md） */
+  text: string;
+  /** 原始那句话（可追溯，别让老板凭空相信） */
+  quote: string;
+  /** 来源类型，例如「验收打回」「老板纠偏」 */
+  source: string;
+  /** 来源定位：会话/任务/投递 id */
+  sourceRef: string;
+  status: LearnCandidateStatus;
+  createdAt: string;
+  decidedAt?: string;
+}
+
 /** 某一行上的批注：确认后整批回传给执行者 */
 export interface DiffNote {
   id: string;
@@ -480,6 +499,8 @@ export interface Settings {
   defaultModel: string;
   /** 内置 agent 单轮最多工具调用次数（防失控） */
   maxToolRounds: number;
+  /** 没进任务的助手/Bot 也用独立会话沙箱（git worktree）；默认开，老数据没有这个字段按开算 */
+  sessionSandbox?: boolean;
   /** 单条命令超时（毫秒） */
   commandTimeoutMs: number;
   /** 每轮塞给模型的原始历史预算（字数）。默认 32000；长任务可调高，越大越全也越费钱 */
@@ -808,11 +829,17 @@ export const API_METHODS = [
   'worktrees.list',
   'worktrees.ensure',
   'worktrees.remove',
+  'worktrees.session',
+  'worktrees.session.remove',
+  'worktrees.session.merge',
   'tasks.diff',
   'diff.notes.list',
   'diff.notes.add',
   'diff.notes.remove',
   'diff.notes.send',
+  'learn.list',
+  'learn.accept',
+  'learn.ignore',
   'library.list',
   'library.archive',
   'library.unarchive',

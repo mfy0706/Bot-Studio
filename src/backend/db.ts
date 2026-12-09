@@ -154,6 +154,20 @@ CREATE TABLE IF NOT EXISTS diff_notes (
 );
 CREATE INDEX IF NOT EXISTS diff_notes_task ON diff_notes(task_id, status);
 
+-- 候选规则（自动学习）：老板纠正/打回原因提炼出来的规矩，确认后才写进 MEMORY.md
+CREATE TABLE IF NOT EXISTS learn_candidates (
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  quote TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL,
+  source_ref TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS learn_candidates_agent ON learn_candidates(agent_id, status);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

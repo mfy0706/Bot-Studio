@@ -30,8 +30,8 @@ export interface RuntimeDeps {
     markDeliveryRunning: (deliveryId: string) => void;
     markDeliveryEnded: (deliveryId: string, status: 'completed' | 'failed' | 'interrupted' | 'cancelled', note?: string) => void;
   };
-  /** 这一轮该在哪个目录跑（任务隔离副本）：返回空就用助手自己的 workspacePath */
-  cwdForDelivery?: (deliveryId: string) => string | undefined;
+  /** 这一轮该在哪个目录跑（任务隔离副本 / 会话沙箱）：返回空就用助手自己的 workspacePath */
+  cwdForDelivery?: (deliveryId: string, agentId: string) => string | undefined | Promise<string | undefined>;
   /** 任务里派生出来的投递（派活/开线程）继承发起方的目录，整个任务在同一个隔离副本里干 */
   inheritCwd?: (deliveryId: string, cwd: string) => void;
 }
@@ -150,7 +150,14 @@ export class Runtime {
     if (this.deps.mailbox.isPaused(agentId)) return;
     const next = this.deps.mailbox.nextQueued(agentId);
     if (!next) return;
-    void this.#run(agent, next);
+    // #run 内部已尽量吞异常；这里再兜一层：程序正在退出（库已关）时不能变成 unhandledRejection
+    void this.#run(agent, next).catch((e) => {
+      try {
+        this.deps.mailbox.setStatus(next.id, 'failed', { error: (e as Error).message });
+      } catch {
+        // 库都关了，没什么能做的
+      }
+    });
   }
 
   interrupt(agentId: string, reason = '老板中断') {
@@ -202,14 +209,23 @@ export class Runtime {
       this.deps.mailbox.setStatus(delivery.id, 'failed', { error: '找不到对应消息' });
       return;
     }
-    // 任务隔离副本：这一轮该在哪个目录跑（没接隔离就是空，按助手自己的目录）
-    const turnCwd = this.deps.cwdForDelivery?.(delivery.id);
+    const turnId = newId('turn');
+    const controller = new AbortController();
+    // 先占住 active 再去解析工作目录：解析要走 git（会话沙箱），期间若被再次 kick，
+    // active 里没有这一轮就会被当成"空闲"重复起一轮（同一投递跑两次、模型请求翻倍）。
+    this.active.set(agent.id, { turnId, deliveryId: delivery.id, controller, threadId: message.threadId ?? '', cwd: undefined });
+    // 隔离：任务用任务副本；没进任务时用该助手自己的会话沙箱（没接隔离就是空，按助手自己的目录）
+    let turnCwd: string | undefined;
+    try {
+      turnCwd = await this.deps.cwdForDelivery?.(delivery.id, agent.id);
+    } catch {
+      // 隔离目录拿不到就按助手自己的目录跑，别把这一轮弄挂
+      turnCwd = undefined;
+    }
     const threadId = message.threadId || this.deps.agents.ensureThread(agent.id);
     message.threadId = threadId;
     this.deps.mailbox.setMessageThread(message.id, threadId);
 
-    const turnId = newId('turn');
-    const controller = new AbortController();
     this.turnThreads.set(turnId, threadId);
     this.active.set(agent.id, { turnId, deliveryId: delivery.id, controller, threadId, cwd: turnCwd });
     this.deps.mailbox.setStatus(delivery.id, 'starting', { turnId });

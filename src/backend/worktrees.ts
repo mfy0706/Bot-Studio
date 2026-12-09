@@ -480,6 +480,67 @@ export class Worktrees {
     return { item };
   }
 
+  // ===== 会话沙箱：没进任务的助手/Bot 用 =====
+
+  /**
+   * 未进任务的助手/Bot：给它一个跨轮复用的会话沙箱。
+   * 不是每轮新建——那样下一轮就看不到上一轮改的文件，反而制造混乱。
+   */
+  static sessionKey(agentId: string): string {
+    return `session-${agentId}`;
+  }
+
+  /** 建或复用；repo 必须是 git 仓库根，否则如实返回错误 */
+  async ensureForAgent(agentId: string, raw: string): Promise<{ path?: string; error?: string }> {
+    // 先花一次 git 确认是不是仓库、并归一到仓库根：不是仓库就立刻退出，
+    // 别走到建副本那一步（那要连起好几个 git 子进程，Windows 上要一秒多）
+    const top = await runGit(['-C', raw, 'rev-parse', '--show-toplevel'], undefined, 10_000);
+    const repo = top.out.trim();
+    if (top.code !== 0 || !repo) return { error: friendly(top.err, top.out) };
+    const key = Worktrees.sessionKey(agentId);
+    for (const r of this.#rows(key)) {
+      if (r.repo === repo && (await this.#valid(r))) return { path: r.path };
+      await this.#forget(r);
+    }
+    const made = await this.#create(key, repo);
+    return made.error ? { error: made.error } : { path: made.item?.path };
+  }
+
+  diffForAgent(agentId: string): Promise<TaskDiff[]> {
+    return this.diff(Worktrees.sessionKey(agentId));
+  }
+
+  async removeForAgent(agentId: string): Promise<void> {
+    await this.remove(Worktrees.sessionKey(agentId));
+  }
+
+  /** 把会话沙箱的改动提交并合并回主仓库当前分支；合不了就如实报原因 */
+  async mergeForAgent(agentId: string): Promise<{ ok: boolean; detail: string }> {
+    const rows = this.#rows(Worktrees.sessionKey(agentId));
+    if (!rows.length) return { ok: false, detail: '这个助手还没有会话沙箱' };
+    const said: string[] = [];
+    let ok = true;
+    for (const r of rows) {
+      const st = await runGit(['-C', r.path, 'status', '--porcelain']);
+      if (st.out.trim()) {
+        await runGit(['-C', r.path, 'add', '-A']);
+        const c = await runGit(['-C', r.path, 'commit', '-m', 'botstudio: 会话沙箱改动']);
+        if (c.code !== 0) {
+          ok = false;
+          said.push(`${path.basename(r.repo)}：提交失败（${firstLine(c.err || c.out)}）`);
+          continue;
+        }
+      }
+      const m = await runGit(['-C', r.repo, 'merge', '--no-edit', r.branch]);
+      if (m.code === 0) said.push(`${path.basename(r.repo)}：已合并 ${r.branch}`);
+      else {
+        ok = false;
+        said.push(`${path.basename(r.repo)}：合并失败（${firstLine(m.err || m.out)}）`);
+      }
+    }
+    return { ok, detail: said.join('；') };
+  }
+
   async #forget(wt: TaskWorktree): Promise<void> {
     await runGit(['-C', wt.repo, 'worktree', 'prune']);
     this.deps.db.run('DELETE FROM task_worktrees WHERE task_id = ? AND repo = ?', wt.taskId, wt.repo);

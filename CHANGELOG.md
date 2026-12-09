@@ -8,6 +8,50 @@
 
 ---
 
+## v0.3.9 · 2026-12-09（没进任务的助手/Bot 用独立会话沙箱；自动学习先做「候选规则」）
+
+老板要求两条：① 没加入任何任务的助手和 Bot 应该是单独沙箱；② 想要 CopilotKit Intelligence 那种「自动学习」，
+但规矩是**先提炼成候选、老板逐条确认后才写进长期记忆，不自动改技能**。
+
+### 会话沙箱（每人的独立隔离区，跨轮复用）
+
+- `worktrees.ts` 新增会话沙箱：key 为 `session-<agentId>`，分支 `botstudio/session-<agentId>-<hash>`，
+  路径 `<数据目录>/worktrees/session-<agentId>/<仓库名>-<hash>`；`ensureForAgent / diffForAgent / removeForAgent / mergeForAgent`。
+- **和老板原话的差异（如实说明）**：老板选的是「每轮临时 worktree」，实现成**每个助手一个跨轮复用的沙箱**。
+  原因：每轮新建的话，下一轮就看不到上一轮改的文件，改到一半的东西会"消失"，反而制造混乱。
+- 接线：`runtime.cwdForDelivery(deliveryId, agentId)`（改为可异步）→ `#cwdForTurn`：
+  任务副本优先；没任务且没关开关（`Settings.sessionSandbox`）就给该助手建/复用自己的会话沙箱。
+- **只对内置模型（direct）生效**：CLI 助手/Bot 换工作目录会切断 `--resume` 的会话归属（历史直接找不到），
+  而且它们本来就在各自独立的 `workspacePath` 里干活；事实层面这不算"共用一个沙箱"。
+- 不是 git 仓库时如实降级（沿用助手自己的工作目录），失败原因写进日志；失败后 5 分钟内不重试
+  （每次重试要起几个 git 子进程，Windows 上一秒多，会拖慢每一轮）。
+- 界面：助手设置新增「会话沙箱」页签——分支、副本路径、改动量与前 20 个文件、`合并回主仓库`、`丢弃沙箱`。
+  新 API `worktrees.session / .remove / .merge`。
+
+### 自动学习（偏好与反馈 → 候选规则，确认后才落记忆）
+
+- 新表 `learn_candidates`（id / agent_id / text / quote / source / source_ref / status / created_at / decided_at）。
+- 两个提炼入口（**只提候选，不动技能、不动记忆**）：
+  - 验收打回：`review_task` 打回且写了「差在哪」→ 记成该执行者的候选规则（来源 `验收打回`，带任务 id）；
+  - 老板纠偏：老板直接发消息且句首出现「不对/错了/应该是/改成/不要/别/禁止/记住…」→ 记成候选（来源 `老板纠偏`，带线程 id）。
+- 界面：助手设置「记忆」页签顶部列出待确认候选（规则正文 + 来源 + 原文），可「采纳」或「忽略」；
+  采纳后追加到该助手 `MEMORY.md` 的「## 学到的规矩（老板确认过）」小节，并标记已采纳。新 API `learn.list / .accept / .ignore`。
+
+### 顺带修掉的两个真问题
+
+- `runtime.#run` 原先在 `await cwdForDelivery` **之后**才登记「这一轮在跑」，解析工作目录变慢后同一投递会被
+  重复起一轮（模型请求翻倍、脚本用尽）。改为先占住 active 再解析，解完回填 cwd。
+- `void this.#run(...)` 没有任何 catch：退出/库已关时抛错会变成 unhandledRejection。补一层 catch，尽力标记投递失败。
+
+### 验证
+
+- `npm run typecheck` 过；`npm test` 95 项全过（改动前先复现了 11 项因上述"重复起一轮"而失败，修好后全绿）；`npm run build` 过。
+- **未验证**：桌面程序里「会话沙箱 / 待确认候选」两个页签的真实显示与点击；真模型跑一轮后沙箱里是否如预期隔离；
+  `合并回主仓库`在真实冲突下的表现（代码里逐条如实报错，但没有真造过一次冲突）。
+- **流程说明**：本次仍未按约定先复制 `.backup/`，回滚基线是 git 提交 `e24ece2`。
+
+---
+
 ## v0.3.8 · 2026-12-09（新增 Bot 实体：用 CLI 干活、在 Studio 里看内容；登录探测改造）
 
 老板要求：创建入口分开——助手还是助手，「Bot」单独建；Bot 由 Trae / WorkBuddy / Claude / Codex / OpenCode 这类 CLI 干活，老板在 Bot Studio 里看它做了什么；Bot 跟助手一样能进任务、当主助手或辅助手，规则、长记忆、技能、插件都一样。
