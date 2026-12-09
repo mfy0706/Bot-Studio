@@ -134,7 +134,7 @@ export interface Delivery {
 export type TurnStatus = 'running' | 'completed' | 'failed' | 'interrupted';
 
 /** 派活（assignment）：任务级的"谁该交什么、交到哪一步"，状态由系统按回合自动推进，模型不能自己写 */
-export type AssignmentStatus = 'todo' | 'doing' | 'review' | 'accepted' | 'rejected' | 'cancelled';
+export type AssignmentStatus = 'todo' | 'doing' | 'selfcheck' | 'review' | 'accepted' | 'rejected' | 'cancelled';
 
 export interface Assignment {
   id: string;

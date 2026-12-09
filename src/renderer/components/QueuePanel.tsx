@@ -6,7 +6,7 @@ import { api, errorText } from '../api';
 import { statusLabel, statusColor, useT } from '../i18n';
 
 const ACTIVE: string[] = ['starting', 'running'];
-const OPEN_ASG: string[] = ['todo', 'doing', 'review'];
+const OPEN_ASG: string[] = ['todo', 'doing', 'selfcheck', 'review'];
 
 /** 队列：自己拉数据、自己订阅事件；可取消排队中的、暂停/恢复整个队列。
  *  分三组显示——正在跑 / 待办 / 历史，避免历史流水把真正要做的事压到最下面。

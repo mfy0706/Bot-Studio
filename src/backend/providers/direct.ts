@@ -62,6 +62,8 @@ export interface DirectDeps {
   assignTask?: (input: { from: string; to: string; title: string; spec: string; task?: string; priority?: 'high' }) => { id: string; title: string };
   /** 验收：pass → 已收；reject → 打回（默认重新入队让对方改） */
   reviewTask?: (input: { from: string; id?: string; agent?: string; verdict: 'pass' | 'reject'; note?: string; redo?: boolean }) => { id: string; title: string; status: string; note?: string };
+  /** 自检提交：被派的人做完并自查后交上来，主助手才能验收 */
+  submitSelfCheck?: (input: { from: string; id?: string; agent?: string; evidence?: string }) => { id: string; title: string; status: string };
   /** 全员暂停（可选取消排队中的活） */
   holdTeam?: (input: { from: string; cancelQueued?: boolean; note?: string }) => { paused: string[]; cancelled: number };
   /** 全员继续 */
@@ -96,7 +98,7 @@ export type MateInfo = {
   /** 最近一条自己的回答（空闲时给） */
   last?: string;
   /** 手上还欠着的派活（系统记的状态，不是印象） */
-  open?: { todo: number; doing: number; review: number };
+  open?: { todo: number; doing: number; selfcheck: number; review: number };
   /** 还没验收的派活标题 + 状态（team_status 里细看用） */
   openList?: Array<{ title: string; status: string }>;
 };
@@ -108,8 +110,8 @@ const ASG_LABEL: Record<string, string> = { todo: '待做', doing: '在做', rev
 function mateLine(m: MateInfo): string {
   const st = m.paused ? '已暂停' : m.status === 'working' ? '在忙' : m.status === 'waiting' ? '等你拍板' : '空闲';
   const q = m.queueLength ? `，队列 ${m.queueLength} 条` : '';
-  const o = m.open && m.open.todo + m.open.doing + m.open.review > 0
-    ? `，派活：待做 ${m.open.todo} / 在做 ${m.open.doing} / 待验收 ${m.open.review}`
+  const o = m.open && m.open.todo + m.open.doing + m.open.selfcheck + m.open.review > 0
+    ? `，派活：待做 ${m.open.todo} / 在做 ${m.open.doing} / 自检中 ${m.open.selfcheck} / 待验收 ${m.open.review}`
     : '';
   const cur = m.status === 'working' && m.current ? `，正在做：${m.current}` : m.last ? `，刚做完：${m.last}` : '';
   return `- ${m.name}（${st}${q}${o}${cur}）${m.description ? `：${m.description.replace(/\s+/g, ' ').slice(0, 60)}` : ''}`;
@@ -512,6 +514,22 @@ export class DirectProvider implements ProviderAdapter {
               redo: { type: 'boolean', description: 'reject 时是否自动重新排队让对方改（默认 true）' },
             },
             required: ['verdict'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'submit_selfcheck',
+          description:
+            '被派活的人交付前必须先自检：对照验收标准逐条核、自己修好问题，再调用本工具提交自检结果和证据。没提交自检，主助手不能验收，状态会一直停在「自检中」。只能提交自己的活',
+          parameters: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: '派活编号（asg-xxxx）；不填就取自己手上最近一条在「自检中」的' },
+              evidence: { type: 'string', description: '自检证据：对照了哪几条标准、跑了什么命令/看了什么结果、修了哪些问题' },
+            },
+            required: ['evidence'],
           },
         },
       },
@@ -1120,6 +1138,8 @@ export class DirectProvider implements ProviderAdapter {
         return `派活给 ${argStr(args.to)}：${argStr(args.title ?? '').slice(0, 60)}`;
       case 'review_task':
         return `验收${args.agent ? ` ${argStr(args.agent)}` : ''}${args.id ? ` ${argStr(args.id)}` : ''}：${args.verdict === 'pass' ? '收下' : '打回'}`;
+      case 'submit_selfcheck':
+        return `提交自检结果${args.id ? ` ${argStr(args.id)}` : ''}`;
       case 'hold_team':
         return `让全队停下来${args.cancelQueued ? '（连排队的也撤）' : ''}`;
       case 'resume_team':
@@ -1625,7 +1645,7 @@ export class DirectProvider implements ProviderAdapter {
         if (!to || !title || !spec) return '派活要写清三样：to（给谁）、title（做什么）、spec（要什么 + 验收标准）';
         try {
           const r = this.deps.assignTask({ from: input.agent.id, to, title, spec, task: args.task ? argStr(args.task) : undefined, priority: args.priority === 'high' ? 'high' : undefined });
-          return `已派活给 ${to}：《${r.title}》（编号 ${r.id}，现在状态"待做"）。系统会在它开跑时置"在做"、跑完置"待验收"，你再 review_task 验收。`;
+          return `已派活给 ${to}：《${r.title}》（编号 ${r.id}，现在状态"待做"）。系统会在它开跑时置"在做"、跑完置"自检中"；它自己自检并 submit_selfcheck 提交后才转"待验收"，那时你再 review_task。对方自检期间不要插手。`;
         } catch (e) {
           return `派活失败：${(e as Error).message.slice(0, 200)}`;
         }
@@ -1648,6 +1668,21 @@ export class DirectProvider implements ProviderAdapter {
           return `已打回《${r.title}》（${r.id}）→ ${r.status === 'todo' ? '已重新排进对方队列，等它改' : '已退回'}。`;
         } catch (e) {
           return `验收失败：${(e as Error).message.slice(0, 200)}`;
+        }
+      }
+      case 'submit_selfcheck': {
+        if (!this.deps.submitSelfCheck) return '这个环境不支持自检提交';
+        const evidence = argStr(args.evidence ?? '').trim();
+        if (!evidence) return '自检提交要写 evidence：对照了哪几条标准、跑了什么、修了什么';
+        try {
+          const r = this.deps.submitSelfCheck({
+            from: input.agent.id,
+            id: args.id ? argStr(args.id) : undefined,
+            evidence,
+          });
+          return `已提交自检结果《${r.title}》（${r.id}）→ 待验收，等主助手验收。`;
+        } catch (e) {
+          return `自检提交失败：${(e as Error).message.slice(0, 200)}`;
         }
       }
       case 'hold_team': {

@@ -258,6 +258,7 @@ export class Studio {
         }),
         assignTask: (input) => this.assignTaskForAgent(input),
         reviewTask: (input) => this.reviewAssignment(input),
+        submitSelfCheck: (input) => this.submitSelfCheckForAgent(input),
         holdTeam: (input) => this.holdTeam(input),
         resumeTeam: (input) => this.resumeTeam(input),
         workspacePeers: (id) => this.workspacePeers(id),
@@ -861,7 +862,7 @@ export class Studio {
     const channel = input.task ? this.channels.list().find((c) => c.id === input.task || c.name === input.task) : undefined;
     const asg = this.assignments.create({ taskId: channel?.id, assignerId: assigner.id, assigneeId: target.id, title, spec });
     // 正文带编号：队友回话时引用它，验收才有据可查
-    const text = `[派活 ${asg.id}] ${title}\n${spec}\n\n（「${assigner.name}」派的活，编号 ${asg.id}；只做 spec 里的范围，做完直接回话并说明怎么验证的。）`;
+    const text = `[派活 ${asg.id}] ${title}\n${spec}\n\n（「${assigner.name}」派的活，编号 ${asg.id}；只做 spec 里的范围。做完先自检：对照上面的验收标准逐条核、自己修好，再调 submit_selfcheck 提交自检证据，状态才会转「待验收」。）`;
     const r = this.mailbox.enqueue({
       sender: { kind: 'agent', agentId: assigner.id },
       recipientAgentIds: [target.id],
@@ -883,6 +884,22 @@ export class Studio {
   }
 
   /** 验收：pass → 已收；reject → 打回（默认重新排队让对方改） */
+  /** 本人提交自检结果：谁的活谁提交，主助手不能代提交 */
+  submitSelfCheckForAgent(input: { from: string; id?: string; agent?: string; evidence?: string }) {
+    const who = this.agents.require(input.from);
+    let asg = input.id ? this.assignments.resolve(input.id) : undefined;
+    if (!asg && input.agent) {
+      const t = this.#resolveAgent(input.agent);
+      if (!t) throw new Error(`没有叫「${input.agent}」的助手`);
+      asg = this.assignments.listByAssignee(t.id, true).find((x) => x.status === 'selfcheck');
+    }
+    asg ??= this.assignments.listByAssignee(who.id, true).find((x) => x.status === 'selfcheck');
+    if (!asg) throw new Error('没有要提交自检的活：用 team_status 看自己手上哪条在「自检中」');
+    if (asg.assigneeId !== who.id) throw new Error(`《${asg.title}》不是你做的活，自检只能由被派的人提交`);
+    const done = this.assignments.submitSelfCheck(asg.id, input.evidence ?? '');
+    return { id: done.id, title: done.title, status: done.status };
+  }
+
   reviewAssignment(input: { from: string; id?: string; agent?: string; verdict: 'pass' | 'reject'; note?: string; redo?: boolean }) {
     const reviewer = this.agents.require(input.from);
     let asg = input.id ? this.assignments.resolve(input.id) : undefined;
@@ -892,6 +909,9 @@ export class Studio {
       asg = this.assignments.latestInReview(t.id);
     }
     if (!asg) throw new Error('没找到待验收的活：先用 team_status 看谁交了活（只有"待验收"的才能验收）');
+    if (asg.status === 'selfcheck') {
+      throw new Error(`《${asg.title}》还在「自检中」：等对方自检并 submit_selfcheck 提交后再验收，不要抢在它自检期间插手或验收`);
+    }
     if (asg.status !== 'review') throw new Error(`《${asg.title}》现在是「${asg.status}」，不在待验收状态`);
     if (input.verdict === 'pass') {
       const done = this.assignments.setStatus(asg.id, 'accepted', { note: input.note });

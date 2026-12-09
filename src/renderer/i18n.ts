@@ -1505,8 +1505,8 @@ export function useT(): typeof t {
 
 /** 状态/投递等枚举值的双语标签 */
 export const STATUS_I18N: Record<Locale, Record<string, string>> = {
-  'zh-CN': { queued: '排队中', starting: '启动中', running: '进行中', completed: '已完成', failed: '失败', interrupted: '被中断', cancelled: '已取消', passed: '通过', 'passed-with-waiver': '放行', unverified: '无法验证', waived: '已放行', pending: '未开始', 'in-progress': '进行中', idle: '未开始', finished: '已完成', 'stopped-by-boss': '你已终止', 'rejected-by-boss': '你已否决', todo: '待做', doing: '在做', review: '待验收', accepted: '已收', rejected: '已打回' },
-  en: { queued: 'Queued', starting: 'Starting', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Cancelled', passed: 'Passed', 'passed-with-waiver': 'Waived', unverified: 'Unverifiable', waived: 'Waived', pending: 'Pending', 'in-progress': 'In progress', idle: 'Not started', finished: 'Finished', 'stopped-by-boss': 'Stopped by you', 'rejected-by-boss': 'Rejected by you', todo: 'To do', doing: 'Doing', review: 'To review', accepted: 'Accepted', rejected: 'Rejected' },
+  'zh-CN': { queued: '排队中', starting: '启动中', running: '进行中', completed: '已完成', failed: '失败', interrupted: '被中断', cancelled: '已取消', passed: '通过', 'passed-with-waiver': '放行', unverified: '无法验证', waived: '已放行', pending: '未开始', 'in-progress': '进行中', idle: '未开始', finished: '已完成', 'stopped-by-boss': '你已终止', 'rejected-by-boss': '你已否决', todo: '待做', doing: '在做', selfcheck: '自检中', review: '待验收', accepted: '已收', rejected: '已打回' },
+  en: { queued: 'Queued', starting: 'Starting', running: 'Running', completed: 'Completed', failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Cancelled', passed: 'Passed', 'passed-with-waiver': 'Waived', unverified: 'Unverifiable', waived: 'Waived', pending: 'Pending', 'in-progress': 'In progress', idle: 'Not started', finished: 'Finished', 'stopped-by-boss': 'Stopped by you', 'rejected-by-boss': 'Rejected by you', todo: 'To do', doing: 'Doing', selfcheck: 'Self-checking', review: 'To review', accepted: 'Accepted', rejected: 'Rejected' },
 };
 export function statusLabel(s: string): string {
   return STATUS_I18N[current][s] ?? s;
@@ -1516,7 +1516,7 @@ export const STATUS_COLORS: Record<string, string> = {
   queued: 'default', starting: 'processing', running: 'processing', completed: 'success', failed: 'error', interrupted: 'warning', cancelled: 'default',
   passed: 'success', 'passed-with-waiver': 'orange', unverified: 'warning', waived: 'orange', pending: 'default',
   'in-progress': 'processing', idle: 'default', finished: 'success', error: 'error', 'stopped-by-boss': 'default', 'rejected-by-boss': 'error',
-  todo: 'default', doing: 'processing', review: 'warning', accepted: 'success', rejected: 'error',
+  todo: 'default', doing: 'processing', selfcheck: 'processing', review: 'warning', accepted: 'success', rejected: 'error',
 };
 export const statusColor = (s: string) => STATUS_COLORS[s] ?? 'default';
 export const ACCESS_I18N: Record<Locale, Record<string, string>> = {

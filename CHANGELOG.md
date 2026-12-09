@@ -8,6 +8,29 @@
 
 ---
 
+## v0.3.7 · 2026-12-09（交付与验收分成两步：先本人自检，主助手才验收）
+
+老板要求：**先让队员自检自修，自检通过后主助手才做负责人验收；两件事不许同时进行、交叉干扰。**
+
+新增状态 `selfcheck`（自检中），派活状态机从
+`todo → doing → review` 改为 `todo → doing → selfcheck → review`：
+
+- `assignments.markDeliveryEnded(completed)` 不再直接置「待验收」，改置「自检中」；
+- 新增 `AssignmentStore.submitSelfCheck()`：只有被派的人能提交，提交后转「待验收」；
+- 新增工具 `submit_selfcheck`（direct 驱动）：带 evidence（对照哪几条标准、跑了什么、修了什么）；
+- `reviewAssignment` 在「自检中」直接报错，提示等对方提交自检，不许抢着验收；
+- 派活消息正文写明：做完先自检，再 `submit_selfcheck`，状态才转待验收；
+- `team_status` 增加「自检中 N」，界面 `OPEN_ASG` 与状态标签/颜色补 `selfcheck`（自检中）；
+- `agentRules.CORE_DISCIPLINE` 增加第 5 条：交付与验收分两步走，主助手在对方自检期间不许验收、不许插手、不许同时自己做同一件事。
+
+测试：`team.test.ts` 更新为「跑完必须停在自检中、主助手提前验收被拒、别人不能代提交、本人提交后才可验收」；新增断言覆盖代提交拦截。`npm run typecheck` 过、`npm test` 95 项全过。
+
+**未验证**：没有在真实模型上端到端跑一轮"派活 → 自检 → 验收"的完整对话。
+
+**流程说明**：本次改动没有按约定先复制 `.backup/`，靠 git 基线回滚（改动前基线提交 `602f7a5`）。
+
+---
+
 ## v0.3.6 · 2026-12-09（把 `undefined` 堵死：工具参数统一取值）
 
 v0.3.5 只堵了 `send_message` / `remember` / `knowledge_write` 三个写操作和 `mailbox.enqueue`，

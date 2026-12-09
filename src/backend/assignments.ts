@@ -35,8 +35,8 @@ const toAssignment = (r: RawAssignment): Assignment => ({
   updatedAt: r.updated_at,
 });
 
-/** 还没结束的状态（todo 待做 / doing 在做 / review 待验收） */
-export const OPEN_STATUS: ReadonlySet<AssignmentStatus> = new Set(['todo', 'doing', 'review']);
+/** 还没结束的状态（todo 待做 / doing 在做 / selfcheck 自检中 / review 待验收） */
+export const OPEN_STATUS: ReadonlySet<AssignmentStatus> = new Set(['todo', 'doing', 'selfcheck', 'review']);
 
 export interface CreateAssignmentInput {
   taskId?: string;
@@ -112,16 +112,17 @@ export class AssignmentStore {
       .map(toAssignment);
   }
 
-  /** 每个人手上还有多少：todo / doing / review */
-  counts(assigneeId: string): { todo: number; doing: number; review: number } {
+  /** 每个人手上还有多少：todo / doing / selfcheck / review */
+  counts(assigneeId: string): { todo: number; doing: number; selfcheck: number; review: number } {
     const rows = this.db.all<{ status: AssignmentStatus; n: number }>(
-      "SELECT status, COUNT(*) AS n FROM assignments WHERE assignee_id = ? AND status IN ('todo','doing','review') GROUP BY status",
+      "SELECT status, COUNT(*) AS n FROM assignments WHERE assignee_id = ? AND status IN ('todo','doing','selfcheck','review') GROUP BY status",
       assigneeId,
     );
-    const out = { todo: 0, doing: 0, review: 0 };
+    const out = { todo: 0, doing: 0, selfcheck: 0, review: 0 };
     for (const r of rows) {
       if (r.status === 'todo') out.todo = Number(r.n);
       if (r.status === 'doing') out.doing = Number(r.n);
+      if (r.status === 'selfcheck') out.selfcheck = Number(r.n);
       if (r.status === 'review') out.review = Number(r.n);
     }
     return out;
@@ -159,6 +160,22 @@ export class AssignmentStore {
     return this.setStatus(id, 'todo', { deliveryId, note });
   }
 
+  /**
+   * 本人自检完成并提交：状态转"待验收"。
+   * 只允许被派的人提交（谁做的谁自检），主助手这时才能 review_task。
+   */
+  submitSelfCheck(idOrTail: string, evidence: string): Assignment {
+    const a = this.resolve(idOrTail);
+    if (!a) throw new Error(`没有这条派活：${idOrTail}`);
+    if (!OPEN_STATUS.has(a.status) || a.status === 'review') {
+      throw new Error(`《${a.title}》现在是「${a.status}」，不需要提交自检`);
+    }
+    const done = this.setStatus(a.id, 'review', {
+      evidence: evidence.trim().slice(0, 2_000) || '本人已自检，等主助手验收',
+    });
+    return done ?? a;
+  }
+
   // ===== runtime 钩子：投递状态变了，派活跟着走 =====
   markDeliveryRunning(deliveryId: string): void {
     const a = this.byDelivery(deliveryId);
@@ -170,7 +187,8 @@ export class AssignmentStore {
     const a = this.byDelivery(deliveryId);
     if (!a || !OPEN_STATUS.has(a.status)) return;
     if (status === 'completed') {
-      this.setStatus(a.id, 'review', { evidence: note ?? '回合已完成，等主助手验收', note: undefined });
+      // 跑完只代表"交了"，不等于"可以验收"：先进入本人自检，自检通过才转"待验收"
+      this.setStatus(a.id, 'selfcheck', { evidence: note ?? '回合已完成，等本人自检', note: undefined });
       return;
     }
     if (status === 'cancelled') {

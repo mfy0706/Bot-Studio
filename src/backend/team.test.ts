@@ -156,12 +156,20 @@ test('派活：状态由系统推进（待做→在做→待验收→已收）�
   assert.match(text, /64x64/, '验收标准要一起带过去');
   assert.match(text, new RegExp(made.id), '正文要带派活编号，回话时能对上');
 
-  // 开跑 → 在做；跑完 → 待验收（这两步由 runtime 钩子触发，模型改不了）
+  // 开跑 → 在做；跑完 → 自检中（这两步由 runtime 钩子触发，模型改不了）
   s.assignments.markDeliveryRunning(queued[0].id);
   assert.equal(s.assignments.get(made.id)!.status, 'doing');
   s.assignments.markDeliveryEnded(queued[0].id, 'completed');
-  assert.equal(s.assignments.get(made.id)!.status, 'review');
-  assert.equal(s.assignments.counts(mate.id).review, 1, '跑完必须等人验收，不能自称已完成');
+  assert.equal(s.assignments.get(made.id)!.status, 'selfcheck', '跑完先进自检，不能直接待验收');
+  assert.equal(s.assignments.counts(mate.id).selfcheck, 1);
+
+  // 自检没提交前，主助手不能验收；自检也不能由别人代提交
+  assert.throws(() => s.reviewAssignment({ from: lead.id, id: made.id, verdict: 'pass' }), /自检中/);
+  assert.throws(() => s.submitSelfCheckForAgent({ from: lead.id, id: made.id, evidence: '我看着行' }), /不是你做的活/);
+
+  const sub = s.submitSelfCheckForAgent({ from: mate.id, id: made.id, evidence: '对照 3 条标准逐个核过，3 张 64x64 PNG 都在 outputs/美术/' });
+  assert.equal(sub.status, 'review');
+  assert.equal(s.assignments.counts(mate.id).review, 1, '自检提交后才等人验收');
 
   const pass = s.reviewAssignment({ from: lead.id, id: made.id, verdict: 'pass', note: '尺寸对、清晰' });
   assert.equal(pass.status, 'accepted');
@@ -178,6 +186,7 @@ test('打回：重新排队，状态回到待做并记下差在哪', async (t) =
   const d = s.mailbox.listDeliveries(mate.id, ['queued'])[0];
   s.assignments.markDeliveryRunning(d.id);
   s.assignments.markDeliveryEnded(d.id, 'completed');
+  s.submitSelfCheckForAgent({ from: mate.id, id: made.id, evidence: '自检过，10 张都在' });
 
   const re = s.reviewAssignment({ from: lead.id, id: made.id, verdict: 'reject', note: '图标糊了，重画' });
   assert.equal(re.status, 'todo', '打回后要回到待做');
