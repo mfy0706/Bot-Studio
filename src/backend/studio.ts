@@ -607,11 +607,12 @@ export class Studio {
       // 有专门登录脚本的走脚本（会帮用户把 CLI 起来）
       if (id === 'workbuddy') {
         const w = findWorkBuddy();
-        if (!w) throw new Error('没找到 WorkBuddy（可设置 BOT_WORKBUDDY_DIR 指向安装目录）');
+        if (!w) throw new Error('没找到 CodeBuddy CLI（可设置 BOT_WORKBUDDY_EXE 指向 codebuddy.exe）');
         // CLI 没有 login 子命令，桌面版登录也不共享：只能在交互模式里输入 /login。
         // 所以打开一个跑着 CLI 的终端，并在窗口里写清楚该输什么。
+        const launch = w.standalone ? `"${w.cli}"` : `"${w.node}" "${w.cli}"`;
         return {
-          command: `echo Type  /login  then press Enter. Finish sign-in in the browser, then type  /exit  to quit.\r\necho.\r\n"${w.node}" "${w.cli}"`,
+          command: `echo Type  /login  then press Enter. Finish sign-in in the browser, then type  /exit  to quit.\r\necho.\r\n${launch}`,
           note: '窗口里输入 /login 完成登录，然后 /exit 退出，回来点「探测」',
         };
       }

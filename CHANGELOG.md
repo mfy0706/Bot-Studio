@@ -8,6 +8,24 @@
 
 ---
 
+## v0.3.3 · 2026-12-09（认独立 CodeBuddy CLI / WorkBuddy）
+
+- **装了 `codebuddy.exe` 却探测不到**：`findWorkBuddy()` 原先只认 WorkBuddy 桌面版里那份
+  `resources/app.asar.unpacked/cli/dist/*.mjs`（要用桌面版自带 node 跑）。现在先认独立 CLI：
+  `BOT_WORKBUDDY_EXE` / `BOT_CODEBUDDY_EXE` → `%LOCALAPPDATA%\codebuddy\bin\codebuddy.exe` → PATH 里的 codebuddy，
+  命中就直接跑 exe（`standalone: true`），桌面版那条老路仍在，作为回退。
+- **卡片上那句「这个 CLI 是精简版…登录不了，暂不能当驱动」删掉了**：那是给旧 lite 脚本写的。实测独立 CLI
+  `codebuddy -p "只回复：OK"`（2.190.0）返回 `Authentication required. Please use /login command`（exit 0）——
+  CLI 本身能跑，只差登录。`--help` 里 `-p/--print`、`--output-format`、`--resume`、`--model`、`--acp`、
+  `--append-system-prompt`、`--max-turns`、`-w/--worktree` 都在，参数体系和适配器一致。
+- **登录**：仍然只能在交互模式里输 `/login`（这版没有 login 子命令，桌面版登录不共享）。「去登录」按独立 exe 起终端。
+- **验证**：`npm run typecheck` 过、`npm test` 95 项全过；实测 `findWorkBuddy()` 返回
+  `{ cli: "C:\\Users\\Administrator\\AppData\\Local\\codebuddy\\bin\\codebuddy.exe", standalone: true }`，
+  `findTraeCliExe()` 返回 `D:\TraeCLI\bin\traecli.cmd`。
+- **未验证**：`/login` 之后的真实对话（老板还没登录），所以第一次跑通的意义上仍属"未实测"。
+
+---
+
 ## v0.3.2 · 2026-12-09（安装即有：并行隔离 + diff 批注回传；Trae 登录按钮修好）
 
 ### 打包内容

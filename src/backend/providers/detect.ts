@@ -44,9 +44,34 @@ export interface WorkBuddyInstall {
   root: string;
   cli: string;
   node: string;
+  /** cli 本身就是可执行文件（独立 codebuddy.exe），不用 node 去跑 */
+  standalone?: boolean;
+}
+
+/** 独立的 CodeBuddy CLI（自己单独装的 codebuddy.exe），不是 WorkBuddy 桌面版里那份 lite 脚本 */
+function findCodeBuddyExe(): string | null {
+  const names = ['codebuddy.exe', 'codebuddy.cmd', 'codebuddy'];
+  const env = process.env.BOT_WORKBUDDY_EXE || process.env.BOT_CODEBUDDY_EXE;
+  if (env && exists(env)) return env;
+  const localBin = path.join(os.homedir(), 'AppData', 'Local', 'codebuddy', 'bin');
+  for (const n of names) {
+    const p = path.join(localBin, n);
+    if (exists(p)) return p;
+  }
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const n of names) {
+      const p = path.join(dir, n);
+      if (exists(p)) return p;
+    }
+  }
+  return null;
 }
 
 export function findWorkBuddy(): WorkBuddyInstall | null {
+  // 先认自己装的独立 CodeBuddy CLI：它是完整版，-p/--output-format/--resume/--acp 都有
+  const standalone = findCodeBuddyExe();
+  if (standalone) return { root: path.dirname(standalone), cli: standalone, node: '', standalone: true };
   const roots = [
     process.env.BOT_WORKBUDDY_DIR,
     'D:\\WorkBuddy',
