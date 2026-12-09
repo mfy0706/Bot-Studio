@@ -10,6 +10,7 @@ import { Policy } from '../policy.js';
 import { authHeaders, isLocalEndpoint } from '../openaiCompat.js';
 import { githubSearch, fetchReadableText } from '../webTools.js';
 import { AGENT_DIR } from '../knowledge.js';
+import { CORE_DISCIPLINE } from '../agentRules.js';
 import type { Settings } from '../../shared/types.js';
 
 import type { BrowserExec } from '../browserHost.js';
@@ -284,6 +285,8 @@ export class DirectProvider implements ProviderAdapter {
   #systemPrompt(input: TurnInput): string {
     const a = input.agent;
     const rules = [
+      CORE_DISCIPLINE,
+      '',
       a.instructions?.trim() || `你是团队里的「${a.name}」，${a.title ?? '按老板的要求完成任务'}。`,
       '',
       '工作规矩（必须遵守）：',

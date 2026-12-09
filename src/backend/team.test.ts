@@ -62,7 +62,7 @@ test('建助手时把专属技能落到它自己的工作区', async (t) => {
   const file = path.join(agent!.workspacePath, '.botstudio', 'skills', '需求拆解', 'SKILL.md');
   assert.ok(fs.existsSync(file), '技能文件应写到它自己的工作区');
   assert.match(fs.readFileSync(file, 'utf8'), /验收标准/);
-  assert.match(agent!.instructions ?? '', /不猜/, '规则要写进 instructions');
+  assert.match(agent!.instructions ?? '', /不欺骗、不想当然/, '规则要写进 instructions');
 });
 
 test('创建助手尊重所选工作空间；子助手落在父助手工作区下', async (t) => {

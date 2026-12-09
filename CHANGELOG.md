@@ -8,6 +8,42 @@
 
 ---
 
+## v0.3.4 · 2026-12-09（所有助手统一注入「铁律」：不欺骗 / 不想当然 / 实事求是 / 严谨谨慎）
+
+### 老板反馈与代码上的根因
+
+反馈：助手回答"有哪些插件、多少个"时凭印象报数（说只有 3 个 MCP 插件，漏了 8 个游戏技能包），事后自己也承认"没核对就回答了"。
+
+排查出三个真问题：
+
+1. **规矩有两套，CLI 助手只吃到一套。** `direct.ts` 每轮往系统提示塞 37 条工作规矩（含"实事求是"），
+   但 Claude / CodeBuddy(WorkBuddy) / QwenWork / Codex / Trae / OpenCode / ACP 这些 CLI 路径只拿到
+   `agent.instructions`——建助手那一刻写死的 16 条，运行时那 37 条根本传不过去。
+2. **静态规矩改不动老助手。** `buildAgentRules()` 的结果在 `agents.create` 时写进 `instructions` 存库，
+   之后改代码不追溯，老助手的规则永远停在创建那天。
+3. **规矩太"原则"，缺可执行判据。** 原文第 1 条只说"不猜"，没写"报清单/数量前必须查全量"，
+   模型可以一边自认守规矩、一边凭印象报数。
+
+### 改法
+
+- 新增 `src/backend/agentRules.ts`：452 字的 `CORE_DISCIPLINE`，四条铁律 + 回答前自检三问。
+- **每一轮、所有服务商都注入**（与建助手时写死的段落无关，老助手同样生效）：
+  - direct：系统提示第一项；
+  - claude / codebuddy / qwenwork：`--append-system-prompt` 用「铁律 + 角色」，铁律在前，12k 截断也丢不掉；
+  - codex：`thread/start` 的 `developerInstructions`；
+  - trae：拼在每轮提示词最前面（这版 `exec` 没有 system prompt 参数）；
+  - opencode / plainCli / ACP 自定义助手：拼在 prompt 最前面。
+- `buildAgentRules()` 第 1、2 条同步改写（不欺骗、不想当然 + 报数量前先取全量 + 自检三问）。
+- `team.test.ts` 断言跟着改成新措辞。
+
+### 验证
+
+- `npm run typecheck` 过；`npm test` 95 项全过；实测 `withDiscipline()` 输出 452 字，含「不欺骗」「自检三问」。
+- **未验证**：真模型在长会话里是否 100% 守规矩。提示词只能提高遵从概率，不能保证；
+  能保证的只是"每一轮都把这些规矩送到模型面前"。
+
+---
+
 ## v0.3.3 · 2026-12-09（认独立 CodeBuddy CLI / WorkBuddy）
 
 - **装了 `codebuddy.exe` 却探测不到**：`findWorkBuddy()` 原先只认 WorkBuddy 桌面版里那份

@@ -6,6 +6,7 @@ import { killTree, track } from '../procs.js';
 import type { ProviderAdapter, ProviderCliSpec, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 import { runToText } from './claudeStyleCli.js';
 import { cliEnv } from './pathEnv.js';
+import { withDiscipline } from '../agentRules.js';
 
 export interface PlainSpec extends ProviderCliSpec {
   id: ProviderId;
@@ -46,7 +47,7 @@ export class PlainCliProvider implements ProviderAdapter {
 
   async runTurn(input: TurnInput, _host: ProviderHost, onEvent: (e: ProviderEvent) => void) {
     if (this.spec.noRun) throw new Error(`${this.spec.displayName} 目前只做了安装/登录登记，运行还没接入（不想给你一个假装能用的按钮）`);
-    const args = [...(this.spec.extraArgs ?? []), this.spec.promptFlag, input.text];
+    const args = [...(this.spec.extraArgs ?? []), this.spec.promptFlag, withDiscipline(input.agent.instructions ? `${input.agent.instructions}\n\n${input.text}` : input.text, input.text)];
     if (this.spec.modelFlag && input.agent.model) args.push(this.spec.modelFlag, input.agent.model);
 
     return new Promise<{ answer: string; sessionId?: string; interrupted?: boolean }>((resolve, reject) => {

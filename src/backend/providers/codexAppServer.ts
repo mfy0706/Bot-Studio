@@ -4,6 +4,7 @@
 // 注意：本机未安装 codex，此适配器未在真实命令上验证；以 probe() 结果为准。
 import { spawn, type ChildProcess } from 'node:child_process';
 import { killTree, track } from '../procs.js';
+import { withDiscipline } from '../agentRules.js';
 import type { ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 
 const CMD = process.env.BOT_CODEX_CMD || 'codex';
@@ -198,7 +199,7 @@ export class CodexAppServerProvider implements ProviderAdapter {
             model: input.agent.model || undefined,
             approvalPolicy: 'on-request',
             sandbox: input.agent.access === 'full' ? 'danger-full-access' : input.agent.access === 'workspace' ? 'workspace-write' : 'read-only',
-            developerInstructions: input.agent.instructions || undefined,
+            developerInstructions: withDiscipline(input.agent.instructions, `你是「${input.agent.name}」，按老板的要求做事。`),
           })) as { threadId?: string; id?: string };
           threadId = String(t.threadId ?? t.id ?? '');
         }

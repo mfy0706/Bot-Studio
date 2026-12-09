@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { killTree, track } from '../procs.js';
+import { CORE_DISCIPLINE } from '../agentRules.js';
 import type { ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 import { findTrae, findTraeCliExe, TRAE_CLI_INSTALL_HINT } from './detect.js';
 
@@ -157,8 +158,9 @@ function promptOf(input: TurnInput): string {
     .slice(-12)
     .map((h) => `${h.role === 'user' ? '老板' : '你'}：${h.text.slice(0, 1_200)}`)
     .filter((s) => s.trim().length > 3);
-  if (hist.length === 0) return input.text;
-  return [`【之前的对话（节选）】`, ...hist, '', '【这次要做的】', input.text].join('\n');
+  const body = hist.length === 0 ? input.text : [`【之前的对话（节选）】`, ...hist, '', '【这次要做的】', input.text].join('\n');
+  const role = input.agent.instructions?.trim() ? `${input.agent.instructions.trim()}\n\n` : '';
+  return `${CORE_DISCIPLINE}\n\n${role}${body}`;
 }
 
 /** 从 JSONL 事件里尽量捞出"当前完整回答"；认不出就返回 undefined，由 -o 文件兜底 */

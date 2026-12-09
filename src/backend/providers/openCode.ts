@@ -4,6 +4,7 @@
 // 注意：本机未安装 opencode，未在真实命令上验证；JSON 输出的逐行形状按"容错解析"处理。
 import { spawn, type ChildProcess } from 'node:child_process';
 import { killTree, track } from '../procs.js';
+import { withDiscipline } from '../agentRules.js';
 import type { ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 
 const CMD = process.env.BOT_OPENCODE_CMD || 'opencode';
@@ -62,7 +63,7 @@ export class OpenCodeProvider implements ProviderAdapter {
     if (input.agent.access !== 'full') {
       throw new Error('OpenCode 的非交互模式会自动批准它自己的所有权限，只允许「全权」档位的队友使用');
     }
-    const args = ['run', input.text];
+    const args = ['run', withDiscipline(input.agent.instructions ? `${input.agent.instructions}\n\n${input.text}` : input.text, input.text)];
     if (input.agent.model) args.push('--model', input.agent.model);
     args.push('--format', 'json');
     if (input.resumeSessionId) args.push('--session', input.resumeSessionId);

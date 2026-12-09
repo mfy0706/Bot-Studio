@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
 import { cliEnv } from './pathEnv.js';
+import { withDiscipline } from '../agentRules.js';
 
 export interface CliSpec {
   id: ProviderId;
@@ -126,7 +127,8 @@ export class ClaudeStyleCliProvider implements ProviderAdapter {
     }
     if (input.resumeSessionId) args.push('--resume', input.resumeSessionId);
     if (input.agent.model) args.push('--model', input.agent.model);
-    if (input.agent.instructions) args.push('--append-system-prompt', input.agent.instructions.slice(0, 12_000));
+    // 铁律和角色一起塞进系统提示（铁律在前，截断也不会丢）
+    args.push('--append-system-prompt', withDiscipline(input.agent.instructions, `你是「${input.agent.name}」，按老板的要求做事。`).slice(0, 12_000));
     if (full) args.push('--dangerously-skip-permissions');
     else args.push('--tools', 'Read,Grep,Glob,LS');
     if (this.spec.id === 'workbuddy') args.push('--max-turns', '40');

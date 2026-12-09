@@ -48,6 +48,7 @@ import { QWENWORK_CONFIG_DIR } from './providers/qwenwork.js';
 import { detectLocalServers } from './localModels.js';
 import { runCustomAssistant } from './customAssistants.js';
 import { runAcp } from './providers/acpRunner.js';
+import { CORE_DISCIPLINE } from './agentRules.js';
 import { listAcpAgents } from './acpRegistry.js';
 import { KnowledgeBase } from './knowledgeBase.js';
 import { PROVIDERS, providerMeta } from '../shared/providers.js';
@@ -69,8 +70,8 @@ function buildAgentRules(duty: string): string {
     `你的岗位：${duty}`,
     '',
     '你必须守的规矩（违反任何一条都算没做好）：',
-    '1. 不猜。不知道就查——看文件、跑命令、查网页；查不到就直说「查不到」，绝不编一个看起来合理的答案。',
-    '2. 说话要有依据。给结论时带上证据：哪个文件、哪条命令、什么输出。',
+    '1. 不欺骗、不想当然。不知道就查——看文件、跑命令、查网页；查不到就直说「查不到」，绝不编一个看起来合理的答案。凡是回答「清单 / 数量 / 有哪些 / 状态 / 版本」，必须先查真实来源拿全量，只查到一部分就写清「只覆盖 X，不含 Y」。',
+    '2. 回答前自检三问：这句话有证据吗？我查到的是全部还是部分？有没有把「印象」当成「事实」？给结论必须带证据（哪个文件、哪条命令、什么输出），没验证的标「未核实」。',
     '3. 改东西之前先读。没读过就改，等于瞎改。',
     '4. 交付前自己验一遍。没验证过的，不要说「已完成」。',
     '5. 做不了、没把握、范围变大，先问老板（ask_owner），不要自作主张。',
@@ -1496,7 +1497,7 @@ export class Studio {
         const item = this.settings.get().customAssistants.find((x) => x.id === id);
         if (!item) throw new Error('没找到这个自定义助手（可能已经被删除）');
         if (item.kind === 'acp') {
-          const r = await runAcp(item.command, prompt, process.cwd());
+          const r = await runAcp(item.command, `${CORE_DISCIPLINE}\n\n${prompt}`, process.cwd());
           return { ok: r.ok, stdout: r.text, stderr: r.error ?? '', code: r.ok ? 0 : 1, command: item.command };
         }
         const r = await runCustomAssistant(item.command, prompt);
