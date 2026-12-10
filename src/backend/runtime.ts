@@ -330,7 +330,11 @@ export class Runtime {
         }
       }
       const summary = readSummary(this.deps.db, threadId);
-      const budget = this.deps.settings?.().contextBudgetChars ?? HISTORY_BUDGET_CHARS;
+      // 助手自己设了预算就用它的（agents.update 已归一化为数字），否则跟全局设置
+      const agentBudget = agent.contextBudgetChars;
+      const budget = (typeof agentBudget === 'number' && agentBudget >= 4_000)
+        ? agentBudget
+        : (this.deps.settings?.().contextBudgetChars ?? HISTORY_BUDGET_CHARS);
       const itemCap = Math.max(2_000, Math.round(budget / 8));
       const rawHistory: Array<{ role: 'user' | 'assistant'; text: string; attachments?: Message['attachments'] }> = this.deps.mailbox.listMessages(agent.id, this.historyLimit * 2, threadId)
         .filter((m) => (m.author === 'user' || m.author === 'agent' || m.author === 'automation') && m.id !== message.id)

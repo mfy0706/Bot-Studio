@@ -22,6 +22,8 @@ export interface CreateAgentInput {
   model?: string;
   /** 绑定的内置接口 id（空 = 跟随当前启用的接口） */
   profileId?: string;
+  /** 这个助手的上下文预算覆盖（空 = 跟全局设置） */
+  contextBudgetChars?: number;
   reasoningEffort?: string;
   access?: AccessLevel;
   additionalFolders?: string[];
@@ -83,6 +85,10 @@ export class AgentStore {
       profileId: input.profileId,
       reasoningEffort: input.reasoningEffort,
       access: input.access ?? 'workspace',
+      contextBudgetChars:
+        typeof input.contextBudgetChars === 'number' && input.contextBudgetChars >= 4_000
+          ? Math.min(1_000_000, Math.round(input.contextBudgetChars))
+          : undefined,
       workspacePath,
       additionalFolders: input.additionalFolders ?? [],
       allowAutomation: input.allowAutomation ?? false,
@@ -171,7 +177,13 @@ export class AgentStore {
       createdAt: prev.createdAt,
       updatedAt: now(),
     };
-    if (patch.name !== undefined) next.name = patch.name.trim() || prev.name;
+    if (patch.name !== undefined) next.name = next.name.trim() || prev.name;
+    // 上下文预算覆盖：表单可能传来字符串，统一转数字；非法就删掉（该助手回退跟全局）
+    if (next.contextBudgetChars !== undefined) {
+      const n = typeof next.contextBudgetChars === 'string' ? Number(next.contextBudgetChars) : next.contextBudgetChars;
+      if (typeof n === 'number' && Number.isFinite(n) && n >= 4_000) next.contextBudgetChars = Math.min(1_000_000, Math.round(n));
+      else delete next.contextBudgetChars;
+    }
     this.db.transact(() => {
       this.db.dispatch('agent', id, 'agent-updated', { before: prev, after: next });
       this.#upsert(next);

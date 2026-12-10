@@ -44,6 +44,8 @@ export interface AgentConfig {
   model: string;
   /** 这个助手用哪条内置接口（directProfiles 的 id）。空 = 跟随当前启用的接口 */
   profileId?: string;
+  /** 这个助手的上下文预算覆盖（每轮装进模型的对话历史字数上限）。空 = 跟全局设置 */
+  contextBudgetChars?: number;
   reasoningEffort?: string;
   access: AccessLevel;
   /** 工作区目录（agent 的 cwd 与默认可写根） */

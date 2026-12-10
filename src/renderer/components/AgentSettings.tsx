@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { App as AntApp, Alert, AutoComplete, Button, Form, Input, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
+import { App as AntApp, Alert, AutoComplete, Button, Form, Input, InputNumber, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
 import type { AccessLevel, AgentConfig, DirectProfile, LearnCandidate, ProviderId, SkillFile, SkillSummary, TaskDiff, UsageOverview } from '@shared/types';
 import { SELECTABLE_PROVIDERS } from '@shared/labels';
 import { accessLabel, providerLabel, useT } from '../i18n';
@@ -36,8 +36,10 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
   const t = useT();
   const { message } = AntApp.useApp();
   const [saving, setSaving] = useState(false);
-  const [form] = Form.useForm<{ name: string; title?: string; description?: string; instructions?: string; provider: ProviderId; model: string; profileId?: string; access: AccessLevel; additionalFolders: string[]; allowAutomation: boolean }>();
+  const [form] = Form.useForm<{ name: string; title?: string; description?: string; instructions?: string; provider: ProviderId; model: string; profileId?: string; access: AccessLevel; additionalFolders: string[]; allowAutomation: boolean; contextBudgetChars?: number | null }>();
   const [profiles, setProfiles] = useState<DirectProfile[]>([]);
+  /** 全局上下文预算：给"跟全局"的占位提示用 */
+  const [globalBudget, setGlobalBudget] = useState<number | null>(null);
   const [models, setModels] = useState<string[]>([]);
   /** 这个助手在本机的累计用量（查不到就显示 —，不影响设置） */
   const [usage, setUsage] = useState<{ inputTokens: number; outputTokens: number; turns: number } | null>(null);
@@ -57,15 +59,18 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
   }, [agent?.id]);
 
   useEffect(() => {
-    void api.call<{ directProfiles: DirectProfile[] }>('settings.get')
-      .then((s) => setProfiles(s.directProfiles ?? []))
+    void api.call<{ directProfiles: DirectProfile[]; contextBudgetChars?: number }>('settings.get')
+      .then((s) => {
+        setProfiles(s.directProfiles ?? []);
+        setGlobalBudget(s.contextBudgetChars ?? null);
+      })
       .catch(() => setProfiles([]));
   }, []);
 
   useEffect(() => {
     form.setFieldsValue(agent ? {
-      name: agent.name, title: agent.title, description: agent.description, instructions: agent.instructions, provider: agent.provider, model: agent.model, profileId: agent.profileId, access: agent.access, additionalFolders: agent.additionalFolders, allowAutomation: agent.allowAutomation,
-    } : { name: '', provider: defaults.provider, model: defaults.model, profileId: undefined, access: 'ask', additionalFolders: [], allowAutomation: false });
+      name: agent.name, title: agent.title, description: agent.description, instructions: agent.instructions, provider: agent.provider, model: agent.model, profileId: agent.profileId, access: agent.access, additionalFolders: agent.additionalFolders, allowAutomation: agent.allowAutomation, contextBudgetChars: agent.contextBudgetChars ?? null,
+    } : { name: '', provider: defaults.provider, model: defaults.model, profileId: undefined, access: 'ask', additionalFolders: [], allowAutomation: false, contextBudgetChars: null });
   }, [agent, defaults, form]);
 
   const watchProvider = Form.useWatch('provider', form) ?? 'direct';
@@ -123,6 +128,14 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
         )}
         <Form.Item name="model" label={t('agent.model')} style={{ width: 240 }}>
           <AutoComplete options={models.map((id) => ({ value: id }))} placeholder={t('agent.modelPh')} />
+        </Form.Item>
+        <Form.Item name="contextBudgetChars" label={t('agent.contextBudget')} style={{ width: 220 }} extra={t('agent.contextBudgetHelp')}>
+          <InputNumber
+            min={4000}
+            max={1000000}
+            step={4000}
+            placeholder={globalBudget ? t('agent.contextBudgetPh', { global: globalBudget.toLocaleString('zh-CN') }) : t('agent.contextBudgetPh')}
+          />
         </Form.Item>
       </Space>
       <Form.Item name="access" label={t('agent.access')} extra={t(ACCESS_HELP_KEY[access])}>
