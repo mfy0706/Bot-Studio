@@ -392,6 +392,14 @@ export class Runtime {
     // 被中断时把已经流出来的半截回答落库：这样下一轮（插队）仍能看到上文，不会"断片"
     const partialText = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-text-${turnId}`)?.text?.trim() ?? '';
 
+    // 流式正文气泡收尾：正式回答已经落库，不清空的话界面会把"流式气泡"和"落库消息"各渲染一遍，
+    // 老板就收到两条几乎一样的回复（纯显示层重复，多花的 token 为零）。
+    // 失败的回合不落回答，保留流式现场，老板能看到出错前模型说了什么。
+    if (status !== 'failed') {
+      const textItem = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-text-${turnId}`);
+      if (textItem?.text?.trim()) this.updateChat(agent.id, { ...textItem, text: '' });
+    }
+
     // 结算：回合终态 + 投递终态 + agent 回答，同一事务
     const answerMessageId = newId('msg');
     this.deps.db.transact(() => {
