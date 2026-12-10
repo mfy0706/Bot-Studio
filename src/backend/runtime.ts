@@ -73,9 +73,14 @@ function handoffText(fromName: string, answer: string): string {
   return `[队友 ${fromName} 回话]\n结论：${conclusion}\n\n${body}${hint}`;
 }
 
+/** 自动续跑护栏：连续自动续跑最多几段（每段 = 一回合的步数上限），到了真停防失控烧钱 */
+const AUTO_CONT_MAX_SEG = 5;
+
 export class Runtime {
   readonly providers: Record<ProviderId, ProviderAdapter>;
   private readonly active = new Map<string, Active>();
+  /** 自动续跑的连续段计数（按助手记）：老板发真消息或重启时清零 */
+  private readonly autoContSeg = new Map<string, number>();
   /** 老板是否已经发过话；没 arm 之前一律不开跑（重启后等你指令） */
   private armed = false;
   /** 临时的对话项（工具调用、系统提示）。消息本体在库里，重启不丢；工具项重启后不保留。 */
@@ -211,6 +216,8 @@ export class Runtime {
     }
     const turnId = newId('turn');
     const controller = new AbortController();
+    // 老板/定时任务发的真消息会把自动续跑计数清零（新一轮任务重新算护栏）；续跑消息本身不清
+    if (!message.clientMessageId?.startsWith('autocont:')) this.autoContSeg.delete(agent.id);
     // 先占住 active 再去解析工作目录：解析要走 git（会话沙箱），期间若被再次 kick，
     // active 里没有这一轮就会被当成"空闲"重复起一轮（同一投递跑两次、模型请求翻倍）。
     this.active.set(agent.id, { turnId, deliveryId: delivery.id, controller, threadId: message.threadId ?? '', cwd: undefined });
@@ -369,7 +376,7 @@ export class Runtime {
           : `[老板] ${message.text}`;
       // 隔离副本只传给内置模型：CLI 助手的工作目录决定 --resume 的会话归属，中途换目录会让会话找不到，
       // 所以 CLI 那边靠提示词里的绝对路径干活（任务提示词里已经写明副本路径）。
-      const out = await provider.runTurn({ turnId, threadId, agent, text: currentText, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal, attachments: message.attachments, cwd: agent.provider === 'direct' ? turnCwd : undefined }, host, onEvent);
+      const out = await provider.runTurn({ turnId, threadId, agent, text: currentText, history, resumeSessionId: resume?.externalSessionId, signal: controller.signal, attachments: message.attachments, cwd: agent.provider === 'direct' ? turnCwd : undefined, maxToolRounds: agent.maxToolRounds }, host, onEvent);
       answer = out.answer;
       sessionId = out.sessionId;
       if (out.interrupted) status = 'interrupted';
@@ -455,6 +462,26 @@ export class Runtime {
       this.pushChat(agent.id, { kind: 'error', turnId, author: 'system', text: error ?? '回合失败' });
     } else if (status === 'interrupted') {
       this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: `这一轮被${interruptWhy || '中断'}（上下文已保留）` });
+    }
+
+    // 自动续跑：开关开着且活被步数阀掐停时，自动发「继续」接着干，不用老板手动推。
+    // 护栏：连续自动续跑最多 AUTO_CONT_MAX_SEG 段，到了就真停（防失控烧钱）。
+    // 段数只记在内存里：老板发的真消息会把计数清零（新一轮任务重新算），重启也清零。
+    if (status === 'completed' && stepsExhausted && agent.autoContinue) {
+      const seg = (this.autoContSeg.get(agent.id) ?? 0) + 1;
+      if (seg > AUTO_CONT_MAX_SEG) {
+        this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: `⏹ 自动续跑护栏（连续 ${AUTO_CONT_MAX_SEG} 段）已用完，先停下。要接着干请回复「继续」，或把「每段步数上限」调大。` });
+      } else {
+        this.autoContSeg.set(agent.id, seg);
+        this.deps.mailbox.enqueue({
+          sender: { kind: 'automation' },
+          recipientAgentIds: [agent.id],
+          threadId,
+          text: `继续（自动续跑第 ${seg} 段：上一段跑满 ${agent.maxToolRounds ?? this.deps.settings?.().maxToolRounds ?? 24} 轮步数上限被掐停，接着干没干完的活，别重复已经做过的）`,
+          clientMessageId: `autocont:${turnId}`,
+        });
+        this.kick(agent.id);
+      }
     }
 
     // agent 互回：只在对方明确"期待回复"时，把回答送回去；回复消息本身不再期待回复（防止无限乒乓）。

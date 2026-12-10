@@ -48,6 +48,10 @@ export interface AgentConfig {
   contextBudgetChars?: number;
   /** 这个助手的聊天记录压缩触发线覆盖（字数）。空 = 跟全局设置 */
   compactTriggerChars?: number;
+  /** 每段工具步数上限覆盖（一轮最多几轮工具调用）。空 = 跟全局设置（默认 24） */
+  maxToolRounds?: number;
+  /** 跑满步数被掐停后自动发「继续」接着干。默认关 */
+  autoContinue?: boolean;
   reasoningEffort?: string;
   access: AccessLevel;
   /** 工作区目录（agent 的 cwd 与默认可写根） */
@@ -360,6 +364,8 @@ export interface TurnInput {
   threadId: string;
   agent: AgentConfig;
   text: string;
+  /** 单回合覆盖：这个助手自己的每段步数上限（空 = 用全局 maxToolRounds） */
+  maxToolRounds?: number;
   /** 之前消息的摘要，用于新开会话时的交接 */
   history: Array<{ role: 'user' | 'assistant'; text: string; attachments?: AttachmentMeta[] }>;
   resumeSessionId?: string;

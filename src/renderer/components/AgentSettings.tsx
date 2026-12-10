@@ -36,11 +36,12 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
   const t = useT();
   const { message } = AntApp.useApp();
   const [saving, setSaving] = useState(false);
-  const [form] = Form.useForm<{ name: string; title?: string; description?: string; instructions?: string; provider: ProviderId; model: string; profileId?: string; access: AccessLevel; additionalFolders: string[]; allowAutomation: boolean; contextBudgetChars?: number | null; compactTriggerChars?: number | null }>();
+  const [form] = Form.useForm<{ name: string; title?: string; description?: string; instructions?: string; provider: ProviderId; model: string; profileId?: string; access: AccessLevel; additionalFolders: string[]; allowAutomation: boolean; contextBudgetChars?: number | null; compactTriggerChars?: number | null; maxToolRounds?: number | null; autoContinue?: boolean }>();
   const [profiles, setProfiles] = useState<DirectProfile[]>([]);
-  /** 全局上下文预算/压缩触发线：给"跟全局"的占位提示用 */
+  /** 全局上下文预算/压缩触发线/步数上限：给"跟全局"的占位提示用 */
   const [globalBudget, setGlobalBudget] = useState<number | null>(null);
   const [globalTrigger, setGlobalTrigger] = useState<number | null>(null);
+  const [globalRounds, setGlobalRounds] = useState<number | null>(null);
   const [models, setModels] = useState<string[]>([]);
   /** 这个助手在本机的累计用量（查不到就显示 —，不影响设置） */
   const [usage, setUsage] = useState<{ inputTokens: number; outputTokens: number; turns: number } | null>(null);
@@ -60,19 +61,20 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
   }, [agent?.id]);
 
   useEffect(() => {
-    void api.call<{ directProfiles: DirectProfile[]; contextBudgetChars?: number; compactTriggerChars?: number }>('settings.get')
+    void api.call<{ directProfiles: DirectProfile[]; contextBudgetChars?: number; compactTriggerChars?: number; maxToolRounds?: number }>('settings.get')
       .then((s) => {
         setProfiles(s.directProfiles ?? []);
         setGlobalBudget(s.contextBudgetChars ?? null);
         setGlobalTrigger(s.compactTriggerChars ?? null);
+        setGlobalRounds(s.maxToolRounds ?? null);
       })
       .catch(() => setProfiles([]));
   }, []);
 
   useEffect(() => {
     form.setFieldsValue(agent ? {
-      name: agent.name, title: agent.title, description: agent.description, instructions: agent.instructions, provider: agent.provider, model: agent.model, profileId: agent.profileId, access: agent.access, additionalFolders: agent.additionalFolders, allowAutomation: agent.allowAutomation, contextBudgetChars: agent.contextBudgetChars ?? null, compactTriggerChars: agent.compactTriggerChars ?? null,
-    } : { name: '', provider: defaults.provider, model: defaults.model, profileId: undefined, access: 'ask', additionalFolders: [], allowAutomation: false, contextBudgetChars: null, compactTriggerChars: null });
+      name: agent.name, title: agent.title, description: agent.description, instructions: agent.instructions, provider: agent.provider, model: agent.model, profileId: agent.profileId, access: agent.access, additionalFolders: agent.additionalFolders, allowAutomation: agent.allowAutomation, contextBudgetChars: agent.contextBudgetChars ?? null, compactTriggerChars: agent.compactTriggerChars ?? null, maxToolRounds: agent.maxToolRounds ?? null, autoContinue: agent.autoContinue === true,
+    } : { name: '', provider: defaults.provider, model: defaults.model, profileId: undefined, access: 'ask', additionalFolders: [], allowAutomation: false, contextBudgetChars: null, compactTriggerChars: null, maxToolRounds: null, autoContinue: false });
   }, [agent, defaults, form]);
 
   const watchProvider = Form.useWatch('provider', form) ?? 'direct';
@@ -146,6 +148,17 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
             step={2000}
             placeholder={globalTrigger ? t('agent.compactTriggerPh', { global: globalTrigger.toLocaleString('zh-CN') }) : t('agent.compactTriggerPh')}
           />
+        </Form.Item>
+        <Form.Item name="maxToolRounds" label={t('agent.maxRounds')} style={{ width: 200 }} extra={t('agent.maxRoundsHelp')}>
+          <InputNumber
+            min={4}
+            max={200}
+            step={4}
+            placeholder={globalRounds ? t('agent.maxRoundsPh', { global: String(globalRounds) }) : t('agent.maxRoundsPh')}
+          />
+        </Form.Item>
+        <Form.Item name="autoContinue" label={t('agent.autoContinue')} valuePropName="checked" extra={t('agent.autoContinueHelp')}>
+          <Switch />
         </Form.Item>
       </Space>
       <Form.Item name="access" label={t('agent.access')} extra={t(ACCESS_HELP_KEY[access])}>

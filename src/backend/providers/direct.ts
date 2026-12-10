@@ -239,10 +239,12 @@ export class DirectProvider implements ProviderAdapter {
     let usage = { inputTokens: 0, outputTokens: 0 };
     // 回合怎么结束的要告诉宿主：模型自己收工（endedByModel）还是步数跑满被截停（stepsExhausted），
     // 老板看界面时才能分清"干完了"和"干到一半被掐了"。
+    // 每段步数上限：助手自己的覆盖优先，没设就跟全局
+    const maxRounds = input.maxToolRounds ?? s.maxToolRounds;
     let endedByModel = false;
     let roundsUsed = 0;
 
-    for (let round = 0; round < s.maxToolRounds; round++) {
+    for (let round = 0; round < maxRounds; round++) {
       roundsUsed = round + 1;
       input.signal.throwIfAborted();
       const data = await this.#chat(ep, model, messages, tools, input.signal, onEvent);

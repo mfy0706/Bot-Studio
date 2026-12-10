@@ -1,6 +1,6 @@
 {
   "name": "bot-studio",
-  "version": "0.3.19",
+  "version": "0.3.20",
   "private": true,
   "author": "bot-studio",
   "description": "本地优先的 AI 队友工作台（桌面版）：常驻 agent、持久化队列、审批与提问、agent 互发消息、文件传输、本机自动化 API、定时例程、技能与记忆、子任务线程、终端、多驱动（内置/Claude/Codex/OpenCode），并接入游戏制作流水线与闸门。",

@@ -1254,6 +1254,8 @@ export class Studio {
           workspacePath: ws ? path.resolve(ws) : undefined,
           contextBudgetChars: a.contextBudgetChars === undefined || a.contextBudgetChars === null ? undefined : Number(a.contextBudgetChars),
           compactTriggerChars: a.compactTriggerChars === undefined || a.compactTriggerChars === null ? undefined : Number(a.compactTriggerChars),
+          maxToolRounds: a.maxToolRounds === undefined || a.maxToolRounds === null ? undefined : Number(a.maxToolRounds),
+          autoContinue: a.autoContinue === true,
         };
         const created = this.agents.create(input);
         this.#emitAgents();
@@ -1290,12 +1292,15 @@ export class Studio {
         if (a.contextBudgetChars !== undefined) patch.contextBudgetChars = a.contextBudgetChars === null ? null : Number(a.contextBudgetChars);
         // 压缩触发线覆盖：同预算一样放行（0.3.17 的教训：不在白名单里就会悄悄丢）
         if (a.compactTriggerChars !== undefined) patch.compactTriggerChars = a.compactTriggerChars === null ? null : Number(a.compactTriggerChars);
+        // 每段步数上限覆盖 + 自动续跑开关：一次放行，别再犯 0.3.17 的错
+        if (a.maxToolRounds !== undefined) patch.maxToolRounds = a.maxToolRounds === null ? null : Number(a.maxToolRounds);
+        if (a.autoContinue !== undefined) patch.autoContinue = a.autoContinue === true;
         const updated = this.agents.update(id, patch);
         // 档位变了：正在等的审批立刻按新档位结算，别让老板"给了权限还要再点一次"
         if (patch.access !== undefined) this.#settleApprovalsByAccess(updated);
         // 只改置顶/静音/隐藏/未读/分组/权限档位时，不能清 provider 会话（否则上下文被无谓重置）
         // 权限档位跟模型会话无关，切一下"全权"就把聊天上下文清掉，等于人为制造断片
-        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId', 'access', 'plugins', 'contextBudgetChars', 'compactTriggerChars'].includes(k));
+        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId', 'access', 'plugins', 'contextBudgetChars', 'compactTriggerChars', 'maxToolRounds', 'autoContinue'].includes(k));
         if (!metaOnly) this.agents.clearSessions(this.agents.ensureThread(id));
         this.#emitAgents();
         return updated;

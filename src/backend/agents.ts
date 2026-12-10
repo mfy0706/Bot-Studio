@@ -26,6 +26,10 @@ export interface CreateAgentInput {
   contextBudgetChars?: number;
   /** 这个助手的压缩触发线覆盖（空 = 跟全局设置） */
   compactTriggerChars?: number;
+  /** 每段工具步数上限覆盖（空 = 跟全局设置） */
+  maxToolRounds?: number;
+  /** 跑满步数后自动续跑（默认关） */
+  autoContinue?: boolean;
   reasoningEffort?: string;
   access?: AccessLevel;
   additionalFolders?: string[];
@@ -95,6 +99,11 @@ export class AgentStore {
         typeof input.compactTriggerChars === 'number' && input.compactTriggerChars >= 4_000
           ? Math.min(1_000_000, Math.round(input.compactTriggerChars))
           : undefined,
+      maxToolRounds:
+        typeof input.maxToolRounds === 'number' && Number.isFinite(input.maxToolRounds)
+          ? Math.min(200, Math.max(4, Math.round(input.maxToolRounds)))
+          : undefined,
+      autoContinue: input.autoContinue === true,
       workspacePath,
       additionalFolders: input.additionalFolders ?? [],
       allowAutomation: input.allowAutomation ?? false,
@@ -196,6 +205,14 @@ export class AgentStore {
       if (typeof n === 'number' && Number.isFinite(n) && n >= 4_000) next.compactTriggerChars = Math.min(1_000_000, Math.round(n));
       else delete next.compactTriggerChars;
     }
+    // 每段步数上限覆盖：4～200
+    if (next.maxToolRounds !== undefined) {
+      const n = typeof next.maxToolRounds === 'string' ? Number(next.maxToolRounds) : next.maxToolRounds;
+      if (typeof n === 'number' && Number.isFinite(n)) next.maxToolRounds = Math.min(200, Math.max(4, Math.round(n)));
+      else delete next.maxToolRounds;
+    }
+    // 自动续跑开关：只认 true/false，其他一律按关
+    if (next.autoContinue !== undefined) next.autoContinue = next.autoContinue === true;
     this.db.transact(() => {
       this.db.dispatch('agent', id, 'agent-updated', { before: prev, after: next });
       this.#upsert(next);
