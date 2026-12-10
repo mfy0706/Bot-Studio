@@ -304,7 +304,7 @@ export class Runtime {
       // 老板插队那轮跳过：插队就是要它立刻按新话说，压缩既拖时间，又把刚说的话挤进摘要里。
       if (this.deps.settings && !message.front) {
         try {
-          const done = await maybeCompact({ db: this.deps.db, threadId, agentName: agent.name, settings: this.deps.settings() });
+          const done = await maybeCompact({ db: this.deps.db, threadId, agentName: agent.name, settings: this.deps.settings(), agentTriggerChars: agent.compactTriggerChars });
           if (done) {
             // 压缩也是真花钱：单独记一条（不算进这一轮的对话用量）
             if (done.usage) {

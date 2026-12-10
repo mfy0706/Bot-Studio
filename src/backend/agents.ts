@@ -24,6 +24,8 @@ export interface CreateAgentInput {
   profileId?: string;
   /** 这个助手的上下文预算覆盖（空 = 跟全局设置） */
   contextBudgetChars?: number;
+  /** 这个助手的压缩触发线覆盖（空 = 跟全局设置） */
+  compactTriggerChars?: number;
   reasoningEffort?: string;
   access?: AccessLevel;
   additionalFolders?: string[];
@@ -88,6 +90,10 @@ export class AgentStore {
       contextBudgetChars:
         typeof input.contextBudgetChars === 'number' && input.contextBudgetChars >= 4_000
           ? Math.min(1_000_000, Math.round(input.contextBudgetChars))
+          : undefined,
+      compactTriggerChars:
+        typeof input.compactTriggerChars === 'number' && input.compactTriggerChars >= 4_000
+          ? Math.min(1_000_000, Math.round(input.compactTriggerChars))
           : undefined,
       workspacePath,
       additionalFolders: input.additionalFolders ?? [],
@@ -183,6 +189,12 @@ export class AgentStore {
       const n = typeof next.contextBudgetChars === 'string' ? Number(next.contextBudgetChars) : next.contextBudgetChars;
       if (typeof n === 'number' && Number.isFinite(n) && n >= 4_000) next.contextBudgetChars = Math.min(1_000_000, Math.round(n));
       else delete next.contextBudgetChars;
+    }
+    // 压缩触发线覆盖：同预算一样归一化
+    if (next.compactTriggerChars !== undefined) {
+      const n = typeof next.compactTriggerChars === 'string' ? Number(next.compactTriggerChars) : next.compactTriggerChars;
+      if (typeof n === 'number' && Number.isFinite(n) && n >= 4_000) next.compactTriggerChars = Math.min(1_000_000, Math.round(n));
+      else delete next.compactTriggerChars;
     }
     this.db.transact(() => {
       this.db.dispatch('agent', id, 'agent-updated', { before: prev, after: next });

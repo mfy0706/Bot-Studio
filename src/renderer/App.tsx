@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntApp, Button, ConfigProvider, Drawer, Input, Modal, theme } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import enUS from 'antd/locale/en_US';
@@ -87,6 +87,8 @@ function AppShell() {
   const [threadsByAgent, setThreadsByAgent] = useState<Record<string, Thread[]>>({});
   const [threadId, setThreadId] = useState<string | null>(null);
   const [chat, setChat] = useState<ChatItem[]>([]);
+  /** 当前聊天范围（助手:线程）：快照合并时区分"同范围合并"和"换范围整体替换" */
+  const chatScopeRef = useRef<string>('');
   const [pending, setPending] = useState<PendingItem[]>([]);
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [settings, setSettings] = useState<(Settings & { automationRunning?: boolean; automationTokenFile?: string }) | null>(null);
@@ -229,7 +231,20 @@ function AppShell() {
         api.call<PendingItem[]>('pending.list', agentId),
         api.call<Routine[]>('routines.list', agentId),
       ]);
-      setChat(items);
+      // 快照与实时事件合并（按 id 去重），不是整个覆盖：
+      // 快照在拉取期间，回合可能已经往本地推了流式气泡/工具项；整个覆盖会把它们弄丢，
+      // 丢掉的项目后续只有"更新"事件（按 id 找不到就跳过）——整个回答就再也不显示了。
+      // 换了助手/线程时整体替换（prev 还是上一个范围的内容，不能混进来）。
+      const scope = `${agentId}:${tid ?? ''}`;
+      setChat((prev) => {
+        if (chatScopeRef.current !== scope) {
+          chatScopeRef.current = scope;
+          return items;
+        }
+        const ids = new Set(items.map((x) => x.id));
+        const extra = prev.filter((x) => !ids.has(x.id));
+        return [...extra, ...items].sort((a, b) => a.at.localeCompare(b.at));
+      });
       setPending(pend);
       setRoutines(rou);
     } catch (e) {
@@ -313,7 +328,8 @@ function AppShell() {
           if (evt.agentId === selectedId) setChat((c) => (c.some((x) => x.id === evt.item.id) ? c : [...c, evt.item]));
           break;
         case 'chat-item-updated':
-          if (evt.agentId === selectedId) setChat((c) => c.map((x) => (x.id === evt.item.id ? evt.item : x)));
+          // 找不到就插入（不是跳过）：初推事件若被快照竞态吃掉，后续更新还能把气泡救回来
+          if (evt.agentId === selectedId) setChat((c) => (c.some((x) => x.id === evt.item.id) ? c.map((x) => (x.id === evt.item.id ? evt.item : x)) : [...c, evt.item]));
           break;
         case 'pending-changed':
           setPending((p) => [...p.filter((x) => x.agentId !== evt.agentId), ...evt.pending]);

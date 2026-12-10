@@ -13,6 +13,8 @@ export interface CompactInput {
   threadId: string;
   agentName: string;
   settings: Settings;
+  /** 该助手自己的压缩触发线覆盖（agent.compactTriggerChars）。空 = 跟全局设置 */
+  agentTriggerChars?: number;
 }
 
 export interface CompactResult {
@@ -106,7 +108,7 @@ export async function maybeCompact(input: CompactInput): Promise<CompactResult |
   if (all.length <= KEEP_RECENT + 4) return null;
 
   const totalChars = all.reduce((n, m) => n + m.text.length, 0);
-  const triggerChars = input.settings.compactTriggerChars ?? TRIGGER_CHARS_DEFAULT;
+  const triggerChars = input.agentTriggerChars ?? input.settings.compactTriggerChars ?? TRIGGER_CHARS_DEFAULT;
   if (all.length < TRIGGER_MESSAGES && totalChars < triggerChars) return null;
 
   const prev = input.db.get<{ upto_message_id: string; summary: string; dropped: number }>(
