@@ -396,16 +396,12 @@ export class Runtime {
     // 被中断时把已经流出来的半截回答落库：这样下一轮（插队）仍能看到上文，不会"断片"
     const partialText = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-text-${turnId}`)?.text?.trim() ?? '';
 
-    // 流式正文气泡收尾：正式回答已经落库，不清空的话界面会把"流式气泡"和"落库消息"各渲染一遍，
-    // 老板就收到两条几乎一样的回复（纯显示层重复，多花的 token 为零）。
-    // 失败的回合不落回答，保留流式现场，老板能看到出错前模型说了什么。
-    if (status !== 'failed') {
-      const textItem = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-text-${turnId}`);
-      if (textItem?.text?.trim()) this.updateChat(agent.id, { ...textItem, text: '' });
-    }
-
     // 结算：回合终态 + 投递终态 + agent 回答，同一事务
     const answerMessageId = newId('msg');
+    const stepsNoteId = newId('msg');
+    const partialNoteId = newId('msg');
+    let stepsNoteText: string | null = null;
+    let partialNoteText: string | null = null;
     this.deps.db.transact(() => {
       this.deps.db.run(`UPDATE turns SET status = ?, ended_at = ?, answer = ?, error = ? WHERE id = ?`, status, now(), answer || null, error ?? null, turnId);
       this.deps.db.dispatch('turn', turnId, 'turn-ended', { agentId: agent.id, status, error });
@@ -417,10 +413,12 @@ export class Runtime {
       }
       // 步数跑满不算失败，但活可能没干完：落一条系统消息，老板能看清"这轮是被掐停的"，知道该回复「继续」
       if (status === 'completed' && stepsExhausted) {
-        this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'system', text: `⏹ 这一轮跑满了工具步数上限（${roundsUsed} 轮）就停了，不是模型自己收工。上面说的活可能没干完。回复「继续」让它接着干，或直接下新指令。` });
+        stepsNoteText = `⏹ 这一轮跑满了工具步数上限（${roundsUsed} 轮）就停了，不是模型自己收工。上面说的活可能没干完。回复「继续」让它接着干，或直接下新指令。`;
+        this.deps.mailbox.recordMessage({ id: stepsNoteId, agentId: agent.id, threadId, author: 'system', text: stepsNoteText });
       }
       if (status === 'interrupted' && partialText && partialText !== '（这一轮被中断）') {
-        this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'agent', text: `${partialText}\n\n（这条回答被中断，后续按老板的新指令继续）`, replyToMessageId: message.id });
+        partialNoteText = `${partialText}\n\n（这条回答被中断，后续按老板的新指令继续）`;
+        this.deps.mailbox.recordMessage({ id: partialNoteId, agentId: agent.id, threadId, author: 'agent', text: partialNoteText, replyToMessageId: message.id });
       }
       if (error && status === 'failed') this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'system', text: `错误：${error}` });
       // 用量落库（被中断/失败也要记：token 已经花出去了）
@@ -436,12 +434,27 @@ export class Runtime {
         ...turnUsage,
       });
     });
+    // 落库消息实时补推：recordMessage 只写库、不发事件，界面在结算瞬间收不到——
+    // 流式气泡被清空后回答当场消失，要切一次助手/再发一条消息才回来（0.3.18 真机截图实锤）。
+    // 用同一 id 推，之后快照按 id 去重，不会显示两份。
+    if (status === 'completed' && answer) {
+      this.pushChat(agent.id, { id: answerMessageId, turnId, kind: 'message', author: 'agent', text: answer, at: now() });
+    }
+    if (stepsNoteText) this.pushChat(agent.id, { id: stepsNoteId, turnId, kind: 'message', author: 'system', text: stepsNoteText, at: now() });
+    if (partialNoteText) this.pushChat(agent.id, { id: partialNoteId, turnId, kind: 'message', author: 'agent', text: partialNoteText, at: now() });
+
+    // 流式正文气泡收尾：正式回答已经实时推给界面（上面同 id 的落库消息），现在清空气泡避免显示两遍。
+    // 推送在前、清空在后：就算中间渲染了一帧，也是"重复一下"而不是"回答闪没了"。
+    // 失败的回合不落回答，保留流式现场，老板能看到出错前模型说了什么。
+    if (status !== 'failed') {
+      const textItem = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-text-${turnId}`);
+      if (textItem?.text?.trim()) this.updateChat(agent.id, { ...textItem, text: '' });
+    }
+
     if (status === 'failed') {
       this.pushChat(agent.id, { kind: 'error', turnId, author: 'system', text: error ?? '回合失败' });
     } else if (status === 'interrupted') {
       this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: `这一轮被${interruptWhy || '中断'}（上下文已保留）` });
-    } else if (status === 'completed' && stepsExhausted) {
-      this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: `⏹ 这一轮跑满了工具步数上限（${roundsUsed} 轮）就停了，不是模型自己收工。上面说的活可能没干完。回复「继续」让它接着干，或直接下新指令。` });
     }
 
     // agent 互回：只在对方明确"期待回复"时，把回答送回去；回复消息本身不再期待回复（防止无限乒乓）。
