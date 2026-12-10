@@ -68,6 +68,10 @@ export class SettingsStore {
       // 8k 以下会明显丢上下文；1M 字符已是超大窗口（≈几十万 token），再大只会把钱烧在没人看的历史上
       next.contextBudgetChars = Math.min(1_000_000, Math.max(8_000, Math.round(patch.contextBudgetChars)));
     }
+    if (typeof patch.compactTriggerChars === 'number' && Number.isFinite(patch.compactTriggerChars)) {
+      // 太小会动不动就压缩（一条长回复就触发）；太大压缩就形同虚设。4k～1M 之间随便调
+      next.compactTriggerChars = Math.min(1_000_000, Math.max(4_000, Math.round(patch.compactTriggerChars)));
+    }
     if (typeof patch.automationEnabled === 'boolean') next.automationEnabled = patch.automationEnabled;
     if (typeof patch.desktopNotifications === 'boolean') next.desktopNotifications = patch.desktopNotifications;
     if (typeof patch.notificationPreview === 'boolean') next.notificationPreview = patch.notificationPreview;

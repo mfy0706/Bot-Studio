@@ -544,6 +544,21 @@ function Extras({ settings, onSaved }: { settings: Settings | null; onSaved: () 
             onChange={(v) => { if (typeof v === 'number') void save({ contextBudgetChars: v }); }}
           />
         </div>
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">{t('settings.compactTriggerTitle')}</div>
+            <div className="settings-row-desc">{t('settings.compactTriggerDesc')}</div>
+          </div>
+          <InputNumber
+            size="small"
+            min={4000}
+            max={1000000}
+            step={2000}
+            style={{ width: 140 }}
+            value={settings?.compactTriggerChars ?? 60000}
+            onChange={(v) => { if (typeof v === 'number') void save({ compactTriggerChars: v }); }}
+          />
+        </div>
       </div>
 
       <div className="settings-section">

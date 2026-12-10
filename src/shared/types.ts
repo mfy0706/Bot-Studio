@@ -516,6 +516,8 @@ export interface Settings {
   modelTotalTimeoutMs?: number;
   /** 每轮塞给模型的原始历史预算（字数）。默认 32000；长任务可调高，越大越全也越费钱 */
   contextBudgetChars: number;
+  /** 聊天记录压缩触发线（字数）：超过就把更早的对话压成要点，只留最近若干条原文。默认 60000 */
+  compactTriggerChars: number;
   /** 本机自动化 API（仅 127.0.0.1 + 令牌）。默认关闭。 */
   automationEnabled: boolean;
   automationPort: number;
@@ -685,6 +687,7 @@ export const DEFAULT_SETTINGS: Settings = {
   modelTotalTimeoutMs: 1_800_000,
   /** 每轮塞给模型的原始历史预算（字数）：默认 32k，长任务可调高，越高质量越全但越费钱 */
   contextBudgetChars: 32_000,
+  compactTriggerChars: 60_000,
   automationEnabled: false,
   automationPort: 47321,
   legacyBotRoot: '',
