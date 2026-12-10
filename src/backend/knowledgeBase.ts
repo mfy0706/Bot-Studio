@@ -1,7 +1,10 @@
-// 每个助手的独立知识库：存在它自己的工作区里（knowledge.json），互不干扰。
+// 每个助手的独立知识库：存在它自己的工作区里（.botstudio/knowledge.json），互不干扰。
+// v0.3.12 起挪进 .botstudio/（和 MEMORY.md、skills/ 放一起，项目目录不再有裸的 knowledge.json）；
+// 老数据在第一次读取时自动搬到新位置，搬不动就继续读老文件，不丢数据。
 // 不依赖向量库：用关键词打分检索，够用且可解释（能说清"为什么命中这一条"）。
 import fs from 'node:fs';
 import path from 'node:path';
+import { AGENT_DIR } from './knowledge.js';
 import { newId, now } from '../shared/utils.js';
 
 export interface KbEntry {
@@ -29,14 +32,41 @@ export class KnowledgeBase {
   constructor(private readonly fileOf: (workspacePath: string) => string) {}
 
   static defaultFile(workspacePath: string): string {
+    return path.join(workspacePath, AGENT_DIR, 'knowledge.json');
+  }
+
+  /** 旧版位置（工作区根目录的裸文件）：只在迁移时读一次 */
+  static legacyFile(workspacePath: string): string {
     return path.join(workspacePath, 'knowledge.json');
   }
 
   #read(workspacePath: string): KbEntry[] {
     const file = this.fileOf(workspacePath);
+    const legacy = KnowledgeBase.legacyFile(workspacePath);
+    if (!fs.existsSync(file) && fs.existsSync(legacy)) {
+      // 老数据迁移：复制到新位置，成功才删老文件；失败就继续读老文件
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.copyFileSync(legacy, file);
+        fs.rmSync(legacy, { force: true });
+      } catch {
+        return this.#parseFile(legacy);
+      }
+    }
+    return this.#parseFile(file);
+  }
+
+  #parseFile(file: string): KbEntry[] {
     try {
       if (!fs.existsSync(file)) return [];
-      const raw = fs.readFileSync(file, 'utf8');
+      return this.#parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return [];
+    }
+  }
+
+  #parse(raw: string): KbEntry[] {
+    try {
       const j = JSON.parse(raw) as unknown;
       if (!Array.isArray(j)) return [];
       return j

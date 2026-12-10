@@ -70,3 +70,22 @@ test('删除', () => {
   assert.equal(kb.list(a).length, 0);
   assert.equal(kb.remove(a, '不存在'), false);
 });
+
+test('老数据迁移：工作区根的 knowledge.json 搬进 .botstudio/，老文件删掉', () => {
+  const { kb, a } = mk();
+  // 造一份旧版数据：裸的 knowledge.json 在工作区根
+  fs.writeFileSync(
+    path.join(a, 'knowledge.json'),
+    JSON.stringify([{ id: 'kb-old1', title: '旧版条目', body: '旧内容', tags: ['旧'], createdAt: '2026-01-01', updatedAt: '2026-01-01', hits: 0 }]),
+    'utf8',
+  );
+  const list = kb.list(a);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].title, '旧版条目');
+  // 新位置有了，老文件没了
+  assert.ok(fs.existsSync(path.join(a, '.botstudio', 'knowledge.json')));
+  assert.equal(fs.existsSync(path.join(a, 'knowledge.json')), false);
+  // 之后再写不会出现两份数据
+  kb.write(a, { title: '新条目', body: '新内容' });
+  assert.equal(kb.list(a).length, 2);
+});
