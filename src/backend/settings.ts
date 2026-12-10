@@ -65,8 +65,8 @@ export class SettingsStore {
       next.commandTimeoutMs = Math.min(3_600_000, Math.max(1_000, Math.round(patch.commandTimeoutMs)));
     }
     if (typeof patch.contextBudgetChars === 'number' && Number.isFinite(patch.contextBudgetChars)) {
-      // 8k 以下会明显丢上下文，200k 以上多半超出模型窗口；夹在中间
-      next.contextBudgetChars = Math.min(200_000, Math.max(8_000, Math.round(patch.contextBudgetChars)));
+      // 8k 以下会明显丢上下文；1M 字符已是超大窗口（≈几十万 token），再大只会把钱烧在没人看的历史上
+      next.contextBudgetChars = Math.min(1_000_000, Math.max(8_000, Math.round(patch.contextBudgetChars)));
     }
     if (typeof patch.automationEnabled === 'boolean') next.automationEnabled = patch.automationEnabled;
     if (typeof patch.desktopNotifications === 'boolean') next.desktopNotifications = patch.desktopNotifications;

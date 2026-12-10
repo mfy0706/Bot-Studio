@@ -1352,7 +1352,8 @@ export class DirectProvider implements ProviderAdapter {
           const title = argStr(args.title ?? '').trim();
           const body = argStr(args.body ?? '').trim();
           if (!title || !body) return '写知识库要写清 title 和 body（内容为空不写）。';
-          const e = kb.write(cwd, { title, body, tags: args.tags });
+          // 知识库跟人走不跟副本走：写真实工作区（沙箱/任务副本里写会被困在副本里）
+          const e = kb.write(input.agent.workspacePath, { title, body, tags: args.tags });
           return `已记进你的知识库：「${e.title}」（id=${e.id}）`;
         } catch (err) {
           return `写知识库失败：${(err as Error).message.slice(0, 160)}`;
@@ -1362,14 +1363,14 @@ export class DirectProvider implements ProviderAdapter {
         const kb = this.deps.knowledgeBase;
         if (!kb) return '当前环境没接知识库';
         const limit = Math.min(8, Math.max(1, Number(args.limit) || 5));
-        const hits = kb.search(cwd, argStr(args.query ?? ''), limit);
+        const hits = kb.search(input.agent.workspacePath, argStr(args.query ?? ''), limit);
         if (!hits.length) return '知识库里没有相关内容（可以先用 knowledge_write 记一条）';
         return hits.map((h) => `【${h.title}】(相关度 ${h.score})\n${h.body.slice(0, 900)}`).join('\n\n---\n\n');
       }
       case 'knowledge_list': {
         const kb = this.deps.knowledgeBase;
         if (!kb) return '当前环境没接知识库';
-        const all = kb.list(cwd);
+        const all = kb.list(input.agent.workspacePath);
         if (!all.length) return '知识库还是空的';
         return all.map((e, i) => `${i + 1}. ${e.title}（更新于 ${e.updatedAt.slice(0, 10)}，命中 ${e.hits} 次）`).join('\n');
       }

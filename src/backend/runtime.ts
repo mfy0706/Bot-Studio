@@ -341,12 +341,13 @@ export class Runtime {
           return { role, text: `${tag}${m.text}`, attachments: m.attachments };
         });
       // 按字数预算装历史：从最近往前装，装不下就停。最近几轮原样保留，早的不硬塞（省 token，也不让早年的长回答挤掉当下的活）
+      // 注意用老板设置的 budget，不是 HISTORY_BUDGET_CHARS 常量——v0.3.13 之前这里用错了常量，设置调大不生效
       const history: typeof rawHistory = [];
       let usedChars = 0;
       for (let i = rawHistory.length - 1; i >= 0; i--) {
         const item = rawHistory[i]!;
         const text = clipHistoryText(item.text, itemCap);
-        if (history.length > 0 && usedChars + text.length > HISTORY_BUDGET_CHARS) break;
+        if (history.length > 0 && usedChars + text.length > budget) break;
         usedChars += text.length;
         history.unshift({ ...item, text });
       }

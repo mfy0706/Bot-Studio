@@ -537,7 +537,7 @@ function Extras({ settings, onSaved }: { settings: Settings | null; onSaved: () 
           <InputNumber
             size="small"
             min={8000}
-            max={200000}
+            max={1000000}
             step={4000}
             style={{ width: 140 }}
             value={settings?.contextBudgetChars ?? 32000}
