@@ -2,7 +2,7 @@
 // 服务商：国内几家 + 国外各家 CLI（Claude / ChatGPT / OpenCode / Gemini / Cursor / Grok …），
 // 装没装、登没登都按本机探测结果如实显示；没有可靠安装命令的只提示去官网，不瞎跑。
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { App as AntApp, Button, Descriptions, Input, InputNumber, Modal, Select, Switch, Tag } from 'antd';
+import { App as AntApp, AutoComplete, Button, Descriptions, Input, InputNumber, Modal, Select, Switch, Tag } from 'antd';
 import {
   ApiOutlined, AppstoreOutlined, ArrowLeftOutlined, CheckCircleFilled, ClockCircleOutlined, CloudDownloadOutlined,
   InfoCircleOutlined, RobotOutlined, SettingOutlined, TeamOutlined, ThunderboltOutlined,
@@ -663,6 +663,33 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
   const [nUrl, setNUrl] = useState('');
   const [nKey, setNKey] = useState('');
   const [nModel, setNModel] = useState('');
+  const [models, setModels] = useState<string[]>([]);
+  const [nModels, setNModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState<'cur' | 'new' | ''>('');
+
+  /** 从接口的 /models 拉模型清单：拿到就给下拉选，拿不到就说清为什么（不瞎猜模型名） */
+  const pullModels = async (which: 'cur' | 'new') => {
+    const url = (which === 'cur' ? baseUrl : nUrl).trim();
+    const k = (which === 'cur' ? key : nKey).trim();
+    if (!/^https?:\/\//i.test(url)) return message.warning('先把接口地址填上（以 http 开头）');
+    setFetchingModels(which);
+    try {
+      const r = await api.call<{ ok: boolean; models?: string[]; error?: string }>('providers.testDirect', { baseUrl: url, apiKey: k });
+      if (!r.ok || !r.models?.length) return message.error(r.error ?? '这个接口没返回模型清单，只能手填模型 ID');
+      if (which === 'cur') {
+        setModels(r.models);
+        if (!model.trim()) setModel(r.models[0]);
+      } else {
+        setNModels(r.models);
+        if (!nModel.trim()) setNModel(r.models[0]);
+      }
+      message.success(`拿到 ${r.models.length} 个模型`);
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setFetchingModels('');
+    }
+  };
 
   useEffect(() => {
     setBaseUrl(current?.baseUrl ?? '');
@@ -758,7 +785,17 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
       <label className="field-label" style={{ marginTop: 8 }}>{t('settings.apiKey')}</label>
       <Input.Password value={key} onChange={(e) => setKey(e.target.value)} placeholder="线上服务填密钥；本机 Ollama / LM Studio 留空即可" />
       <label className="field-label" style={{ marginTop: 8 }}>{t('settings.defaultModel')}</label>
-      <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="填模型 ID，比如 deepseek-chat" />
+      <div style={{ display: 'flex', gap: 8 }}>
+        <AutoComplete
+          value={model}
+          onChange={(v) => setModel(v)}
+          options={models.map((v) => ({ value: v }))}
+          placeholder="填模型 ID，或点右边自动获取"
+          style={{ flex: 1 }}
+          filterOption={(input, opt) => String(opt?.value ?? '').toLowerCase().includes(input.toLowerCase())}
+        />
+        <Button size="small" loading={fetchingModels === 'cur'} onClick={() => void pullModels('cur')}>获取模型</Button>
+      </div>
       <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
         <Button size="small" type="primary" loading={saving} onClick={() => void saveCurrent()}>{t('settings.save')}</Button>
         <Button size="small" loading={testing} disabled={!model.trim() || !baseUrl.trim()} onClick={() => void test()}>测试</Button>
@@ -770,9 +807,19 @@ function DirectConfig({ settings, onSaved }: { settings: Settings | null; onSave
         <div className="prof-add">
           <div className="field-label">新接口</div>
           <Input value={nName} onChange={(e) => setNName(e.target.value)} placeholder="起个名字，比如「智谱」" />
-          <Input value={nUrl} onChange={(e) => setNUrl(e.target.value)} placeholder="接口地址（以 http 开头）" style={{ marginTop: 8 }} />
+          <Input value={nUrl} onChange={(e) => { setNUrl(e.target.value); setNModels([]); }} placeholder="接口地址（以 http 开头）" style={{ marginTop: 8 }} />
           <Input.Password value={nKey} onChange={(e) => setNKey(e.target.value)} placeholder="密钥" style={{ marginTop: 8 }} />
-          <Input value={nModel} onChange={(e) => setNModel(e.target.value)} placeholder="模型 ID" style={{ marginTop: 8 }} />
+          <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+            <AutoComplete
+              value={nModel}
+              onChange={(v) => setNModel(v)}
+              options={nModels.map((v) => ({ value: v }))}
+              placeholder="模型 ID（可点右边自动获取）"
+              style={{ flex: 1 }}
+              filterOption={(input, opt) => String(opt?.value ?? '').toLowerCase().includes(input.toLowerCase())}
+            />
+            <Button size="small" loading={fetchingModels === 'new'} onClick={() => void pullModels('new')}>获取模型</Button>
+          </div>
           <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
             <Button size="small" type="primary" onClick={() => void addNew()}>添加</Button>
             <Button size="small" onClick={() => setAdding(false)}>取消</Button>

@@ -1258,6 +1258,20 @@ export class DirectProvider implements ProviderAdapter {
       }
       case 'run_command': {
         const command = argStr(args.command);
+        // 模型传了 cwd 就用它（相对路径按本轮目录解析）；不存在就如实拒绝，不许静默跑在别处
+        const askedCwd = argStr(args.cwd).trim();
+        let runCwd = cwd;
+        if (askedCwd) {
+          const abs = path.resolve(cwd, askedCwd);
+          let isDir = false;
+          try {
+            isDir = fs.statSync(abs).isDirectory();
+          } catch {
+            isDir = false;
+          }
+          if (!isDir) return `命令没跑：你指定的 cwd 不存在或不是目录（${abs}）。本轮工作目录是 ${cwd}。`;
+          runCwd = abs;
+        }
         const d = policy.checkCommand(command);
         const ownerOnly = isOwnerOnlyCommand(command);
         if (d.approval === 'ask' || ownerOnly) {
@@ -1266,14 +1280,14 @@ export class DirectProvider implements ProviderAdapter {
             turnId: input.turnId,
             kind: ownerOnly ? 'publish' : 'command',
             command,
-            cwd,
+            cwd: runCwd,
             reason: ownerOnly ? '发布/推送/付费类动作：任何权限档位都必须老板本人批准' : d.reason,
             ownerOnly,
           });
           if (v !== 'accept') return `被老板拒绝：${command.slice(0, 100)}`;
         }
         const timeoutMs = Math.min(600_000, Math.max(1_000, Number(args.timeoutMs) || this.deps.settings().commandTimeoutMs));
-        return await this.#exec(command, cwd, timeoutMs, input.signal);
+        return await this.#exec(command, runCwd, timeoutMs, input.signal);
       }
       case 'browser_open':
       case 'browser_read':
