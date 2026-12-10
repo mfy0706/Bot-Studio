@@ -413,7 +413,7 @@ export interface ProviderAdapter {
   /** 探测可用性：命令在不在、端点通不通。不猜，返回事实与原因。 */
   probe(): Promise<{ available: boolean; reason?: string }>;
   /** 跑一轮：返回这一轮的最终回答与（新的）provider 会话 ID */
-  runTurn(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void): Promise<{ answer: string; sessionId?: string; interrupted?: boolean }>;
+  runTurn(input: TurnInput, host: ProviderHost, onEvent: (e: ProviderEvent) => void): Promise<{ answer: string; sessionId?: string; interrupted?: boolean; stepsExhausted?: boolean; roundsUsed?: number }>;
   interrupt?(threadId: string): void;
   release?(threadId: string): void;
 }

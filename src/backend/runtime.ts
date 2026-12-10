@@ -292,6 +292,9 @@ export class Runtime {
     let answer = '';
     let error: string | undefined;
     let sessionId: string | undefined;
+    // 步数是否被跑满（模型自己收工时为 false）：跑满说明活可能没干完，要给老板一个"下一步"提示
+    let stepsExhausted = false;
+    let roundsUsed = 0;
     /** 被打断的原因（老板按停 / 插队 / 队友打断） */
     let interruptWhy = '';
     try {
@@ -366,6 +369,8 @@ export class Runtime {
       answer = out.answer;
       sessionId = out.sessionId;
       if (out.interrupted) status = 'interrupted';
+      stepsExhausted = Boolean(out.stepsExhausted);
+      roundsUsed = out.roundsUsed ?? 0;
     } catch (e) {
       const aborted = controller.signal.aborted;
       // 被打断时说清是谁打断的：老板亲手按停 / 老板插队 / 队友打断，三种文案不一样
@@ -398,6 +403,10 @@ export class Runtime {
       if (status === 'completed' && answer) {
         this.deps.mailbox.recordMessage({ id: answerMessageId, agentId: agent.id, threadId, author: 'agent', text: answer, replyToMessageId: message.id });
       }
+      // 步数跑满不算失败，但活可能没干完：落一条系统消息，老板能看清"这轮是被掐停的"，知道该回复「继续」
+      if (status === 'completed' && stepsExhausted) {
+        this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'system', text: `⏹ 这一轮跑满了工具步数上限（${roundsUsed} 轮）就停了，不是模型自己收工。上面说的活可能没干完。回复「继续」让它接着干，或直接下新指令。` });
+      }
       if (status === 'interrupted' && partialText && partialText !== '（这一轮被中断）') {
         this.deps.mailbox.recordMessage({ agentId: agent.id, threadId, author: 'agent', text: `${partialText}\n\n（这条回答被中断，后续按老板的新指令继续）`, replyToMessageId: message.id });
       }
@@ -419,6 +428,8 @@ export class Runtime {
       this.pushChat(agent.id, { kind: 'error', turnId, author: 'system', text: error ?? '回合失败' });
     } else if (status === 'interrupted') {
       this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: `这一轮被${interruptWhy || '中断'}（上下文已保留）` });
+    } else if (status === 'completed' && stepsExhausted) {
+      this.pushChat(agent.id, { kind: 'system', turnId, author: 'system', text: `⏹ 这一轮跑满了工具步数上限（${roundsUsed} 轮）就停了，不是模型自己收工。上面说的活可能没干完。回复「继续」让它接着干，或直接下新指令。` });
     }
 
     // agent 互回：只在对方明确"期待回复"时，把回答送回去；回复消息本身不再期待回复（防止无限乒乓）。

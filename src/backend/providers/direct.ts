@@ -237,8 +237,13 @@ export class DirectProvider implements ProviderAdapter {
     const tools = [...this.#toolSpecs(), ...mcpSpecs].filter((t) => browserReady || !t.function.name.startsWith('browser_'));
     const final: string[] = [];
     let usage = { inputTokens: 0, outputTokens: 0 };
+    // 回合怎么结束的要告诉宿主：模型自己收工（endedByModel）还是步数跑满被截停（stepsExhausted），
+    // 老板看界面时才能分清"干完了"和"干到一半被掐了"。
+    let endedByModel = false;
+    let roundsUsed = 0;
 
     for (let round = 0; round < s.maxToolRounds; round++) {
+      roundsUsed = round + 1;
       input.signal.throwIfAborted();
       const data = await this.#chat(ep, model, messages, tools, input.signal, onEvent);
       if (data.usage) {
@@ -256,7 +261,7 @@ export class DirectProvider implements ProviderAdapter {
       const content = typeof msg.content === 'string' ? msg.content : '';
       const calls: ToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
       if (content) final.push(content);
-      if (!calls.length) break;
+      if (!calls.length) { endedByModel = true; break; }
 
       messages.push({ role: 'assistant', content: content || null, tool_calls: calls.map((c, i) => normalizeToolCall(c, i)) });
       for (const c of calls) {
@@ -265,7 +270,8 @@ export class DirectProvider implements ProviderAdapter {
       }
       if (input.signal.aborted) break;
     }
-    return { answer: final.join('\n\n') || '（模型没有返回文字）', interrupted: input.signal.aborted };
+    const stepsExhausted = !endedByModel && !input.signal.aborted;
+    return { answer: final.join('\n\n') || '（模型没有返回文字）', interrupted: input.signal.aborted, stepsExhausted, roundsUsed };
   }
 
   /** 用户消息内容：有图片就转成 OpenAI 多模态格式（image_url + base64），其余附件写成路径说明 */
