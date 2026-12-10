@@ -1252,6 +1252,7 @@ export class Studio {
           allowAutomation: a.allowAutomation === true,
           // 老板在"创建助手"里选的工作空间：必须尊重，不能落回数据目录
           workspacePath: ws ? path.resolve(ws) : undefined,
+          contextBudgetChars: a.contextBudgetChars === undefined || a.contextBudgetChars === null ? undefined : Number(a.contextBudgetChars),
         };
         const created = this.agents.create(input);
         this.#emitAgents();
@@ -1284,12 +1285,14 @@ export class Studio {
         if (a.hidden !== undefined) patch.hidden = a.hidden === true;
         if (a.unread !== undefined) patch.unread = a.unread === true;
         if (a.groupId !== undefined) patch.groupId = a.groupId === null ? null : asOptionalString(a.groupId, 200) ?? null;
+        // 上下文预算覆盖：null = 清除单独设置（回退跟全局）；数字/数字字符串 = 设置。合法性由 agents.update 归一化
+        if (a.contextBudgetChars !== undefined) patch.contextBudgetChars = a.contextBudgetChars === null ? null : Number(a.contextBudgetChars);
         const updated = this.agents.update(id, patch);
         // 档位变了：正在等的审批立刻按新档位结算，别让老板"给了权限还要再点一次"
         if (patch.access !== undefined) this.#settleApprovalsByAccess(updated);
         // 只改置顶/静音/隐藏/未读/分组/权限档位时，不能清 provider 会话（否则上下文被无谓重置）
         // 权限档位跟模型会话无关，切一下"全权"就把聊天上下文清掉，等于人为制造断片
-        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId', 'access', 'plugins'].includes(k));
+        const metaOnly = Object.keys(patch).every((k) => ['pinned', 'muted', 'hidden', 'unread', 'groupId', 'access', 'plugins', 'contextBudgetChars'].includes(k));
         if (!metaOnly) this.agents.clearSessions(this.agents.ensureThread(id));
         this.#emitAgents();
         return updated;
