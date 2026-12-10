@@ -16,6 +16,8 @@
 
 [中文](#中文) · [English](#english)
 
+📖 **文档 / Documentation**：[用户手册（怎么用）](docs/用户手册.md) · [架构说明（怎么改）](docs/架构说明.md) · [更新日志](CHANGELOG.md)
+
 </div>
 
 ---
@@ -60,6 +62,8 @@ Bot Studio 是一个跑在你自己电脑上的 AI 助手工作台。它不是�
 
 首次运行 Windows 可能提示「未知发布者」（安装包未做代码签名），点「更多信息 → 仍要运行」即可。
 
+> 📖 **装好之后怎么用**：权限档位、上下文预算、步数上限、自动续跑、团队派活、常见问题——都写在 [用户手册](docs/用户手册.md) 里，遇到问题先查它的 FAQ。
+
 #### 从源码
 
 ```bash
@@ -100,6 +104,7 @@ src/
   backend/    后端：助手与队列、驱动适配、存储、插件、工作流、日程
   renderer/   界面（React）
   shared/     前后端共用的类型与常量
+docs/         用户手册 + 架构说明（改功能要同步更新）
 plugins/      内置插件（工作流模板等）
 scripts/      构建、演示数据、插件打包、浏览器 MCP 服务
 build/        安装器脚本
@@ -176,6 +181,8 @@ All data — conversations, memory, knowledge bases, API keys — stays on your 
 3. First launch is a three-step wizard: pick a provider and paste a key → name your assistant and pick a workspace → click "Start"
 
 The installer is unsigned, so Windows SmartScreen may warn about an unknown publisher — choose *More info → Run anyway*.
+
+> 📖 **How to use it after installing**: permission levels, context budget, tool-round limits, auto-continue, team dispatch and an FAQ are covered in the [User Guide (Chinese)](docs/用户手册.md).
 
 #### From source
 
