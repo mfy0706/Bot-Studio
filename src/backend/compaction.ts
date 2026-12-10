@@ -6,6 +6,7 @@
 import type { Db } from './db.js';
 import type { Settings } from '../shared/types.js';
 import { authHeaders } from './openaiCompat.js';
+import { httpFetch } from './net.js';
 
 export interface CompactInput {
   db: Db;
@@ -69,7 +70,7 @@ async function modelSummary(list: MsgRow[], settings: Settings, agentName: strin
     .join('\n')
     .slice(0, 12_000);
   try {
-    const r = await fetch(`${settings.directBaseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const r = await httpFetch(`${settings.directBaseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...authHeaders(settings.directApiKey) },
       body: JSON.stringify({

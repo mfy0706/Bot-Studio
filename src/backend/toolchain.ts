@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import type { ToolRequirement, ToolStatusView } from '../shared/types.js';
+import { httpFetch, fetchFailureText } from './net.js';
 
 /** 下载超时：整体上限 + 连续没数据的空闲上限（400MB 的包给足时间，卡死也不会永远挂着） */
 const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
@@ -240,8 +241,8 @@ export class Toolchain {
     const hard = setTimeout(() => ac.abort(), DOWNLOAD_TIMEOUT_MS);
     let idle = setTimeout(() => ac.abort(), IDLE_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { signal: ac.signal, redirect: 'follow' }).catch((e) => {
-        throw new Error(`下载失败：${(e as Error).message}（${url}）`);
+      const res = await httpFetch(url, { signal: ac.signal, redirect: 'follow' }).catch((e) => {
+        throw new Error(`下载失败：${fetchFailureText(e)}（${url}）`);
       });
       if (!res.ok) throw new Error(`下载失败 HTTP ${res.status}：${url}`);
       if (!res.body) throw new Error('下载失败：响应没有内容');

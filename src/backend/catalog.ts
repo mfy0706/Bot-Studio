@@ -4,6 +4,7 @@ import type { Settings } from '../shared/types.js';
 import type { CatalogEntry } from './catalogTypes.js';
 import { PROVIDER_ORDER } from '../shared/providers.js';
 import { authHeaders } from './openaiCompat.js';
+import { httpFetch, fetchFailureText } from './net.js';
 import { detectLocalServers } from './localModels.js';
 
 export interface CatalogDeps {
@@ -84,12 +85,12 @@ export class Catalog {
           row.loginDetail = configured ? (s.directApiKey ? '已配置密钥' : '本机接口（无密钥）') : undefined;
           if (configured) {
             try {
-              const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, { headers: authHeaders(s.directApiKey), signal: AbortSignal.timeout(8_000) });
+              const r = await httpFetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, { headers: authHeaders(s.directApiKey), signal: AbortSignal.timeout(8_000) });
               if (!r.ok) throw new Error(`HTTP ${r.status}`);
               const j = (await r.json()) as { data?: Array<{ id: string }> };
               row.models = (j.data ?? []).map((m) => ({ id: m.id, isDefault: m.id === s.directModel }));
             } catch (e) {
-              row.modelsReason = `模型列表拿不到：${(e as Error).message}`;
+              row.modelsReason = `模型列表拿不到：${fetchFailureText(e)}`;
             }
           }
         }

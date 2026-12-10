@@ -1,5 +1,7 @@
 // 联网检索：给助手在开发 / 建技能前找可复用的开源方案与资料。
 // 原则：只读、不执行；结果如实返回，失败不编造。GitHub 无 token 也能用（有速率限制）。
+import { httpFetch } from './net.js';
+
 export interface GithubRepoHit {
   fullName: string;
   url: string;
@@ -43,7 +45,7 @@ export async function githubSearch(query: string, limit = 5, token?: string): Pr
   const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&sort=stars&order=desc&per_page=${n}`;
   const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'User-Agent': UA };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
+  const res = await httpFetch(url, { headers, signal: AbortSignal.timeout(15_000) });
   if (!res.ok) {
     if (res.status === 403 || res.status === 429) throw new Error('GitHub 检索被限流（匿名额度用完），稍后再试或在环境变量配置 GITHUB_TOKEN');
     throw new Error(`GitHub 检索失败 HTTP ${res.status}`);
@@ -63,7 +65,7 @@ export async function githubSearch(query: string, limit = 5, token?: string): Pr
 /** 抓取一个网页 / raw 文件的可读文本（去掉脚本样式与标签），超长截断 */
 export async function fetchReadableText(url: string, maxChars = 12_000): Promise<string> {
   const u = assertPublicUrl(url);
-  const res = await fetch(u.toString(), { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
+  const res = await httpFetch(u.toString(), { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15_000) });
   if (!res.ok) throw new Error(`抓取失败 HTTP ${res.status}`);
   const type = (res.headers.get('content-type') ?? '').toLowerCase();
   const raw = await res.text();

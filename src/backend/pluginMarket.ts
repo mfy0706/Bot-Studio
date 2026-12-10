@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { MarketEntry, MarketIndex, MarketPlugin, PluginView } from '../shared/types.js';
 import type { Plugins } from './plugins.js';
+import { httpFetch } from './net.js';
 
 const MAX_BUNDLE_BYTES = 5 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 15_000;
@@ -54,7 +55,7 @@ export class PluginMarket {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
     try {
-      const res = await fetch(url, { signal: ac.signal, redirect: 'follow' });
+      const res = await httpFetch(url, { signal: ac.signal, redirect: 'follow' });
       if (!res.ok) throw new Error(`下载失败 HTTP ${res.status}：${url}`);
       const len = Number(res.headers.get('content-length') ?? 0);
       if (len > MAX_BUNDLE_BYTES) throw new Error(`文件过大（${len} 字节，上限 ${MAX_BUNDLE_BYTES}）`);

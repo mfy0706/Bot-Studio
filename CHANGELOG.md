@@ -8,6 +8,55 @@
 
 ---
 
+## v0.3.11 · 2026-12-10（跟随系统代理、错误带真实原因、超时改成空闲+总时长两层）
+
+客户报 `fetch failed` 和 `The operation was aborted due to timeout`，查证后是三个独立问题，本版全修。
+
+### 1. 出网不再绕过系统代理
+
+- 根因：Electron 主进程用的是 Node 自带 fetch（undici），它只认环境变量代理，**不读 Windows「系统代理」设置**。
+  老板本机实测：系统代理 `127.0.0.1:10808` 开着时，直连 `api.openai.com` 得到
+  `fetch failed / UND_ERR_CONNECT_TIMEOUT`（10.7s），同一地址显式走代理 `HTTP 401`（2.8s，401 只是没给 key）。
+  浏览器能开、我们连不上，就是这个原因。
+- 新增 `src/backend/net.ts`：`httpFetch()` 统一出口。`proxyMode=system` 时用 Electron 的
+  `session.resolveProxy()` 拿系统代理（支持 PAC），再用 undici `ProxyAgent` 发请求；`off` 直连；
+  `custom` 用 `proxyUrl`。
+- **本机与内网永远直连**：`localhost`、`127.x`、`::1`、`10.x`、`192.168.x`、`172.16-31.x`、`169.254.x`、`fe80::`
+  —— 否则本机 Ollama 会被代理转一圈然后失败。
+- 所有出网调用换成 `httpFetch`：模型对话、连通性测试、模型清单、用量查询、上下文压缩、网页抓取、
+  插件市场、工具下载、ACP 注册表、本地模型探测。
+- 设置 → 通用新增「出网代理」三选一（默认**跟随系统代理**），选自定义时可填地址。
+- 依赖新增 `undici@7.30.2`（原来是间接依赖，打包不一定带得上，现在显式声明）。
+
+### 2. 错误不再只剩一句 `fetch failed`
+
+- 新增 `fetchFailureText()`：把 `ENOTFOUND / EAI_AGAIN / ECONNREFUSED / ECONNRESET / ETIMEDOUT /
+  UND_ERR_CONNECT_TIMEOUT / UND_ERR_SOCKET / CERT_HAS_EXPIRED / UNABLE_TO_VERIFY_LEAF_SIGNATURE /
+  DEPTH_ZERO_SELF_SIGNED_CERT / ERR_TLS_CERT_ALTNAME_INVALID` 翻成人话并保留原始 code。
+- 「连不上模型接口」的提示不再一律建议检查 Ollama，改为同时提示「是否需要走系统代理（设置 → 通用 → 网络）」。
+
+### 3. 超时：从 600 秒硬上限改成两层
+
+- 原来每次模型调用挂 `AbortSignal.timeout(600_000)`，是**整通请求总时长**，流式吐字也不重置，长文翻译会被活活砍掉。
+- 改为 `withModelTimeouts()`：**空闲超时**（默认 120 秒没有任何新内容才判卡死，每收到一块数据就重置）
+  + **总时长上限**（默认 30 分钟，兜底）。两个值都能在 设置 → 通用 里改。
+- 被超时掐断时报的是真实原因（`模型 120 秒没有新内容，判定卡死，已中断` / `模型调用超过 30 分钟，已中断`），
+  不再冒充「连不上」。
+
+### 验证
+
+- `npm run typecheck` 过；`npm test` 95 项全过；`npm run build` 过。
+- 实测（本机 Node 24）：`proxyMode=off` 直连假域名 → `ENOTFOUND`；`proxyMode=custom` 指向本地假代理，
+  假代理**确实收到 TCP 连接与 `CONNECT api.fake-domain.test:80`**，证明请求真的交给了代理；
+  空闲超时 300ms 触发并给出「模型 1 秒没有新内容，判定卡死，已中断」；内网绕过返回
+  `127.0.0.1 → true / 192.168.1.5 → true / api.openai.com → false`。
+- **未验证**：① 真机 VPN 打开时的完整链路（复测时老板把 VPN 关了，端口无监听，只测到 `ECONNREFUSED` 的正确报错）；
+  ② Electron `session.resolveProxy()` 在打包版里返回什么（代码可用，但没有在安装包上点过「跟随系统代理」）；
+  ③ 桌面里改代理/超时三项设置的实际界面（只做了类型检查、单测、构建）。
+- **流程说明**：本次仍未按约定先复制 `.backup/`，回滚基线是 git 提交 `e1a608b`。
+
+---
+
 ## v0.3.10 · 2026-12-10（修 `run_command` 的 `cwd` 被静默忽略；添加接口时可自动获取模型 ID）
 
 ### 1. `run_command` 的 `cwd` 参数一直是假的（客户实际踩到）

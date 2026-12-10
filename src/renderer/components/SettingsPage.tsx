@@ -838,6 +838,10 @@ function GeneralTab({ settings, onSaved }: { settings: Settings | null; onSaved:
   const [locale, setLoc] = useState(getLocale());
   const [port, setPort] = useState(String(settings?.automationPort ?? 4319));
   const [auto, setAuto] = useState(settings?.automationEnabled ?? false);
+  const [proxyMode, setProxyMode] = useState<'system' | 'off' | 'custom'>(settings?.proxyMode ?? 'system');
+  const [proxyUrl, setProxyUrl] = useState(settings?.proxyUrl ?? '');
+  const [idleSec, setIdleSec] = useState(String(Math.round((settings?.modelIdleTimeoutMs ?? 120_000) / 1000)));
+  const [totalMin, setTotalMin] = useState(String(Math.round((settings?.modelTotalTimeoutMs ?? 1_800_000) / 60_000)));
 
   const save = async (patch: Record<string, unknown>) => {
     try {
@@ -866,6 +870,46 @@ function GeneralTab({ settings, onSaved }: { settings: Settings | null; onSaved:
       <div className="settings-row">
         <div><div className="settings-row-title">{t('settings.automationPort')}</div></div>
         <Input size="small" style={{ width: 120 }} value={port} onChange={(e) => setPort(e.target.value)} onBlur={() => void save({ automationPort: Number(port) || 4319 })} />
+      </div>
+      <div className="settings-row">
+        <div>
+          <div className="settings-row-title">出网代理</div>
+          <div className="settings-row-desc">跟随系统代理：Clash / v2rayN 的「系统代理」模式必须靠它；本机与内网地址始终直连</div>
+        </div>
+        <Select
+          size="small"
+          style={{ width: 170 }}
+          value={proxyMode}
+          onChange={(v) => { setProxyMode(v); void save({ proxyMode: v }); }}
+          options={[
+            { value: 'system', label: '跟随系统代理' },
+            { value: 'off', label: '直连（不用代理）' },
+            { value: 'custom', label: '自定义代理' },
+          ]}
+        />
+      </div>
+      {proxyMode === 'custom' && (
+        <div className="settings-row">
+          <div>
+            <div className="settings-row-title">代理地址</div>
+            <div className="settings-row-desc">例如 http://127.0.0.1:7890</div>
+          </div>
+          <Input size="small" style={{ width: 220 }} value={proxyUrl} onChange={(e) => setProxyUrl(e.target.value)} onBlur={() => void save({ proxyUrl })} />
+        </div>
+      )}
+      <div className="settings-row">
+        <div>
+          <div className="settings-row-title">模型卡死判定</div>
+          <div className="settings-row-desc">多久没有新内容就判定卡死并中断（秒）</div>
+        </div>
+        <Input size="small" style={{ width: 100 }} value={idleSec} onChange={(e) => setIdleSec(e.target.value)} onBlur={() => void save({ modelIdleTimeoutMs: (Number(idleSec) || 120) * 1000 })} />
+      </div>
+      <div className="settings-row">
+        <div>
+          <div className="settings-row-title">模型总时长上限</div>
+          <div className="settings-row-desc">单次调用最长多久（分钟），到点中断；长文翻译靠它放宽</div>
+        </div>
+        <Input size="small" style={{ width: 100 }} value={totalMin} onChange={(e) => setTotalMin(e.target.value)} onBlur={() => void save({ modelTotalTimeoutMs: (Number(totalMin) || 30) * 60_000 })} />
       </div>
       <DataDirRow />
     </div>

@@ -503,6 +503,17 @@ export interface Settings {
   sessionSandbox?: boolean;
   /** 单条命令超时（毫秒） */
   commandTimeoutMs: number;
+  /**
+   * 出网代理：system=跟随系统代理（默认，Clash/v2rayN 的系统代理模式靠它），off=直连，
+   * custom=用 proxyUrl。本机与内网地址一律直连。
+   */
+  proxyMode?: 'system' | 'off' | 'custom';
+  /** proxyMode=custom 时的代理地址，例如 http://127.0.0.1:7890 */
+  proxyUrl?: string;
+  /** 模型调用"多久没有新内容"就判定卡死（毫秒）。默认 120000 */
+  modelIdleTimeoutMs?: number;
+  /** 模型调用总时长上限（毫秒）。默认 1800000（30 分钟） */
+  modelTotalTimeoutMs?: number;
   /** 每轮塞给模型的原始历史预算（字数）。默认 32000；长任务可调高，越大越全也越费钱 */
   contextBudgetChars: number;
   /** 本机自动化 API（仅 127.0.0.1 + 令牌）。默认关闭。 */
@@ -668,6 +679,10 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultModel: '',
   maxToolRounds: 24,
   commandTimeoutMs: 120_000,
+  proxyMode: 'system',
+  proxyUrl: '',
+  modelIdleTimeoutMs: 120_000,
+  modelTotalTimeoutMs: 1_800_000,
   /** 每轮塞给模型的原始历史预算（字数）：默认 32k，长任务可调高，越高质量越全但越费钱 */
   contextBudgetChars: 32_000,
   automationEnabled: false,

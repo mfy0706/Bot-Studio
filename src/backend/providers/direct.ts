@@ -11,6 +11,7 @@ import { authHeaders, isLocalEndpoint } from '../openaiCompat.js';
 import { githubSearch, fetchReadableText } from '../webTools.js';
 import { AGENT_DIR } from '../knowledge.js';
 import { CORE_DISCIPLINE } from '../agentRules.js';
+import { httpFetch, fetchFailureText, withModelTimeouts } from '../net.js';
 import type { Settings } from '../../shared/types.js';
 
 import type { BrowserExec } from '../browserHost.js';
@@ -175,14 +176,14 @@ export class DirectProvider implements ProviderAdapter {
       return { available: false, reason: '未配置内置 agent 的接口地址 / 模型（设置里填 OpenAI 兼容接口；本机 Ollama 这类服务不用密钥）' };
     }
     try {
-      const r = await fetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, {
+      const r = await httpFetch(`${s.directBaseUrl.replace(/\/$/, '')}/models`, {
         headers: authHeaders(s.directApiKey),
         signal: AbortSignal.timeout(8_000),
       });
       if (!r.ok) return { available: false, reason: `接口返回 HTTP ${r.status}` };
       return { available: true };
     } catch (e) {
-      return { available: false, reason: `接口连不上：${(e as Error).message}` };
+      return { available: false, reason: `接口连不上：${fetchFailureText(e)}` };
     }
   }
 
@@ -985,19 +986,23 @@ export class DirectProvider implements ProviderAdapter {
     onEvent: (e: ProviderEvent) => void,
   ) {
     let r: Response;
+    const st = this.deps.settings();
+    const t = withModelTimeouts(signal, st.modelIdleTimeoutMs ?? 120_000, st.modelTotalTimeoutMs ?? 1_800_000);
     try {
-      r = await fetch(`${ep.baseUrl}/chat/completions`, {
+      r = await httpFetch(`${ep.baseUrl}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders(ep.apiKey) },
         body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', stream: true }),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
+        signal: t.signal,
       });
     } catch (e) {
-      // fetch 自己失败（没开服务 / 地址不对 / 网络不通）：说清打的是哪个地址，别只丢一句 fetch failed
-      const reason = (e as Error).message;
+      t.dispose();
+      // 被我们自己的超时掐断的：如实说是哪条超时，不冒充"连不上"
+      if (t.signal.aborted && t.reason()) throw new Error(t.reason());
       throw new Error(
-        `连不上模型接口 ${ep.baseUrl}（${reason}）。` +
-          `如果这是本机 / 局域网的 Ollama，先确认它开着，并在 设置 → 服务商 → 本地模型 里把地址填对、点「测试」能通。`,
+        `连不上模型接口 ${ep.baseUrl}（${fetchFailureText(e)}）。` +
+          `如果这是本机 / 局域网的 Ollama，先确认它开着，并在 设置 → 服务商 → 本地模型 里把地址填对、点「测试」能通；` +
+          `如果对方是公网接口，检查是否需要走系统代理（设置 → 通用 → 网络）。`,
       );
     }
     if (!r.ok) {
@@ -1025,6 +1030,7 @@ export class DirectProvider implements ProviderAdapter {
       const reasoning = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '';
       if (reasoning) onEvent({ type: 'reasoning-delta', delta: reasoning });
       if (typeof msg?.content === 'string' && msg.content) onEvent({ type: 'text-delta', delta: msg.content });
+      t.dispose();
       return data;
     }
 
@@ -1069,8 +1075,17 @@ export class DirectProvider implements ProviderAdapter {
     };
 
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      let chunk: { done: boolean; value?: Uint8Array };
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        // 超时/中断掐断的读，说清是哪一条
+        if (t.signal.aborted && t.reason()) throw new Error(t.reason());
+        throw e;
+      }
+      t.poke(); // 有新内容 = 没卡死，重置空闲计时
+      if (chunk.done) break;
+      const value = chunk.value;
       buf += decoder.decode(value, { stream: true });
       let nl: number;
       while ((nl = buf.indexOf('\n')) >= 0) {
@@ -1079,6 +1094,7 @@ export class DirectProvider implements ProviderAdapter {
       }
     }
     if (buf.trim()) onLine(buf.trim());
+    t.dispose();
 
     const tool_calls = calls
       .filter((c) => c.function.name)

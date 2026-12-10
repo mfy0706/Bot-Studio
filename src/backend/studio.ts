@@ -33,6 +33,7 @@ import { AgentTemplates } from './templates.js';
 import { Channels } from './channels.js';
 import { Worktrees } from './worktrees.js';
 import { LearnStore } from './learn.js';
+import { configureNet, httpFetch, fetchFailureText } from './net.js';
 import { Library } from './library.js';
 import { Workflows, pipelineGraph, pipelineSpecOf } from './workflows.js';
 import { Plugins, type PipelineModule } from './plugins.js';
@@ -401,7 +402,7 @@ export class Studio {
           const messages: Array<{ role: string; content: string }> = [];
           if (system?.trim()) messages.push({ role: 'system', content: system });
           messages.push({ role: 'user', content: prompt });
-          const res = await fetch(`${s.directBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
+          const res = await httpFetch(`${s.directBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
             method: 'POST',
             signal: ac.signal,
             headers: { 'Content-Type': 'application/json', ...authHeaders(s.directApiKey) },
@@ -482,6 +483,8 @@ export class Studio {
     // 老板在设置里加的"助手文件夹"要先进 PATH，探测和启动才找得到；
     // 插件装好的工具（blender 等）也放进 PATH，助手直接敲名字就能用
     setExtraPaths([...this.settings.get().agentFolders, this.toolchain.binDir]);
+    // 出网代理按老板设置来（默认跟随系统代理，Clash/v2rayN 的系统代理模式靠它才能通）
+    configureNet({ mode: this.settings.get().proxyMode, url: this.settings.get().proxyUrl });
     // 不再自动创建"AI 头头"：老板进来自己创建助手、自己命名（模板只作起点）。
     this.#retireLegacyDefaultAgent();
     if (this.agents.list().length === 0) this.log('[启动] 还没有助手，等老板创建');
@@ -1516,7 +1519,7 @@ export class Studio {
         const apiKey = asString(p.apiKey, 300).trim();
         if (!/^https?:\/\//i.test(baseUrl)) throw new Error('接口地址要以 http:// 或 https:// 开头');
         try {
-          const r = await fetch(`${baseUrl}/models`, {
+          const r = await httpFetch(`${baseUrl}/models`, {
             headers: authHeaders(apiKey),
             signal: AbortSignal.timeout(10_000),
           });
@@ -1529,7 +1532,7 @@ export class Studio {
           if (!models.length) return { ok: false, error: '能连上，但这个地址没返回任何模型' };
           return { ok: true, models };
         } catch (e) {
-          return { ok: false, error: `连不上：${(e as Error).message.slice(0, 160)}` };
+          return { ok: false, error: `连不上：${fetchFailureText(e).slice(0, 200)}` };
         }
       }
       case 'providers.testModel': {
@@ -1563,14 +1566,14 @@ export class Studio {
         const started = Date.now();
         let r: Response;
         try {
-          r = await fetch(`${baseUrl}/chat/completions`, {
+          r = await httpFetch(`${baseUrl}/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey) },
             body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 8, stream: false }),
             signal: AbortSignal.timeout(30_000),
           });
         } catch (e) {
-          return { ok: false, error: `连不上 ${baseUrl}（${(e as Error).message}）。确认服务开着、地址对不对（Ollama 一般以 /v1 结尾）。` };
+          return { ok: false, error: `连不上 ${baseUrl}（${fetchFailureText(e)}）。确认服务开着、地址对不对（Ollama 一般以 /v1 结尾）。` };
         }
         const latencyMs = Date.now() - started;
         if (!r.ok) {
@@ -1631,7 +1634,7 @@ export class Studio {
         const baseUrl = (p?.baseUrl || s.directBaseUrl || '').replace(/\/$/, '');
         const apiKey = p?.apiKey || s.directApiKey;
         if (!baseUrl) throw new Error('这条接口还没填地址');
-        const r = await fetch(`${baseUrl}/models`, { headers: authHeaders(apiKey), signal: AbortSignal.timeout(15_000) });
+        const r = await httpFetch(`${baseUrl}/models`, { headers: authHeaders(apiKey), signal: AbortSignal.timeout(15_000) });
         if (!r.ok) throw new Error(`接口返回 HTTP ${r.status}`);
         const j = (await r.json()) as { data?: Array<{ id?: string }> };
         return (j.data ?? []).map((m) => String(m.id ?? '')).filter(Boolean);
@@ -1685,6 +1688,8 @@ export class Studio {
       case 'settings.set': {
         const before = this.settings.get();
         const next = this.settings.set((args[0] ?? {}) as Record<string, unknown>);
+        // 代理设置改了立刻生效：后面所有出网请求都按新的走
+        configureNet({ mode: next.proxyMode, url: next.proxyUrl });
         setExtraPaths([...next.agentFolders, this.toolchain.binDir]);
         if (next.automationPort !== before.automationPort) this.#writeBrowserMcpConfig();
         if (String(before.enabledPlugins) !== String(next.enabledPlugins)) {

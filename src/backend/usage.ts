@@ -4,6 +4,7 @@
 import type { AgentUsageRow, DayUsageRow, ModelQuotaView, ModelUsageRow, Settings, UsageBucket, UsageOverview } from '../shared/types.js';
 import type { Db } from './db.js';
 import { newId } from '../shared/utils.js';
+import { httpFetch } from './net.js';
 
 /** 真的会回报 token 的驱动（其它 CLI 只有纯文本输出，拿不到用量） */
 export const REPORTING_PROVIDERS = ['direct', 'claude-cli', 'codex-app-server', 'opencode', 'workbuddy', 'qwenwork'];
@@ -189,7 +190,7 @@ async function queryOfficialBalance(baseUrl: string, apiKey: string): Promise<Of
     return Number.isFinite(n) ? n : undefined;
   };
   const get = async (url: string): Promise<{ ok: boolean; status: number; json?: Record<string, unknown> }> => {
-    const r = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(8_000) });
+    const r = await httpFetch(url, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(8_000) });
     if (!r.ok) return { ok: false, status: r.status };
     try {
       return { ok: true, status: r.status, json: (await r.json()) as Record<string, unknown> };

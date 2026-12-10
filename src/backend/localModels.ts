@@ -1,6 +1,7 @@
 // 本机模型服务探测：Ollama(11434) / LM Studio(1234) + 老板自己填的地址。
 // 只发 GET /v1/models，连不上就如实写连不上，不猜。
 import type { LocalModelServer } from '../shared/types.js';
+import { httpFetch } from './net.js';
 
 const DEFAULTS: Array<{ kind: LocalModelServer['kind']; url: string }> = [
   { kind: 'ollama', url: 'http://127.0.0.1:11434/v1' },
@@ -9,7 +10,7 @@ const DEFAULTS: Array<{ kind: LocalModelServer['kind']; url: string }> = [
 
 async function probe(url: string): Promise<{ models: string[]; error?: string }> {
   try {
-    const r = await fetch(`${url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(1_500) });
+    const r = await httpFetch(`${url.replace(/\/$/, '')}/models`, { signal: AbortSignal.timeout(1_500) });
     if (!r.ok) return { models: [], error: `HTTP ${r.status}` };
     const j = (await r.json()) as { data?: Array<{ id?: string }> };
     return { models: (j.data ?? []).map((m) => String(m.id ?? '')).filter(Boolean) };
