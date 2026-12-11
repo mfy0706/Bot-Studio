@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, memo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntApp, Button, Dropdown, Empty, Image, Input, Tooltip } from 'antd';
 import {
   SendOutlined, StopOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined,
@@ -482,8 +482,7 @@ function AgentMessage({ agent, it, streaming }: { agent: AgentView; it: ChatItem
 /** 回合块（Trae 式）：执行中头部显示「正在思考 <实时尾巴>」或「正在执行…」，完成后只剩「⏱ 任务耗时 Xm Ys」；
  *  时间线按时间顺序交织：思考行 / 正文段落 / 工具分组 / 待办行，正式回答平铺在最后。
  *  执行中自动展开（能看到实时进度），跑完自动收起成一行耗时；点头部可手动开合。 */
-// memo：回合块/时间线行在输入框打字时 props 不变，直接跳过渲染（配合 Markdown 的 memo 消除打字卡顿）
-const TurnBlock = memo(function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatItem[]; final?: ChatItem; live: boolean }) {
+function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatItem[]; final?: ChatItem; live: boolean }) {
   const t = useT();
   const [manual, setManual] = useState<boolean | null>(null);
   const open = manual ?? live;
@@ -531,11 +530,11 @@ const TurnBlock = memo(function TurnBlock({ agent, rows, final, live }: { agent:
       {final && <AgentMessage agent={agent} it={final} streaming={live && Boolean(final)} />}
     </div>
   );
-});
+}
 
 /** 时间线里的一步（思考 / 工具调用）：摘要行 + › 箭头，点开看详细内容。
  *  思考：完成=「思考过程 ›」，执行中=「正在思考 <实时尾巴>」；工具：摘要 + 类型图标。 */
-const TlRow = memo(function TlRow({ item, live }: { item: ChatItem; live: boolean }) {
+function TlRow({ item, live }: { item: ChatItem; live: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const think = item.kind === 'thinking';
@@ -563,7 +562,7 @@ const TlRow = memo(function TlRow({ item, live }: { item: ChatItem; live: boolea
       )}
     </div>
   );
-});
+}
 
 /** 工具类型图标（Trae 式：搜索🔍/读取📄/命令💻…按类型给图标），失败显示红 ✕ */
 function ToolIcon({ name, ok, running }: { name: string; ok?: boolean; running?: boolean }) {
