@@ -5,6 +5,14 @@
 
 ---
 
+## INC-2026-12-11-01 · Mac 构建上传失败：release not found（tag 输入默认值过期）
+
+- **现象**：v0.3.21 的 build-mac 构建成功但「Upload to release」步失败，日志显示 `uploading mac artifacts to v0.2.6` → `release not found`；rerun-failed-jobs 重试也必然失败。
+- **根因**：[build-mac.yml](../.github/workflows/build-mac.yml) 的 `workflow_dispatch` 输入 `tag` 的默认值写死为 `'v0.2.6'`（老版本遗留）。重新触发时未显式传 inputs，GitHub 落到过期默认值，去找 v0.2.6 的 Release（已删）。且 rerun 复用原始 run 的输入，重试无意义。
+- **修复**：重新 dispatch 时显式传 `{"ref":"v0.3.21","inputs":{"tag":"v0.3.21"}}`，构建+上传全流程成功，8 件资产齐全。
+- **验证**：run 48705929180 成功；Release v0.3.21 资产 API 核对 8 件（Windows 3 + mac 5）。
+- **回滚点**：无（仅发布流程操作）。遗留：workflow 默认值仍是 v0.2.6，发版触发时必须显式传 tag。
+
 ## INC-2026-12-07-04 · 客户端市场地址默认空，别的用户看不到市场
 
 - **现象**：老板说"只有我自己能用，别的用户怎么办"。
