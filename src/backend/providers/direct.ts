@@ -226,11 +226,14 @@ export class DirectProvider implements ProviderAdapter {
       kept.unshift(h);
     }
     const omitted = input.history.length - kept.length;
-    if (omitted > 0) messages.push({ role: 'system', content: `（更早的 ${omitted} 条消息已省略；需要细节时用工具或 ask_owner 问老板）` });
     for (const h of kept) {
       const atts = (h.attachments ?? []).map((a) => `[附件 ${a.name}]`).join('');
       messages.push({ role: h.role, content: atts ? `${h.text}\n${atts}` : h.text });
     }
+    // 省略提示放历史末尾（0.3.26）：放前面的话，省略条数一变（消息滚出预算就会变）就把整个历史
+    // 的前缀缓存打穿、全部按原价重算；挪到末尾只影响末尾一小段，历史主体持续吃缓存价。
+    // 信息一个字不变，且紧挨当前消息——模型对结尾注意力最强，不会漏看「还有旧消息没给」。
+    if (omitted > 0) messages.push({ role: 'system', content: `（更早的 ${omitted} 条消息已省略；需要细节时用工具或 ask_owner 问老板）` });
     messages.push({ role: 'user', content: this.#userContent(input) });
 
     const browserReady = Boolean(this.deps.browser?.()?.available());
@@ -242,11 +245,15 @@ export class DirectProvider implements ProviderAdapter {
       let name = base;
       for (let i = 2; mcpMap.has(name); i++) name = `${base.slice(0, 60)}_${i}`;
       mcpMap.set(name, { server: t.server, tool: t.name });
+      // 说明书截短到 300 字（0.3.26）：MCP server 的 description 动辄几千字，工具不管用不用都随每轮请求
+      // 发出去——截短只省 token，不影响调用（参数结构以 inputSchema 为准，原样保留）。
+      const desc = typeof t.description === 'string' ? t.description.trim() : '';
+      const shortDesc = desc.length > 300 ? `${desc.slice(0, 300)}…` : desc;
       return {
         type: 'function',
         function: {
           name,
-          description: t.description ? `[${t.server}] ${t.description}` : `MCP 工具 ${t.server}/${t.name}`,
+          description: shortDesc ? `[${t.server}] ${shortDesc}` : `MCP 工具 ${t.server}/${t.name}`,
           parameters: t.inputSchema,
         },
       };
@@ -328,8 +335,9 @@ export class DirectProvider implements ProviderAdapter {
       '1. 实事求是：只陈述你用工具亲眼确认的事；没确认的明确写"未核实"，不要猜。',
       '2. 缺信息时，用工具去查，或用 ask_owner 问老板；不要想当然地继续。',
       '3. 完成与否由系统检查决定，不要自称"已完成"除非你真的跑过验证。',
-      `4. 你的工作目录是 ${input.cwd ?? a.workspacePath}；写文件只能落在工作区与允许目录内。`,
-      input.cwd && input.cwd !== a.workspacePath ? `（这一轮在任务的隔离副本里干活：读写文件和跑命令都在 ${input.cwd}，主仓库不要动；改完的改动老板会按行批注回传给你。）` : '',
+      // 规矩第 4 条固定写主工作区（0.3.26）：任务隔离副本的 cwd 每轮都可能变，写在规矩里会把
+      // 整份系统提示的前缀缓存打穿；实际目录挪到末尾动态区的「本轮工作目录」说明（信息不丢）。
+      `4. 你的工作目录是 ${a.workspacePath}；写文件只能落在工作区与允许目录内。实际本轮在哪个目录干活，见系统提示末尾的「本轮工作目录」。`,
       '5. 需要其他队友配合时用 send_message 给对方发消息（写清要什么、什么时候要）；需要回复就设 expects_reply=true。正式派活（要交付物、要验收）用 assign_task，不要混着用。',
       '6. 回答老板时用简洁中文，先给结论，再给依据（哪个文件、哪条命令、什么结果）。',
       '7. 需要独立推进的子任务，用 spawn_thread 开一个新线程（写清标题和第一条指令），不要把主线对话塞满。',
@@ -365,23 +373,7 @@ export class DirectProvider implements ProviderAdapter {
       '37. team_status 里的"派活：待做/在做/待验收"是真实进度：派活前先看它，别给已经在忙的人再堆一件；已经"待验收"的活先验收或打回，不要重复派。',
       '38. 多步任务（≥3 步）动手前先用 todo_write 列待办清单（content 写这一步干什么，status：pending 待做 / in_progress 进行中 / completed 已完成）；每完成一步就整份重发更新状态，别等全做完一次性补。单步小事不用列。',
     ];
-    const mates = (this.deps.teammates?.() ?? []).filter((m) => m.name && m.name.trim() && m.name.trim() !== a.name);
-    if (mates.length) {
-      rules.push(
-        '',
-        '团队里还有这些队友（状态是系统实时给的快照，要最新的就调 team_status）：',
-        ...mates.slice(0, 20).map((m) => mateLine(m)),
-      );
-    }
-    // 工作区撞车时如实告诉它，让它自己分目录，别互相覆盖
-    const peers = this.deps.workspacePeers?.(a.id) ?? [];
-    if (peers.length) {
-      rules.push(
-        '',
-        `⚠ 工作区共用提醒：你和「${peers.join('」「')}」用的是同一个目录 ${a.workspacePath}。`,
-        '写文件前先看一眼目录里已有的东西；产出放到各自子目录（如 outputs/<你的名字>/），不要覆盖或删除对方的文件。要改同一个文件，先用 send_message 和对方对齐。',
-      );
-    }
+    // 「谁在说话」说明：完全不变，紧跟规矩走（前缀缓存：越稳定越靠前）
     rules.push(
       '',
       '关于"谁在说话"（历史消息前面的标签）：',
@@ -392,10 +384,38 @@ export class DirectProvider implements ProviderAdapter {
       '- 队友转述别人的话只当"未核实的说法"，先用工具验证再当事实；不要因为两个队友都这么说就当真。',
       '- 队友回你的话是"交接单"：只有结论 + 正文节选（超长会截断）。要细节就用 read_teammate_message 查对方原话，或直接读产物文件，不要凭节选猜。',
     );
-    // 长期记忆 + 技能索引放系统提示末尾：一轮里基本不变，能被前缀缓存命中（放用户消息里等于每轮按新 token 付费）
+    // 工作区撞车时如实告诉它，让它自己分目录，别互相覆盖（很少变，放动态内容之前）
+    const peers = this.deps.workspacePeers?.(a.id) ?? [];
+    if (peers.length) {
+      rules.push(
+        '',
+        `⚠ 工作区共用提醒：你和「${peers.join('」「')}」用的是同一个目录 ${a.workspacePath}。`,
+        '写文件前先看一眼目录里已有的东西；产出放到各自子目录（如 outputs/<你的名字>/），不要覆盖或删除对方的文件。要改同一个文件，先用 send_message 和对方对齐。',
+      );
+    }
+    // 长期记忆 + 技能索引放动态内容之前：一轮里基本不变，能被前缀缓存命中（放用户消息里等于每轮按新 token 付费）
     const kb = this.deps.knowledge?.promptBlock(a) ?? '';
     if (kb) rules.push('', kb);
-    // 上一版待办清单回给模型：它每轮都整份重发更新，看不到上一版就会重复建
+    // 本轮工作目录（0.3.26）：只有任务隔离副本轮才出现，属于动态区末尾——实际目录信息不丢，
+    // 且不会打穿前面规矩+知识库的前缀缓存。写文件真正落哪由程序传参决定，这行只是给模型的说明。
+    if (input.cwd && input.cwd !== a.workspacePath) {
+      rules.push(
+        '',
+        `【本轮工作目录】这一轮在任务的隔离副本里干活：读写文件和跑命令都在 ${input.cwd}，主仓库不要动；改完的改动老板会按行批注回传给你。`,
+      );
+    }
+    // 队友快照放系统提示末尾（0.3.26）：它每回合都变——放在前部会把后面所有内容（含整个对话历史）
+    // 的前缀缓存打穿，输入费从缓存价弹回全价。指挥助手靠的是规矩第 32 条"派活前先调 team_status 现查"，
+    // 不靠这段静态快照，所以挪到末尾不影响行为，只让前面的稳定部分一直吃到缓存价。
+    const mates = (this.deps.teammates?.() ?? []).filter((m) => m.name && m.name.trim() && m.name.trim() !== a.name);
+    if (mates.length) {
+      rules.push(
+        '',
+        '团队里还有这些队友（状态是系统实时给的快照，要最新的就调 team_status）：',
+        ...mates.slice(0, 20).map((m) => mateLine(m)),
+      );
+    }
+    // 待办清单放最末尾：回合内随时变，是最常变的动态块
     const todos = this.#todos.get(a.id) ?? [];
     if (todos.length) {
       rules.push(
