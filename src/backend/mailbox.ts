@@ -298,6 +298,19 @@ export class MailboxStore {
     return true;
   }
 
+  /** 全停/单停：取走并取消这个助手所有排队消息。返回快照（谁发的、说了什么），供停摆清单与「未执行」提示。 */
+  takeQueuedSnapshot(agentId: string): Array<{ deliveryId: string; senderKind: string; senderAgentId?: string; text: string }> {
+    const queued = this.listDeliveries(agentId, ['queued']);
+    const out: Array<{ deliveryId: string; senderKind: string; senderAgentId?: string; text: string }> = [];
+    for (const d of queued) {
+      const m = this.getMessage(d.messageId);
+      out.push({ deliveryId: d.id, senderKind: m?.author ?? 'user', senderAgentId: m?.senderAgentId, text: m?.text ?? '' });
+      this.setStatus(d.id, 'cancelled');
+    }
+    if (out.length) this.#changed(agentId);
+    return out;
+  }
+
   reorder(agentId: string, orderedIds: string[]) {
     this.db.transact(() => {
       orderedIds.forEach((id, i) => this.db.run('UPDATE deliveries SET position = ? WHERE id = ? AND agent_id = ? AND status = ?', i + 1, id, agentId, 'queued'));
@@ -307,15 +320,27 @@ export class MailboxStore {
   }
 
   // 崩溃恢复：进程里没有活跃回合、但库里还是 starting/running 的投递，结算为 interrupted。
-  recoverInterrupted(liveDeliveryIds: Set<string>): number {
+  // 台账补漏：turns 表遗留的 running 行也要一并标中断——0.3.28 前只清投递不清回合，
+  // 老板库里攒了一堆"永远 running"的僵尸回合（D:\mybot\BotStudio-data 实锤）。
+  recoverInterrupted(liveDeliveryIds: Set<string>): { deliveries: number; turns: number } {
     const rows = this.db.all<{ id: string; agent_id: string }>(`SELECT id, agent_id FROM deliveries WHERE status IN ('starting','running')`);
-    let n = 0;
+    let deliveries = 0;
     for (const d of rows) {
       if (liveDeliveryIds.has(d.id)) continue;
       this.setStatus(d.id, 'interrupted', { error: '应用重启时这一轮被打断' });
-      n += 1;
+      deliveries += 1;
     }
-    return n;
+    const turns = this.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM turns WHERE status IN ('running','starting')")?.n ?? 0;
+    if (turns > 0) {
+      this.db.transact(() => {
+        this.db.run(
+          `UPDATE turns SET status = 'interrupted', ended_at = COALESCE(ended_at, ?), error = COALESCE(error, ?) WHERE status IN ('running','starting')`,
+          now(),
+          '应用重启，遗留回合自动标记为中断',
+        );
+      });
+    }
+    return { deliveries, turns };
   }
 
   forgetOldIdempotency(hours = 24) {

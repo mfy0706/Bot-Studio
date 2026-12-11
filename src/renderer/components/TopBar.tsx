@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { App as AntApp, Avatar, Dropdown, Modal, Select } from 'antd';
-import { FolderOpenOutlined, RobotOutlined, UserOutlined } from '@ant-design/icons';
+import { FolderOpenOutlined, RobotOutlined, StopOutlined, UserOutlined } from '@ant-design/icons';
 import type { ProfileInfo } from '@shared/types';
 import { api, errorText } from '../api';
 import { useT } from '../i18n';
@@ -11,6 +11,7 @@ interface Props {
   locale: 'zh-CN' | 'en';
   onLocale: (l: 'zh-CN' | 'en') => void;
   version: string;
+  agents: Array<{ id: string; name: string }>;
 }
 
 const fmtBytes = (n: number): string => {
@@ -22,11 +23,14 @@ const fmtBytes = (n: number): string => {
   return `${v.toFixed(i === 0 ? 0 : 1)} ${u[i]}`;
 };
 
-export function TopBar({ locale, onLocale, version }: Props) {
+export function TopBar({ locale, onLocale, version, agents }: Props) {
   const t = useT();
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const [profile, setProfile] = useState<ProfileInfo | null>(null);
   const [open, setOpen] = useState(false);
+  const [stopAllOpen, setStopAllOpen] = useState(false);
+  const [stopMain, setStopMain] = useState('');
+  const [stopping, setStopping] = useState(false);
 
   const load = async () => {
     try {
@@ -40,6 +44,30 @@ export function TopBar({ locale, onLocale, version }: Props) {
     void load();
     // 只在打开个人中心时刷新，不轮询
   }, []);
+
+  const openStopAll = () => {
+    if (!agents.length) {
+      message.warning(t('top.stopAllNoAgents'));
+      return;
+    }
+    const saved = localStorage.getItem('bs.stopAllMain');
+    setStopMain(saved && agents.some((a) => a.id === saved) ? saved : agents[0]!.id);
+    setStopAllOpen(true);
+  };
+
+  const doStopAll = async () => {
+    setStopping(true);
+    try {
+      const r = await api.call<{ interrupted: number; cancelled: number }>('chat.stopAll', { mainAgentId: stopMain });
+      localStorage.setItem('bs.stopAllMain', stopMain);
+      message.success(t('top.stopAllDone', { n: r?.interrupted ?? 0, m: r?.cancelled ?? 0 }));
+      setStopAllOpen(false);
+    } catch (e) {
+      message.error(errorText(e));
+    } finally {
+      setStopping(false);
+    }
+  };
 
   const openProfile = () => {
     void load();
@@ -55,6 +83,9 @@ export function TopBar({ locale, onLocale, version }: Props) {
     <header className="topbar">
       <div className="logo"><span className="logo-badge"><RobotOutlined /></span>Bot Studio</div>
       <div className="topbar-right">
+        <button className="stopall-btn" onClick={openStopAll} title={t('top.stopAllDesc')}>
+          <StopOutlined /> {t('top.stopAll')}
+        </button>
         <span className="pill">{t('top.local')} · v{version}</span>
         <Select
           size="small"
@@ -83,6 +114,29 @@ export function TopBar({ locale, onLocale, version }: Props) {
           </button>
         </Dropdown>
       </div>
+
+      <Modal
+        open={stopAllOpen}
+        title={<span><StopOutlined /> {t('top.stopAll')}</span>}
+        okText={t('top.stopAllOk')}
+        cancelText={t('top.stopAllCancel')}
+        okButtonProps={{ danger: true, loading: stopping }}
+        onOk={() => void doStopAll()}
+        onCancel={() => setStopAllOpen(false)}
+        width={520}
+      >
+        <p className="field-hint">{t('top.stopAllDesc')}</p>
+        <div className="stopall-main-row">
+          <span>{t('top.stopAllMain')}</span>
+          <Select
+            style={{ width: 240 }}
+            value={stopMain}
+            onChange={setStopMain}
+            options={agents.map((a) => ({ value: a.id, label: a.name }))}
+          />
+        </div>
+        <p className="field-hint">{t('top.stopAllHint')}</p>
+      </Modal>
 
       <Modal open={open} onCancel={() => setOpen(false)} footer={null} width={520} title={t('profile.title')}>
         {profile ? (

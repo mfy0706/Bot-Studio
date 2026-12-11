@@ -106,8 +106,8 @@ export class Runtime {
     return new Set([...this.active.values()].map((a) => a.deliveryId));
   }
 
-  /** 启动：只把上次没结算的投递标为 interrupted；不自动开跑，等老板发话（arm） */
-  start(): number {
+  /** 启动：把上次没结算的投递和回合标为 interrupted；不自动开跑，等老板发话（arm） */
+  start(): { deliveries: number; turns: number } {
     return this.deps.mailbox.recoverInterrupted(this.liveDeliveryIds());
   }
 
@@ -173,6 +173,71 @@ export class Runtime {
     this.deps.providers[this.deps.agents.require(agentId).provider]?.interrupt?.(a.threadId);
     this.deps.attention.cancelAgent(agentId, `被${reason}`);
     return true;
+  }
+
+  /** 单停：中断在跑回合 + 取消排队消息，未执行的原样列在聊天里（不丢，想跑哪条老板重发） */
+  stopOne(agentId: string, reason: string): { interrupted: boolean; cancelled: number } {
+    // 先取走队列再中断：中断结算完会 kick()，队列已空就不会把排队的消息又拉起来跑
+    const queued = this.deps.mailbox.takeQueuedSnapshot(agentId);
+    if (queued.length) {
+      const noteId = newId('msg');
+      const list = queued.map((q, i) => `${i + 1}. ${q.text.slice(0, 160)}`).join('\n');
+      const text = `⏹ ${reason}。有 ${queued.length} 条排队的消息没有执行，原文如下（想跑哪条请重新发送）：\n${list}`;
+      this.deps.mailbox.recordMessage({ id: noteId, agentId, author: 'automation', text });
+      this.pushChat(agentId, { id: noteId, kind: 'message', author: 'automation', text, at: now() });
+    }
+    const interrupted = this.interrupt(agentId, reason);
+    this.#emitAgents();
+    return { interrupted, cancelled: queued.length };
+  }
+
+  /** 停摆清单里「谁发的」称呼 */
+  #senderLabel(senderKind: string, senderAgentId?: string): string {
+    if (senderKind === 'user') return '老板';
+    if (senderKind === 'automation') return '自动化任务';
+    if (senderKind === 'agent') return `队友 ${this.deps.agents.get(senderAgentId ?? '')?.name ?? senderAgentId ?? '?'}`;
+    return senderKind;
+  }
+
+  /**
+   * 全停：所有人中断 + 队列清空，未完成的打包成「停摆清单」落库给主助手。
+   * 清单用 recordMessage（不进队列）——主助手下一轮能从历史看到它，但不会立刻触发复工；
+   * 清单末尾写明「等老板的新指示」，防止它自作主张把活全派回去（全停就白按了）。
+   */
+  stopAll(mainAgentId: string): { interrupted: number; cancelled: number } {
+    const main = this.deps.agents.get(mainAgentId);
+    if (!main) throw new Error(`找不到主助手：${mainAgentId}`);
+    const mainThreadId = this.deps.agents.listThreads(mainAgentId)[0]?.id;
+    const lines: string[] = [];
+    let interruptedN = 0;
+    let cancelledN = 0;
+    for (const ag of this.deps.agents.list()) {
+      const queued = this.deps.mailbox.takeQueuedSnapshot(ag.id);
+      cancelledN += queued.length;
+      const running = this.isRunning(ag.id);
+      if (running) {
+        this.interrupt(ag.id, '老板执行了「全部停止」');
+        interruptedN += 1;
+      }
+      if (!queued.length && !running) continue;
+      const label = ag.id === mainAgentId ? `${ag.name}（你）` : ag.name;
+      const state = running ? '正在跑的回合已中断（半截回答已保存）' : '空闲';
+      const list = queued.length
+        ? queued.map((q, i) => `  ${i + 1}. [${this.#senderLabel(q.senderKind, q.senderAgentId)}] ${q.text.slice(0, 160)}`).join('\n')
+        : '  （没有排队消息）';
+      lines.push(`- [${label}] ${state}；未执行队列 ${queued.length} 条：\n${list}`);
+    }
+    const text = [
+      '⏹ 老板执行了「全部停止」，所有助手已停下。停摆清单：',
+      ...lines,
+      '',
+      '注意：先不要自行复工，也不要重新派活——等老板的新指示。收到新指示后，按上面的断点和未执行队列重新调整再下发，新指令要写明「此条取代之前那条」。',
+    ].join('\n');
+    const noteId = newId('msg');
+    this.deps.mailbox.recordMessage({ id: noteId, agentId: mainAgentId, threadId: mainThreadId, author: 'automation', text });
+    this.pushChat(mainAgentId, { id: noteId, kind: 'message', author: 'automation', text, at: now() });
+    this.#emitAgents();
+    return { interrupted: interruptedN, cancelled: cancelledN };
   }
 
   // 老板（界面）或本地脚本回答挂起事项

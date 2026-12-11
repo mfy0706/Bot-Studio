@@ -534,7 +534,7 @@ function AppShell() {
 
   return (
     <div className="app">
-      <TopBar locale={getLocale()} onLocale={(l) => { setLocale(l); void api.call('settings.set', { locale: l }).catch(err); }} version={VERSION} />
+      <TopBar locale={getLocale()} onLocale={(l) => { setLocale(l); void api.call('settings.set', { locale: l }).catch(err); }} version={VERSION} agents={agents.map((a) => ({ id: a.id, name: a.name }))} />
           <div className={`body ${showPanel ? 'with-panel' : ''} ${compactLeft ? 'compact-left' : ''}`}>
             <ConversationList
               compact={compactLeft}

@@ -491,7 +491,8 @@ export class Studio {
     const prunedTasks = this.channels.prune();
     if (prunedTasks) this.log(`[清理] 有 ${prunedTasks} 个任务组的成员已被删除，已剔除幽灵成员/空任务`);
     const recovered = this.runtime.start();
-    if (recovered) this.log(`[恢复] 上次有 ${recovered} 条未完成投递，已标为 interrupted`);
+    if (recovered.deliveries) this.log(`[恢复] 上次有 ${recovered.deliveries} 条未完成投递，已标为 interrupted`);
+    if (recovered.turns) this.log(`[恢复] 上次遗留 ${recovered.turns} 个 running 回合，已标为「已中断」`);
     const scheduled = this.routines.start();
     if (scheduled) this.log(`[定时] 已挂上 ${scheduled} 个定时任务`);
     await this.automation.sync();
@@ -1455,7 +1456,13 @@ export class Studio {
       }
       case 'chat.interrupt': {
         const id = asString(args[0], 200);
-        return { interrupted: this.runtime.interrupt(id, '老板按停') };
+        const r = this.runtime.stopOne(id, '老板按停');
+        return { interrupted: r.interrupted, cancelled: r.cancelled };
+      }
+      case 'chat.stopAll': {
+        const a = (args[0] ?? {}) as Record<string, unknown>;
+        const mainId = asString(a.mainAgentId, 200);
+        return this.runtime.stopAll(mainId);
       }
       case 'terminal.run': {
         const id = asString(args[0], 200);

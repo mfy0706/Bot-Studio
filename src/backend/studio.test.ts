@@ -363,6 +363,15 @@ test('崩溃恢复：库里残留的 running 投递重启后标为 interrupted',
   const agent = (await s1.handle('agents.create', [{ name: '恢复测试助手' }])) as { id: string };
   const r = s1.mailbox.enqueue({ sender: { kind: 'user' }, recipientAgentIds: [agent.id], text: 'x' });
   s1.mailbox.setStatus(r.deliveries[0].id, 'running');
+  // 同时留一个 running 回合：投递清了，turns 台账也要清（0.3.28 修的僵尸回合）
+  const th = (await s1.handle('threads.create', [agent.id])) as { id: string };
+  s1.db.run(
+    `INSERT INTO turns (id, thread_id, agent_id, delivery_id, status, started_at) VALUES ('turn-zombie', ?, ?, ?, 'running', ?)`,
+    th.id,
+    agent.id,
+    r.deliveries[0].id,
+    new Date().toISOString(),
+  );
   s1.db.close(); // 模拟崩溃：不经过 shutdown
   const s2 = new Studio({ dataDir, legacyBotRoot });
   t.after(async () => {
@@ -373,6 +382,42 @@ test('崩溃恢复：库里残留的 running 投递重启后标为 interrupted',
   const d = s2.mailbox.listDeliveries(agent.id)[0];
   assert.equal(d.status, 'interrupted');
   assert.match(d.error ?? '', /重启/);
+  const turn = s2.db.get<{ status: string; error: string }>("SELECT status, error FROM turns WHERE id = 'turn-zombie'");
+  assert.equal(turn!.status, 'interrupted', '遗留的 running 回合应被标为中断');
+  assert.match(turn!.error ?? '', /重启|中断/);
+});
+
+test('全部停止：队列清空取消、停摆清单落给主助手（不进队列、不触发复工）', async (t) => {
+  const { studio } = await makeStudio(t, { HOLD: [() => ({ content: '收到' })], MAINUNIT: [() => ({ content: '收到' })] });
+  const main = (await studio.handle('agents.create', [{ name: '主助手', instructions: '你是「MAINUNIT」，负责统筹。' }])) as { id: string };
+  const mate = (await studio.handle('agents.create', [{ name: '程序员', instructions: '你是「HOLD」，负责实现。' }])) as { id: string };
+  // 队列都按住（暂停），消息只入队不开跑
+  studio.mailbox.setPaused(mate.id, true);
+  studio.mailbox.setPaused(main.id, true);
+  await studio.handle('chat.send', [{ recipientAgentIds: [mate.id], text: '修登录 bug' }]);
+  await studio.handle('chat.send', [{ recipientAgentIds: [mate.id], text: '部署测试环境' }]);
+  await studio.handle('chat.send', [{ recipientAgentIds: [main.id], text: '准备复盘' }]);
+  assert.equal(studio.mailbox.listDeliveries(mate.id, ['queued']).length, 2, '队友应有 2 条排队');
+
+  const r = (await studio.handle('chat.stopAll', [{ mainAgentId: main.id }])) as { interrupted: number; cancelled: number };
+  assert.equal(r.cancelled, 3, '三条排队消息全部取消');
+  assert.equal(studio.mailbox.listDeliveries(mate.id, ['queued']).length, 0, '队友队列清空');
+  assert.equal(studio.mailbox.listDeliveries(main.id, ['queued']).length, 0, '主助手队列也清空');
+
+  // 停摆清单：落库给主助手（不进队列），点名队友、带未执行原文、写明等老板指示
+  const note = studio.mailbox.listMessages(main.id, 50).find((m) => m.text.startsWith('⏹ 老板执行了「全部停止」'));
+  assert.ok(note, '主助手应收到停摆清单');
+  assert.match(note!.text, /程序员/, '清单点名队友');
+  assert.match(note!.text, /修登录 bug/, '清单带未执行消息原文');
+  assert.match(note!.text, /不要自行复工/, '清单要求等老板新指示');
+  assert.equal(note!.author, 'automation', '清单走 automation 通道（下一轮进主助手上下文）');
+
+  // 放行队列后也不该有新回合开跑：清单只是落库消息，队列已清空
+  studio.mailbox.setPaused(mate.id, false);
+  studio.mailbox.setPaused(main.id, false);
+  await new Promise((res) => setTimeout(res, 400));
+  const states = [...studio.mailbox.listDeliveries(mate.id), ...studio.mailbox.listDeliveries(main.id)].map((d) => d.status);
+  assert.ok(states.every((s) => ['cancelled', 'completed', 'failed', 'interrupted'].includes(s)), `不应有新回合开跑：${states.join(',')}`);
 });
 
 test('队友互回只带"交接单"（结论+节选），细节能用 read_teammate_message 补回来', async (t) => {

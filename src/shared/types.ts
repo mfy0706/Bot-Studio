@@ -805,6 +805,7 @@ export const API_METHODS = [
   'chat.items',
   'chat.send',
   'chat.interrupt',
+  'chat.stopAll',
   'terminal.run',
   'queue.list',
   'queue.cancel',
