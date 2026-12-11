@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntApp, Dropdown, Empty, Image, Input, Tooltip } from 'antd';
+import { useEffect, useMemo, useRef, useState, memo } from 'react';
+import { App as AntApp, Button, Dropdown, Empty, Image, Input, Tooltip } from 'antd';
 import {
   SendOutlined, StopOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined,
   LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined, CopyOutlined, CheckCircleFilled, BulbOutlined,
@@ -103,6 +103,8 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [dragging, setDragging] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  /** 新手「下一步建议」卡片：每个用户只出现一次（点过/跳过就不再来） */
+  const [guideOpen, setGuideOpen] = useState(() => !localStorage.getItem('bs.nextGuideDone'));
   /** 输入框附件的图片预览（点缩略图放大） */
   const [preview, setPreview] = useState<string | null>(null);
   const { message: toast } = AntApp.useApp();
@@ -296,8 +298,8 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
         <span className="sub">· {agent.title || accessLabel(agent.access)}</span>
         <Tooltip title={t('app.newThread')}><button className="icon-btn" style={{ width: 26, height: 26 }} onClick={onNewThread}><PlusOutlined /></button></Tooltip>
         <div className="right">
-          <Tooltip title={t('plugins.joinTitle')}>
-            <button className="icon-btn" onClick={() => setPluginsOpen(true)}><AppstoreAddOutlined /></button>
+          <Tooltip title={t('plugins.joinBtnHelp')}>
+            <button className="plugin-join-btn" onClick={() => setPluginsOpen(true)}><AppstoreAddOutlined />{t('plugins.joinTitle')}</button>
           </Tooltip>
           <Dropdown menu={accessMenu} trigger={['click']} placement="bottomRight">
             <button className="access-btn" title={t('agent.access')}>
@@ -316,7 +318,22 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
           setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
         }}
       >
-        {blocks.length === 0 && <Empty className="center-empty" description={t('chat.empty', { name: agent.name })} />}
+        {blocks.length === 0 && (
+          guideOpen ? (
+            <div className="next-guide">
+              <div className="ng-title">{t('chat.next.title')}</div>
+              <div className="ng-step">✓ {t('chat.next.step1')}</div>
+              <div className="ng-step">② {t('chat.next.step2')}</div>
+              <div className="ng-step">③ {t('chat.next.step3')}</div>
+              <div className="ng-actions">
+                <Button type="primary" icon={<AppstoreAddOutlined />} onClick={() => { setGuideOpen(false); localStorage.setItem('bs.nextGuideDone', '1'); setPluginsOpen(true); }}>{t('chat.next.cta')}</Button>
+                <button className="link-btn" onClick={() => { setGuideOpen(false); localStorage.setItem('bs.nextGuideDone', '1'); }}>{t('chat.next.later')}</button>
+              </div>
+            </div>
+          ) : (
+            <Empty className="center-empty" description={t('chat.empty', { name: agent.name })} />
+          )
+        )}
         {blocks.map((b) => {
           if (b.kind === 'turn') {
             const live = Boolean(working) && (!b.final || items[items.length - 1]?.turnId === b.turnId);
@@ -419,7 +436,7 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
         </div>
         {dragging && <div className="drop-hint">{t('chat.dropHint')}</div>}
       </div>
-      <AgentPluginsModal agentId={agent.id} agentName={agent.name} open={pluginsOpen} onClose={() => setPluginsOpen(false)} />
+      <AgentPluginsModal agentId={agent.id} agentName={agent.name} agentDesc={`${agent.name} ${agent.description ?? ''}`} open={pluginsOpen} onClose={() => setPluginsOpen(false)} />
       {/* 隐藏的 Image 只当预览弹层用：点输入框附件缩略图时打开 */}
       <Image style={{ display: 'none' }} src={preview ?? undefined} preview={{ visible: preview !== null, onVisibleChange: (v) => { if (!v) setPreview(null); } }} />
     </section>
@@ -465,7 +482,8 @@ function AgentMessage({ agent, it, streaming }: { agent: AgentView; it: ChatItem
 /** 回合块（Trae 式）：执行中头部显示「正在思考 <实时尾巴>」或「正在执行…」，完成后只剩「⏱ 任务耗时 Xm Ys」；
  *  时间线按时间顺序交织：思考行 / 正文段落 / 工具分组 / 待办行，正式回答平铺在最后。
  *  执行中自动展开（能看到实时进度），跑完自动收起成一行耗时；点头部可手动开合。 */
-function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatItem[]; final?: ChatItem; live: boolean }) {
+// memo：回合块/时间线行在输入框打字时 props 不变，直接跳过渲染（配合 Markdown 的 memo 消除打字卡顿）
+const TurnBlock = memo(function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatItem[]; final?: ChatItem; live: boolean }) {
   const t = useT();
   const [manual, setManual] = useState<boolean | null>(null);
   const open = manual ?? live;
@@ -513,11 +531,11 @@ function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatI
       {final && <AgentMessage agent={agent} it={final} streaming={live && Boolean(final)} />}
     </div>
   );
-}
+});
 
 /** 时间线里的一步（思考 / 工具调用）：摘要行 + › 箭头，点开看详细内容。
  *  思考：完成=「思考过程 ›」，执行中=「正在思考 <实时尾巴>」；工具：摘要 + 类型图标。 */
-function TlRow({ item, live }: { item: ChatItem; live: boolean }) {
+const TlRow = memo(function TlRow({ item, live }: { item: ChatItem; live: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const think = item.kind === 'thinking';
@@ -545,7 +563,7 @@ function TlRow({ item, live }: { item: ChatItem; live: boolean }) {
       )}
     </div>
   );
-}
+});
 
 /** 工具类型图标（Trae 式：搜索🔍/读取📄/命令💻…按类型给图标），失败显示红 ✕ */
 function ToolIcon({ name, ok, running }: { name: string; ok?: boolean; running?: boolean }) {

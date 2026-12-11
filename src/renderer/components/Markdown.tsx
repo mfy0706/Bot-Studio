@@ -1,6 +1,6 @@
 // 助手输出的 Markdown 渲染：标题/列表/表格/加粗/行内代码/代码块（带语言与复制）/链接/引用/图片（点击预览）。
 // 代码块走自定义渲染，mermaid 交给 MermaidCard；其余交给 react-markdown + remark-gfm。
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
@@ -39,7 +39,9 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
   );
 }
 
-export function Markdown({ text }: { text: string }) {
+// memo：输入框每敲一个字都会重渲染聊天列表，文字没变的消息直接跳过，
+// 不再重复跑 react-markdown 解析（这是输入框卡顿的大头）。
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
   return (
     <div className="md">
       <ReactMarkdown
@@ -69,4 +71,4 @@ export function Markdown({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});

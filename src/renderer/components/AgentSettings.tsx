@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { App as AntApp, Alert, AutoComplete, Button, Form, Input, InputNumber, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Typography } from 'antd';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { App as AntApp, Alert, AutoComplete, Button, Form, Input, InputNumber, Popconfirm, Radio, Select, Space, Switch, Tabs, Tag, Tour, Typography } from 'antd';
+import type { TourProps } from 'antd';
 import type { AccessLevel, AgentConfig, DirectProfile, LearnCandidate, ProviderId, SkillFile, SkillSummary, TaskDiff, UsageOverview } from '@shared/types';
 import { SELECTABLE_PROVIDERS } from '@shared/labels';
 import { accessLabel, providerLabel, useT } from '../i18n';
@@ -45,6 +46,23 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
   const [models, setModels] = useState<string[]>([]);
   /** 这个助手在本机的累计用量（查不到就显示 —，不影响设置） */
   const [usage, setUsage] = useState<{ inputTokens: number; outputTokens: number; turns: number } | null>(null);
+  /** 新手分步引导：第一次进这页自动弹（看过记住）；底部「重看新手引导」随时再看 */
+  const budgetRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLDivElement>(null);
+  const roundsRef = useRef<HTMLDivElement>(null);
+  const autoRef = useRef<HTMLDivElement>(null);
+  const [tourOpen, setTourOpen] = useState(false);
+  useEffect(() => {
+    if (!localStorage.getItem('bs.tourAgentSettings')) setTourOpen(true);
+  }, []);
+  const at = (ref: RefObject<HTMLDivElement | null>) => () => ref.current as HTMLElement;
+  const tourSteps: TourProps['steps'] = [
+    { title: t('tour.s1.title'), description: t('tour.s1.desc'), target: at(budgetRef) },
+    { title: t('tour.s2.title'), description: t('tour.s2.desc'), target: at(triggerRef) },
+    { title: t('tour.s3.title'), description: t('tour.s3.desc'), target: at(roundsRef) },
+    { title: t('tour.s4.title'), description: t('tour.s4.desc'), target: at(autoRef) },
+    { title: t('tour.s5.title'), description: t('tour.s5.desc'), target: null },
+  ];
 
   useEffect(() => {
     const id = agent?.id;
@@ -133,33 +151,41 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
         <Form.Item name="model" label={t('agent.model')} style={{ width: 240 }}>
           <AutoComplete options={models.map((id) => ({ value: id }))} placeholder={t('agent.modelPh')} />
         </Form.Item>
-        <Form.Item name="contextBudgetChars" label={t('agent.contextBudget')} style={{ width: 220 }} extra={t('agent.contextBudgetHelp')}>
-          <InputNumber
-            min={4000}
-            max={1000000}
-            step={4000}
-            placeholder={globalBudget ? t('agent.contextBudgetPh', { global: globalBudget.toLocaleString('zh-CN') }) : t('agent.contextBudgetPh')}
-          />
-        </Form.Item>
-        <Form.Item name="compactTriggerChars" label={t('agent.compactTrigger')} style={{ width: 220 }} extra={t('agent.compactTriggerHelp')}>
-          <InputNumber
-            min={4000}
-            max={1000000}
-            step={2000}
-            placeholder={globalTrigger ? t('agent.compactTriggerPh', { global: globalTrigger.toLocaleString('zh-CN') }) : t('agent.compactTriggerPh')}
-          />
-        </Form.Item>
-        <Form.Item name="maxToolRounds" label={t('agent.maxRounds')} style={{ width: 200 }} extra={t('agent.maxRoundsHelp')}>
-          <InputNumber
-            min={4}
-            max={200}
-            step={4}
-            placeholder={globalRounds ? t('agent.maxRoundsPh', { global: String(globalRounds) }) : t('agent.maxRoundsPh')}
-          />
-        </Form.Item>
-        <Form.Item name="autoContinue" label={t('agent.autoContinue')} valuePropName="checked" extra={t('agent.autoContinueHelp')}>
-          <Switch />
-        </Form.Item>
+        <div ref={budgetRef}>
+          <Form.Item name="contextBudgetChars" label={t('agent.contextBudget')} style={{ width: 220 }} extra={t('agent.contextBudgetHelp')}>
+            <InputNumber
+              min={4000}
+              max={1000000}
+              step={4000}
+              placeholder={globalBudget ? t('agent.contextBudgetPh', { global: globalBudget.toLocaleString('zh-CN') }) : t('agent.contextBudgetPh')}
+            />
+          </Form.Item>
+        </div>
+        <div ref={triggerRef}>
+          <Form.Item name="compactTriggerChars" label={t('agent.compactTrigger')} style={{ width: 220 }} extra={t('agent.compactTriggerHelp')}>
+            <InputNumber
+              min={4000}
+              max={1000000}
+              step={2000}
+              placeholder={globalTrigger ? t('agent.compactTriggerPh', { global: globalTrigger.toLocaleString('zh-CN') }) : t('agent.compactTriggerPh')}
+            />
+          </Form.Item>
+        </div>
+        <div ref={roundsRef}>
+          <Form.Item name="maxToolRounds" label={t('agent.maxRounds')} style={{ width: 200 }} extra={t('agent.maxRoundsHelp')}>
+            <InputNumber
+              min={4}
+              max={200}
+              step={4}
+              placeholder={globalRounds ? t('agent.maxRoundsPh', { global: String(globalRounds) }) : t('agent.maxRoundsPh')}
+            />
+          </Form.Item>
+        </div>
+        <div ref={autoRef}>
+          <Form.Item name="autoContinue" label={t('agent.autoContinue')} valuePropName="checked" extra={t('agent.autoContinueHelp')}>
+            <Switch />
+          </Form.Item>
+        </div>
       </Space>
       <Form.Item name="access" label={t('agent.access')} extra={t(ACCESS_HELP_KEY[access])}>
         <Radio.Group>{(['workspace', 'ask', 'full'] as AccessLevel[]).map((k) => <Radio key={k} value={k}>{accessLabel(k)}</Radio>)}</Radio.Group>
@@ -178,14 +204,26 @@ function BasicTab({ agent, defaults, onSaved }: Props) {
       {agent && <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>{t('agent.id')}：{agent.id}<br />{t('agent.usage')}：{usage ? `${t('usage.inOut', { input: usage.inputTokens.toLocaleString('zh-CN'), output: usage.outputTokens.toLocaleString('zh-CN'), turns: String(usage.turns) })}` : '—'}</Typography.Paragraph>}
       <Alert type="info" showIcon style={{ marginBottom: 16 }} message={`${t('agent.accessInfo')} `} />
       <Space style={{ display: 'flex', justifyContent: 'space-between' }}>
-        {agent ? (
-          <Popconfirm title={t('agent.deleteConfirm')} onConfirm={async () => { await api.call('agents.delete', agent.id).catch((e) => message.error(errorText(e))); onSaved(); }}><Button danger>{t('agent.delete')}</Button></Popconfirm>
-        ) : <span />}
+        <Space size="small">
+          {agent ? (
+            <Popconfirm title={t('agent.deleteConfirm')} onConfirm={async () => { await api.call('agents.delete', agent.id).catch((e) => message.error(errorText(e))); onSaved(); }}><Button danger>{t('agent.delete')}</Button></Popconfirm>
+          ) : null}
+          <Button size="small" type="text" onClick={() => setTourOpen(true)}>{t('tour.rerun')}</Button>
+        </Space>
         <Space>
           <Button onClick={onSaved}>{t('agent.cancel')}</Button>
           <Button type="primary" loading={saving} onClick={() => void save()}>{agent ? t('agent.save') : t('agent.create')}</Button>
         </Space>
       </Space>
+      <Tour
+        open={tourOpen}
+        steps={tourSteps}
+        zIndex={2000}
+        onClose={() => {
+          setTourOpen(false);
+          localStorage.setItem('bs.tourAgentSettings', '1');
+        }}
+      />
     </Form>
   );
 }

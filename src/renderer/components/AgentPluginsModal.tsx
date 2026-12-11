@@ -10,11 +10,27 @@ import { useT } from '../i18n';
 interface Props {
   agentId: string;
   agentName: string;
+  /** 助手名字+职责描述：用来按类型推荐插件（匹配上的排前面、带「推荐」标） */
+  agentDesc?: string;
   open: boolean;
   onClose: () => void;
 }
 
-export function AgentPluginsModal({ agentId, agentName, open, onClose }: Props) {
+/** 按助手描述给插件打推荐分：名字/职责里的词出现在插件名或描述里就加分 */
+function recommendSort<T extends { name?: string; description?: string }>(items: T[], agentDesc?: string): Array<T & { recScore: number }> {
+  const tokens = (agentDesc ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2);
+  return items
+    .map((p, i) => {
+      const hay = `${p.name ?? ''} ${p.description ?? ''}`.toLowerCase();
+      let score = 0;
+      for (const w of tokens) if (hay.includes(w)) score += 1;
+      return { p, i, score };
+    })
+    .sort((a, b) => (b.score - a.score) || (a.i - b.i))
+    .map((x) => ({ ...x.p, recScore: x.score }));
+}
+
+export function AgentPluginsModal({ agentId, agentName, agentDesc, open, onClose }: Props) {
   const { message } = AntApp.useApp();
   const t = useT();
   const [data, setData] = useState<AgentPluginsView | null>(null);
@@ -85,12 +101,13 @@ export function AgentPluginsModal({ agentId, agentName, open, onClose }: Props) 
         <>
           <p className="plugins-sub">{t('plugins.joinHint', { name: agentName })}</p>
           <div className="agent-plugin-list">
-            {data.available.map((p) => (
+            {recommendSort(data.available, `${agentName} ${agentDesc ?? ''}`).slice(0, 40).map((p) => (
               <div className={`agent-plugin-row ${p.joined ? 'on' : ''}`} key={p.id}>
                 <span className="plugin-icon" style={{ background: p.color || '#8b6cf6' }}>{(p.name || '?').slice(0, 1)}</span>
                 <div className="agent-plugin-main">
                   <div className="agent-plugin-name">
                     {p.name}
+                    {p.recScore > 0 && <Tag color="orange" bordered={false}>{t('plugins.recommend')}</Tag>}
                     {p.kind === 'mcp' || Boolean(p.mcp) ? <Tag color="green" bordered={false}>MCP</Tag> : null}
                     {p.joined && <Tag color="green" bordered={false}>{t('plugins.joinedTag')}</Tag>}
                   </div>

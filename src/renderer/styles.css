@@ -364,6 +364,17 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .plugins-hint { margin-top: 18px; font-size: 12px; color: #7c7c8a; }
 .plugins-loading { padding: 40px; display: grid; place-items: center; }
 
+/* 对话页「加入插件」主按钮：一眼能看到（原来是灰图标小方块） */
+.plugin-join-btn { display: inline-flex; align-items: center; gap: 6px; background: #8b6cf6; color: #fff; border: 0; border-radius: 8px; padding: 4px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.plugin-join-btn:hover { background: #9d82ff; }
+.plugin-join-btn:active { background: #7a5ce0; }
+
+/* 新手「下一步建议」卡片：空聊天页出现，点过/跳过就不再来 */
+.next-guide { max-width: 460px; margin: 9vh auto 0; padding: 20px 22px; border: 1px solid rgba(139,108,246,.35); border-radius: 14px; background: rgba(139,108,246,.07); }
+.next-guide .ng-title { font-size: 15px; font-weight: 650; margin-bottom: 10px; color: #cbbcff; }
+.next-guide .ng-step { font-size: 13px; padding: 5px 0; }
+.next-guide .ng-actions { display: flex; gap: 12px; align-items: center; margin-top: 14px; }
+
 /* 对话页「加入插件」：每个助手一份清单 */
 .agent-plugin-list { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow: auto; }
 .agent-plugin-row { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid rgba(255,255,255,.07); border-radius: 10px; background: var(--bg-bar); }
