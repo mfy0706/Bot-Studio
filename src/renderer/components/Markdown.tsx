@@ -1,9 +1,10 @@
-// 助手输出的 Markdown 渲染：标题/列表/表格/加粗/行内代码/代码块（带语言与复制）/链接/引用。
+// 助手输出的 Markdown 渲染：标题/列表/表格/加粗/行内代码/代码块（带语言与复制）/链接/引用/图片（点击预览）。
 // 代码块走自定义渲染，mermaid 交给 MermaidCard；其余交给 react-markdown + remark-gfm。
 import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
+import { Image as AntImage } from 'antd';
 import { MermaidCard } from './MermaidCard';
 
 async function copyText(text: string): Promise<boolean> {
@@ -56,6 +57,12 @@ export function Markdown({ text }: { text: string }) {
             return <CodeBlock lang={lang} text={raw} />;
           },
           table: ({ children }) => <div className="md-table-wrap"><table>{children}</table></div>,
+          img: ({ src, alt }) => {
+            const s = typeof src === 'string' ? src : undefined;
+            if (!s) return null;
+            // antd Image 自带点击预览（lightbox）
+            return <AntImage className="md-img" src={s} alt={alt ?? ''} />;
+          },
         }}
       >
         {text}

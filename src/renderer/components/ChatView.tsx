@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntApp, Dropdown, Empty, Input, Tooltip } from 'antd';
+import { App as AntApp, Dropdown, Empty, Image, Input, Tooltip } from 'antd';
 import {
   SendOutlined, StopOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined,
-  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined, CopyOutlined,
+  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined, CopyOutlined, CheckCircleFilled,
 } from '@ant-design/icons';
 import type { AccessLevel, AgentView, ChatItem, PendingItem } from '@shared/types';
 import { accessLabel, providerLabel, useT } from '../i18n';
@@ -43,13 +43,31 @@ const fileToBase64 = (f: File) =>
     r.readAsDataURL(f);
   });
 
+/** 回合耗时格式化（Trae 风格：13m 1s） */
+const formatDuration = (ms: number) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}m ${s % 60}s`;
+};
+
+/** 取回答第一条非空行，抹掉行首的 markdown 记号，当回合摘要标题用 */
+const firstLine = (text: string) =>
+  (text.split('\n').find((l) => l.trim()) ?? '').replace(/^[#>*\-\s`]+/, '').trim();
+
+/** 聊天区按回合组织：一轮 = 思考/工具时间线 + 最终回答。
+ *  orphan = 没挂到回合的散件（理论上极少），就地渲染成时间线。 */
+type Block =
+  | { kind: 'item'; it: ChatItem }
+  | { kind: 'orphan'; rows: ChatItem[] }
+  | { kind: 'turn'; turnId: string; rows: ChatItem[]; final?: ChatItem };
+
 export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onComposerPlus, onNewThread, onSend, onRespond, onInterrupt, onAccess, draft, onDraft }: Props) {
   const t = useT();
   const [stick, setStick] = useState(true);
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [dragging, setDragging] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
-  const [copied, setCopied] = useState<string | null>(null);
+  /** 输入框附件的图片预览（点缩略图放大） */
+  const [preview, setPreview] = useState<string | null>(null);
   const { message: toast } = AntApp.useApp();
   /** 输入框里当前选中的附件（复制/剪切/删除都作用在它身上） */
   const [selPath, setSelPath] = useState<string | null>(null);
@@ -62,19 +80,36 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
     if (el && stick) el.scrollTop = el.scrollHeight;
   }, [items, pending, stick]);
 
-  /** 把连续的工具项折到所属回合的消息里（"N 个步骤"） */
-  const { messages, stepsByTurn } = useMemo(() => {
-    const steps: Record<string, ChatItem[]> = {};
-    const msgs: ChatItem[] = [];
+  const blocks = useMemo<Block[]>(() => {
+    const out: Block[] = [];
+    const turns = new Map<string, { block: Extract<Block, { kind: 'turn' }>; emitted: boolean }>();
+    const ensure = (tid: string) => {
+      const g = turns.get(tid) ?? { block: { kind: 'turn' as const, turnId: tid, rows: [] }, emitted: false };
+      turns.set(tid, g);
+      return g;
+    };
     for (const it of items) {
-      if (it.kind === 'tool') {
-        (steps[it.turnId ?? '_'] ??= []).push(it);
+      if (it.kind === 'tool' || it.kind === 'thinking') {
+        if (!it.turnId) { out.push({ kind: 'orphan', rows: [it] }); continue; }
+        const g = ensure(it.turnId);
+        g.block.rows.push(it);
+        if (!g.emitted) { g.emitted = true; out.push(g.block); }
         continue;
       }
-      if (it.kind === 'message' && it.author === 'agent' && !it.text?.trim()) continue; // 空的流式占位
-      msgs.push(it);
+      if (it.kind === 'message' && it.author === 'agent') {
+        if (!it.text?.trim()) continue; // 空的流式占位
+        if (it.turnId) {
+          const g = ensure(it.turnId);
+          g.block.final = it;
+          if (!g.emitted) { g.emitted = true; out.push(g.block); }
+          continue;
+        }
+        out.push({ kind: 'item', it });
+        continue;
+      }
+      out.push({ kind: 'item', it });
     }
-    return { messages: msgs, stepsByTurn: steps };
+    return out;
   }, [items]);
 
   const working = agent?.status === 'working';
@@ -107,16 +142,6 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
   }, [selPath, drafts]);
 
   if (!agent) return <div className="main"><div className="chat-head" /><div className="chat-scroll"><Empty className="center-empty" description={t('app.select')} /></div><div className="composer" /></div>;
-
-  const copy = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(id);
-      setTimeout(() => setCopied((cur) => (cur === id ? null : cur)), 1500);
-    } catch {
-      // 剪贴板不可用就算了，不影响对话
-    }
-  };
 
   const addFiles = async (paths: string[]) => {
     if (!paths.length) return;
@@ -252,36 +277,35 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
           setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
         }}
       >
-        {messages.length === 0 && <Empty className="center-empty" description={t('chat.empty', { name: agent.name })} />}
-        {messages.map((it) => {
+        {blocks.length === 0 && <Empty className="center-empty" description={t('chat.empty', { name: agent.name })} />}
+        {blocks.map((b) => {
+          if (b.kind === 'turn') {
+            const live = Boolean(working) && (!b.final || items[items.length - 1]?.turnId === b.turnId);
+            return <TurnBlock key={b.turnId} agent={agent} rows={b.rows} final={b.final} live={live} />;
+          }
+          if (b.kind === 'orphan') {
+            return (
+              <div key={`orph-${b.rows[0]?.id}`} className="msg theirs turn">
+                <div className="turn-body standalone">{b.rows.map((r) => <TlRow key={r.id} item={r} live={false} />)}</div>
+              </div>
+            );
+          }
+          const it = b.it;
           if (it.kind === 'error') return <div key={it.id} className="sys-row error">{it.text}</div>;
           if (it.kind === 'system') return <div key={it.id} className="sys-row compact-note">{it.text}</div>;
           if (it.kind === 'approval' || it.kind === 'prompt') return <div key={it.id} className="sys-row"><pre>{it.text}</pre></div>;
-          if (it.kind === 'thinking') return <ThinkingBlock key={it.id} item={it} live={working && !it.thinkingDone} />;
           const mine = it.author === 'user' || it.author === 'automation';
-          const isLast = messages[messages.length - 1]?.id === it.id;
-          const streaming = it.author === 'agent' && agent.status === 'working' && isLast;
-          const steps = stepsByTurn[it.turnId ?? '_'] ?? [];
-          const authorName = mine ? t('chat.you') : it.author === 'system' ? t('chat.system') : agent.name;
           return (
             <div key={it.id} className={`msg ${mine ? 'mine' : it.author === 'system' ? 'sys' : 'theirs'}`}>
               <div className="msg-head">
                 {!mine && it.author !== 'system' && <Avatar agent={agent} size="sm" />}
-                <span>{authorName}</span>
-                <span>{new Date(it.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                <span>{mine ? t('chat.you') : it.author === 'system' ? t('chat.system') : agent.name}</span>
+                {mine && <span>{new Date(it.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
               </div>
-              <div className={`msg-body ${streaming ? 'streaming' : ''}`}>
+              <div className="msg-body">
                 {mine || it.author === 'system' ? <span className="plain">{it.text ?? ''}</span> : <Markdown text={it.text ?? ''} />}
               </div>
-              {!mine && it.author !== 'system' && !streaming && Boolean(it.text?.trim()) && (
-                <div className="msg-actions">
-                  <Tooltip title={t('chat.copy')}>
-                    <button className="act-btn" onClick={() => void copy(it.id, it.text ?? '')}>{copied === it.id ? <CheckOutlined /> : <CopyOutlined />}</button>
-                  </Tooltip>
-                </div>
-              )}
               {it.attachments && it.attachments.length > 0 && <AttachmentRow items={it.attachments.map((a) => ({ path: a.relativePath, name: a.name, size: a.size }))} />}
-              {steps.length > 0 && <Steps steps={steps} live={streaming} />}
             </div>
           );
         })}
@@ -314,7 +338,9 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setSelPath((cur) => (cur === d.path ? null : d.path))}
               >
-                {d.dataUrl ? <img src={d.dataUrl} alt={d.name} /> : <FileTextOutlined />}
+                {d.dataUrl
+                  ? <img src={d.dataUrl} alt={d.name} title={t('chat.preview')} onClick={(e) => { e.stopPropagation(); setPreview(d.dataUrl ?? null); }} />
+                  : <FileTextOutlined />}
                 <span className="attach-name">{d.name}</span>
                 <button className="attach-x" onClick={() => removeDraft(d.path)}><CloseOutlined /></button>
               </div>
@@ -355,28 +381,120 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
         {dragging && <div className="drop-hint">{t('chat.dropHint')}</div>}
       </div>
       <AgentPluginsModal agentId={agent.id} agentName={agent.name} open={pluginsOpen} onClose={() => setPluginsOpen(false)} />
+      {/* 隐藏的 Image 只当预览弹层用：点输入框附件缩略图时打开 */}
+      <Image style={{ display: 'none' }} src={preview ?? undefined} preview={{ visible: preview !== null, onVisibleChange: (v) => { if (!v) setPreview(null); } }} />
     </section>
   );
 }
 
-/** 思考过程：流式时展开，结束后收起；点标题可手动开合 */
-function ThinkingBlock({ item, live }: { item: ChatItem; live: boolean }) {
+/** 助手消息（Trae 式平铺）：头像 + 名字在头，正文平铺，复制按钮和时间在底部 */
+function AgentMessage({ agent, it, streaming }: { agent: AgentView; it: ChatItem; streaming: boolean }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  return (
+    <>
+      <div className="msg-head">
+        <Avatar agent={agent} size="sm" />
+        <span>{agent.name}</span>
+      </div>
+      <div className={`msg-body ${streaming ? 'streaming' : ''}`}>
+        <Markdown text={it.text ?? ''} />
+      </div>
+      {!streaming && (
+        <div className="msg-actions">
+          <Tooltip title={t('chat.copy')}>
+            <button
+              className="act-btn"
+              onClick={() => {
+                void navigator.clipboard.writeText(it.text ?? '').then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                }).catch(() => { /* 剪贴板不可用就算了 */ });
+              }}
+            >
+              {copied ? <CheckOutlined /> : <CopyOutlined />}
+            </button>
+          </Tooltip>
+          <span className="time">{new Date(it.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+        </div>
+      )}
+      {it.attachments && it.attachments.length > 0 && <AttachmentRow items={it.attachments.map((a) => ({ path: a.relativePath, name: a.name, size: a.size }))} />}
+    </>
+  );
+}
+
+/** 回合块：Trae 式「✓ 摘要 · 任务耗时 Xm Ys ›」折叠条 + 步骤时间线 + 最终回答。
+ *  执行中自动展开（能看到"正在执行/正在思考"），跑完自动收起成一行摘要；点头部可手动开合。 */
+function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatItem[]; final?: ChatItem; live: boolean }) {
   const t = useT();
   const [manual, setManual] = useState<boolean | null>(null);
   const open = manual ?? live;
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!live) return;
+    const id = setInterval(() => setTick((x) => x + 1), 1000);
+    return () => clearInterval(id);
+  }, [live]);
+  const start = rows[0]?.at ?? final?.at;
+  const dur = start
+    ? formatDuration((final ? new Date(final.at).getTime() : Date.now()) - new Date(start).getTime())
+    : '';
+  const title = final ? firstLine(final.text ?? '').slice(0, 90) : '';
+  const streaming = live && Boolean(final);
   return (
-    <div className={`think ${live ? 'live' : ''}`}>
-      <button className="think-head" onClick={() => setManual(!open)}>
-        {live ? <LoadingOutlined /> : <span className="think-dot" />}
-        <span>{live ? t('chat.thinking') : t('chat.thought')}</span>
-        {open ? <DownOutlined /> : <RightOutlined />}
+    <div className="msg theirs turn">
+      <button className="turn-head" onClick={() => setManual(!open)}>
+        {final
+          ? <CheckCircleFilled className="turn-check" />
+          : <LoadingOutlined className="turn-spin" />}
+        {final
+          ? <span className="turn-title">{title}</span>
+          : <span className="turn-title">{t('chat.duration', { d: dur })}</span>}
+        {final && <span className="turn-dur">{dur}</span>}
+        {rows.length > 0 && (open ? <DownOutlined className="turn-chev" /> : <RightOutlined className="turn-chev" />)}
       </button>
-      {open && <pre className="think-body">{item.text}</pre>}
+      {open && rows.length > 0 && (
+        <div className="turn-body">
+          {rows.map((r) => <TlRow key={r.id} item={r} live={live} />)}
+        </div>
+      )}
+      {final && <AgentMessage agent={agent} it={final} streaming={streaming} />}
     </div>
   );
 }
 
-/** 消息里的附件：图片直接显示缩略图，其他显示文件名 */
+/** 时间线里的一步（思考 / 工具调用）：摘要行 + › 箭头，点开看详细内容 */
+function TlRow({ item, live }: { item: ChatItem; live: boolean }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const think = item.kind === 'thinking';
+  const thinkLive = think && live && !item.thinkingDone;
+  const running = !think && item.toolOk === undefined;
+  const tail = thinkLive ? (item.text ?? '').slice(-80).replace(/\s+/g, ' ') : '';
+  const sum = think
+    ? (thinkLive ? tail : t('chat.thought'))
+    : `${running ? `${t('chat.executing')} ` : ''}${item.toolName ?? ''} ${item.toolSummary ?? ''}`.trim();
+  return (
+    <div className={`tl-row ${running || thinkLive ? 'running' : ''}`}>
+      <button className="tl-row-head" onClick={() => setOpen((o) => !o)}>
+        {running || thinkLive
+          ? <LoadingOutlined />
+          : <span className={`tl-dot ${item.toolOk === false ? 'fail' : 'ok'}`}>{item.toolOk === false ? '✕' : '✓'}</span>}
+        <span className="tl-sum">{sum}</span>
+        {open ? <DownOutlined /> : <RightOutlined />}
+      </button>
+      {open && (
+        <div className="tl-detail">
+          {think
+            ? item.text
+            : `${item.toolName ?? 'tool'}${item.toolSummary ? `\n${item.toolSummary}` : ''}${item.toolOk === false ? '\n✕ 失败' : ''}`}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 消息里的附件：图片直接显示缩略图，点击应用内预览（lightbox）；其他显示文件名 */
 function AttachmentRow({ items }: { items: Array<{ path: string; name: string; size: number }> }) {
   const [urls, setUrls] = useState<Record<string, string>>({});
   useEffect(() => {
@@ -398,37 +516,11 @@ function AttachmentRow({ items }: { items: Array<{ path: string; name: string; s
     <div className="att-row">
       {items.map((a) =>
         urls[a.path] ? (
-          <a key={a.path} className="att-img" href={urls[a.path]} target="_blank" rel="noreferrer" title={a.name}><img src={urls[a.path]} alt={a.name} /></a>
+          <Image key={a.path} className="att-img" src={urls[a.path]} alt={a.name} width={220} />
         ) : (
           <div key={a.path} className="att"><FileTextOutlined /><span>{a.name}</span><span className="size">{a.size > 1024 ? `${Math.round(a.size / 1024)} KB` : `${a.size} B`}</span></div>
         ),
       )}
     </div>
-  );
-}
-
-function Steps({ steps, live }: { steps: ChatItem[]; live: boolean }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const done = steps.filter((s) => s.toolOk !== undefined).length;
-  const failed = steps.filter((s) => s.toolOk === false).length;
-  return (
-    <>
-      <div className="meta">
-        <span className="steps" onClick={() => setOpen((o) => !o)}>{open ? <DownOutlined /> : <RightOutlined />}{t('chat.steps', { n: steps.length })}{failed ? <span style={{ color: 'var(--red)' }}>· {failed} 失败</span> : null}</span>
-        <span>{live || done < steps.length ? t('chat.running') : ''}</span>
-      </div>
-      {open && (
-        <div className="steps-list">
-          {steps.map((s) => (
-            <div key={s.id} className="step">
-              <span className={s.toolOk === false ? 'fail' : s.toolOk ? 'ok' : ''}>{s.toolOk === false ? '✕' : s.toolOk ? '✓' : '•'}</span>
-              <code>{s.toolName || 'tool'}</code>
-              <span>{s.toolSummary}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </>
   );
 }

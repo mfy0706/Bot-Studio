@@ -8,6 +8,32 @@
 
 ---
 
+## v0.3.22 · 2026-12-11（UI：聊天界面 Trae 化改造，待真机测试）
+
+### 老板的需求（6 张 Trae 截图做参照）
+
+1. 提问的选择提示改成卡片式（radio 选项卡 + 说明 + 「推荐」标 + 确定按钮 + 「也可以直接在输入框里回答」提示）；
+2. 助手消息显示 Trae 化：圆角方块头像 + 名字，正文平铺，复制按钮和时间移到消息底部；
+3. 回合级「任务耗时」折叠条（Trae 风）：完成后收起成一行「✓ 回答首行摘要 · 13m 1s ›」，执行中自动展开；
+4. 时间线每步（思考 / 工具调用）带 › 箭头，点击看详细内容；执行中显示「正在执行/正在思考 + 实时摘要」；
+5. 输入框附件缩略图和消息附件图片、Markdown 内联图片，点击应用内预览（lightbox，antd Image）。
+
+### 实现
+
+- [ChatView.tsx](../src/renderer/components/ChatView.tsx)：消息流重构成「回合块」——一轮 = 时间线（思考+工具）+ 最终回答；
+  ThinkingBlock / Steps（"N 个步骤"）两个旧组件移除，职责并入 TurnBlock / TlRow；
+- [PendingCard.tsx](../src/renderer/components/PendingCard.tsx)：提问改成卡片式选项（多选同款；审批卡也统一卡片风格）；
+- [Markdown.tsx](../src/renderer/components/Markdown.tsx)：img 走 antd Image 自带预览；
+- styles.css：新增回合块/时间线/选项卡样式，删除废弃的 .think/.steps/.pending-body 等；
+- i18n：新增 chat.duration / chat.executing / pending.okConfirm / pending.answerInline / pending.customHint（中英）。
+
+### 如实说明
+
+- typecheck + 96 项测试 + build 全过；**全部 UI 改动未真机验证**，等老板复测；
+- 历史消息（重启后从库里加载的）没有回合信息，显示为平铺消息（没有时间线折叠条）——工具项本来就不落库，属如实降级，不是丢内容。
+
+---
+
 ## v0.3.21 · 2026-12-11（修：同一条回答显示两遍）
 
 ### 现象（老板真机截图）
