@@ -347,6 +347,8 @@ export interface ChatItem {
   senderAgentId?: string;
   text?: string;
   at: string;
+  /** 后端每次修改这条目的时间戳：快照与实时事件赛跑时，同一个 id 谁新听谁（0.3.21） */
+  updatedAt?: string;
   attachments?: AttachmentMeta[];
   // tool
   toolName?: string;

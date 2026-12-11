@@ -191,7 +191,7 @@ export class Runtime {
   }
 
   pushChat(agentId: string, item: Omit<ChatItem, 'id' | 'at'> & { id?: string; at?: string }): ChatItem {
-    const full: ChatItem = { id: item.id ?? newId('ci'), at: item.at ?? now(), ...item } as ChatItem;
+    const full: ChatItem = { ...item, id: item.id ?? newId('ci'), at: item.at ?? now(), updatedAt: now() } as ChatItem;
     const list = this.chatItems.get(agentId) ?? [];
     list.push(full);
     if (list.length > 500) list.splice(0, list.length - 500);
@@ -204,8 +204,9 @@ export class Runtime {
     const list = this.chatItems.get(agentId);
     if (!list) return;
     const i = list.findIndex((x) => x.id === item.id);
-    if (i >= 0) list[i] = { ...list[i], ...item };
-    this.deps.bus.emit({ type: 'chat-item-updated', agentId, item: i >= 0 ? list[i] : item });
+    // 每次修改都盖上新时间戳：渲染端合并快照时靠它判断谁新谁旧
+    if (i >= 0) list[i] = { ...list[i], ...item, updatedAt: now() };
+    this.deps.bus.emit({ type: 'chat-item-updated', agentId, item: i >= 0 ? list[i] : { ...item, updatedAt: now() } });
   }
 
   async #run(agent: AgentConfig, delivery: Delivery) {

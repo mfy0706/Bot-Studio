@@ -28,6 +28,10 @@ import { APP_VERSION } from './version';
 
 const VERSION = APP_VERSION;
 
+/** 同一个聊天条目的两个版本里取较新的：updatedAt 是后端每次修改打的时间戳，都没有就退回 at。
+ *  快照与实时事件赛跑时靠它裁决——旧快照不能把刚清空的流式气泡盖回满文本（0.3.21 修"回答显示两遍"）。 */
+const newerItem = (a: ChatItem, b: ChatItem): ChatItem => ((b.updatedAt ?? b.at) > (a.updatedAt ?? a.at) ? b : a);
+
 export function App() {
   const [mode, setMode] = useState<'dark' | 'light'>('dark');
 
@@ -241,9 +245,13 @@ function AppShell() {
           chatScopeRef.current = scope;
           return items;
         }
-        const ids = new Set(items.map((x) => x.id));
-        const extra = prev.filter((x) => !ids.has(x.id));
-        return [...extra, ...items].sort((a, b) => a.at.localeCompare(b.at));
+        // 快照与实时事件合并：按 id 合并，同一个 id 谁新听谁（updatedAt 裁决）。
+        // 整个覆盖会把快照拉取期间推来的流式气泡/工具项弄丢；
+        // 但也不能让旧快照盖过新事件——快照在回合结算前取的、结算后才应用，
+        // 会把刚清空的气泡用满文本盖回去，跟实时补推的落库消息凑成"两遍相同内容"。
+        const map = new Map(prev.map((x) => [x.id, x] as const));
+        for (const x of items) map.set(x.id, map.has(x.id) ? newerItem(map.get(x.id)!, x) : x);
+        return [...map.values()].sort((a, b) => a.at.localeCompare(b.at));
       });
       setPending(pend);
       setRoutines(rou);
@@ -325,11 +333,20 @@ function AppShell() {
           setSelectedId((prev) => (prev && evt.agents.some((a) => a.id === prev && !a.hidden) ? prev : (evt.agents.find((a) => !a.hidden)?.id ?? null)));
           break;
         case 'chat-item':
-          if (evt.agentId === selectedId) setChat((c) => (c.some((x) => x.id === evt.item.id) ? c : [...c, evt.item]));
+          if (evt.agentId === selectedId) setChat((c) => {
+            const i = c.findIndex((x) => x.id === evt.item.id);
+            if (i < 0) return [...c, evt.item];
+            return newerItem(c[i], evt.item) === evt.item ? c.map((x, j) => (j === i ? evt.item : x)) : c;
+          });
           break;
         case 'chat-item-updated':
-          // 找不到就插入（不是跳过）：初推事件若被快照竞态吃掉，后续更新还能把气泡救回来
-          if (evt.agentId === selectedId) setChat((c) => (c.some((x) => x.id === evt.item.id) ? c.map((x) => (x.id === evt.item.id ? evt.item : x)) : [...c, evt.item]));
+          // 找不到就插入（不是跳过）：初推事件若被快照竞态吃掉，后续更新还能把气泡救回来；
+          // 找得到就按 updatedAt 裁决，防止乱序事件把新的盖旧
+          if (evt.agentId === selectedId) setChat((c) => {
+            const i = c.findIndex((x) => x.id === evt.item.id);
+            if (i < 0) return [...c, evt.item];
+            return newerItem(c[i], evt.item) === evt.item ? c.map((x, j) => (j === i ? evt.item : x)) : c;
+          });
           break;
         case 'pending-changed':
           setPending((p) => [...p.filter((x) => x.agentId !== evt.agentId), ...evt.pending]);
