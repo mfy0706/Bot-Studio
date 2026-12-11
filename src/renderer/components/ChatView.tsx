@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntApp, Dropdown, Empty, Image, Input, Tooltip } from 'antd';
 import {
   SendOutlined, StopOutlined, PlusOutlined, ColumnWidthOutlined, FileTextOutlined, RightOutlined, DownOutlined,
-  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined, CopyOutlined, CheckCircleFilled,
+  LoadingOutlined, PictureOutlined, CloseOutlined, ThunderboltOutlined, SafetyOutlined, CheckOutlined, AppstoreAddOutlined, CopyOutlined, CheckCircleFilled, BulbOutlined,
+  SearchOutlined, CodeOutlined, EditOutlined, GlobalOutlined, GithubOutlined, ApiOutlined,
 } from '@ant-design/icons';
 import type { AccessLevel, AgentView, ChatItem, PendingItem } from '@shared/types';
 import { accessLabel, providerLabel, useT } from '../i18n';
@@ -49,16 +50,52 @@ const formatDuration = (ms: number) => {
   return `${Math.floor(s / 60)}m ${s % 60}s`;
 };
 
-/** 取回答第一条非空行，抹掉行首的 markdown 记号，当回合摘要标题用 */
-const firstLine = (text: string) =>
-  (text.split('\n').find((l) => l.trim()) ?? '').replace(/^[#>*\-\s`]+/, '').trim();
+/** 取思考的实时尾巴（Trae 式）：压成一行，只留末尾一截 */
+const clipTail = (text: string, max = 60) => {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `…${flat.slice(-max)}` : flat;
+};
 
-/** 聊天区按回合组织：一轮 = 思考/工具时间线 + 最终回答。
+/** 聊天区按回合组织：一轮 = 思考/正文段落/工具/待办按时间交织 + 正式回答。
  *  orphan = 没挂到回合的散件（理论上极少），就地渲染成时间线。 */
 type Block =
   | { kind: 'item'; it: ChatItem }
   | { kind: 'orphan'; rows: ChatItem[] }
   | { kind: 'turn'; turnId: string; rows: ChatItem[]; final?: ChatItem };
+
+/** 回合时间线的显示单元：思考/工具单行、正文段落平铺、todo 整份平铺、同类工具合并成计数组 */
+type Disp =
+  | { kind: 'row'; it: ChatItem }
+  | { kind: 'para'; it: ChatItem }
+  | { kind: 'todo'; it: ChatItem }
+  | { kind: 'grp'; key: string; items: ChatItem[] };
+
+/** 工具分组：连着跑的同kind工具合成一组（Trae 式「已读取 3 个文件 ›」） */
+const GRP_OF: Record<string, string> = {
+  read_file: 'read', list_dir: 'search', write_file: 'write', run_command: 'run',
+  web_fetch: 'web', github_search: 'github', load_skill: 'skill',
+};
+const TEAM_TOOLS = new Set(['send_message', 'assign_task', 'review_task', 'interrupt_agent', 'read_teammate_message', 'team_status', 'ask_owner', 'hold_team', 'resume_team', 'submit_selfcheck', 'spawn_thread']);
+const grpKey = (name: string) =>
+  GRP_OF[name]
+  ?? (name.startsWith('browser_') ? 'browser' : name.startsWith('mcp_') ? 'mcp' : TEAM_TOOLS.has(name) ? 'team' : `op:${name}`);
+
+function displayRows(rows: ChatItem[]): Disp[] {
+  const out: Disp[] = [];
+  for (const r of rows) {
+    if (r.kind === 'tool') {
+      if (r.todos?.length) { out.push({ kind: 'todo', it: r }); continue; }
+      const key = grpKey(r.toolName ?? '');
+      const prev = out[out.length - 1];
+      if (prev && prev.kind === 'grp' && prev.key === key) { prev.items.push(r); continue; }
+      out.push({ kind: 'grp', key, items: [r] });
+      continue;
+    }
+    if (r.kind === 'message') { out.push({ kind: 'para', it: r }); continue; }
+    out.push({ kind: 'row', it: r });
+  }
+  return out;
+}
 
 export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onComposerPlus, onNewThread, onSend, onRespond, onInterrupt, onAccess, draft, onDraft }: Props) {
   const t = useT();
@@ -97,10 +134,12 @@ export function ChatView({ agent, items, pending, panelOpen, onTogglePanel, onCo
         continue;
       }
       if (it.kind === 'message' && it.author === 'agent') {
-        if (!it.text?.trim()) continue; // 空的流式占位
+        if (!it.text?.trim()) continue; // 空的流式占位 / 已清空的段落
         if (it.turnId) {
           const g = ensure(it.turnId);
-          g.block.final = it;
+          // ci-text-* 是流式正文段：按时间交织在时间线里；msg-* 是正式回答（=最后一段），当回合收尾
+          if (it.id.startsWith('ci-text-')) g.block.rows.push(it);
+          else g.block.final = it;
           if (!g.emitted) { g.emitted = true; out.push(g.block); }
           continue;
         }
@@ -423,8 +462,9 @@ function AgentMessage({ agent, it, streaming }: { agent: AgentView; it: ChatItem
   );
 }
 
-/** 回合块：Trae 式「✓ 摘要 · 任务耗时 Xm Ys ›」折叠条 + 步骤时间线 + 最终回答。
- *  执行中自动展开（能看到"正在执行/正在思考"），跑完自动收起成一行摘要；点头部可手动开合。 */
+/** 回合块（Trae 式）：执行中头部显示「正在思考 <实时尾巴>」或「正在执行…」，完成后只剩「⏱ 任务耗时 Xm Ys」；
+ *  时间线按时间顺序交织：思考行 / 正文段落 / 工具分组 / 待办行，正式回答平铺在最后。
+ *  执行中自动展开（能看到实时进度），跑完自动收起成一行耗时；点头部可手动开合。 */
 function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatItem[]; final?: ChatItem; live: boolean }) {
   const t = useT();
   const [manual, setManual] = useState<boolean | null>(null);
@@ -439,47 +479,59 @@ function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatI
   const dur = start
     ? formatDuration((final ? new Date(final.at).getTime() : Date.now()) - new Date(start).getTime())
     : '';
-  const title = final ? firstLine(final.text ?? '').slice(0, 90) : '';
-  const streaming = live && Boolean(final);
+  const last = rows[rows.length - 1];
+  const thinkingNow = live && last?.kind === 'thinking' && !last.thinkingDone;
+  const thinkTail = thinkingNow ? clipTail(last!.text ?? '', 40) : '';
+  const head = !live && final
+    ? `⏱ ${t('chat.duration', { d: dur })}`
+    : thinkingNow
+      ? (thinkTail ? t('chat.thinkingTail', { tail: thinkTail }) : t('chat.thinking'))
+      : t('chat.turnRunning');
+  // 纯文字回答（没有思考/工具/待办）不套回合壳，直接显示回答
+  const showHead = live || rows.length > 0;
+  const disp = useMemo(() => displayRows(rows), [rows]);
   return (
     <div className="msg theirs turn">
-      <button className="turn-head" onClick={() => setManual(!open)}>
-        {final
-          ? <CheckCircleFilled className="turn-check" />
-          : <LoadingOutlined className="turn-spin" />}
-        {final
-          ? <span className="turn-title">{title}</span>
-          : <span className="turn-title">{t('chat.duration', { d: dur })}</span>}
-        {final && <span className="turn-dur">{dur}</span>}
-        {rows.length > 0 && (open ? <DownOutlined className="turn-chev" /> : <RightOutlined className="turn-chev" />)}
-      </button>
+      {showHead && (
+        <button className="turn-head" onClick={() => rows.length > 0 && setManual(!open)}>
+          {live && <LoadingOutlined className="turn-spin" />}
+          <span className="turn-title">{head}</span>
+          {rows.length > 0 && (open ? <DownOutlined className="turn-chev" /> : <RightOutlined className="turn-chev" />)}
+        </button>
+      )}
       {open && rows.length > 0 && (
         <div className="turn-body">
-          {rows.map((r) => <TlRow key={r.id} item={r} live={live} />)}
+          {disp.map((d) => {
+            if (d.kind === 'para') return <div key={d.it.id} className="tl-para"><Markdown text={d.it.text ?? ''} /></div>;
+            if (d.kind === 'todo') return <TodoBlock key={d.it.id} item={d.it} />;
+            if (d.kind === 'grp') return <ToolGroup key={`grp-${d.items[0]?.id}`} grp={d} live={live} />;
+            return <TlRow key={d.it.id} item={d.it} live={live} />;
+          })}
         </div>
       )}
-      {final && <AgentMessage agent={agent} it={final} streaming={streaming} />}
+      {final && <AgentMessage agent={agent} it={final} streaming={live && Boolean(final)} />}
     </div>
   );
 }
 
-/** 时间线里的一步（思考 / 工具调用）：摘要行 + › 箭头，点开看详细内容 */
+/** 时间线里的一步（思考 / 工具调用）：摘要行 + › 箭头，点开看详细内容。
+ *  思考：完成=「思考过程 ›」，执行中=「正在思考 <实时尾巴>」；工具：摘要 + 类型图标。 */
 function TlRow({ item, live }: { item: ChatItem; live: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const think = item.kind === 'thinking';
   const thinkLive = think && live && !item.thinkingDone;
   const running = !think && item.toolOk === undefined;
-  const tail = thinkLive ? (item.text ?? '').slice(-80).replace(/\s+/g, ' ') : '';
+  const tail = think ? clipTail(item.text ?? '', 60) : '';
   const sum = think
-    ? (thinkLive ? tail : t('chat.thought'))
-    : `${running ? `${t('chat.executing')} ` : ''}${item.toolName ?? ''} ${item.toolSummary ?? ''}`.trim();
+    ? (thinkLive ? (tail ? t('chat.thinkingTail', { tail }) : t('chat.thinking')) : t('chat.thought'))
+    : `${running ? `${t('chat.executing')} ` : ''}${item.toolSummary ?? item.toolName ?? ''}`.trim();
   return (
     <div className={`tl-row ${running || thinkLive ? 'running' : ''}`}>
       <button className="tl-row-head" onClick={() => setOpen((o) => !o)}>
-        {running || thinkLive
-          ? <LoadingOutlined />
-          : <span className={`tl-dot ${item.toolOk === false ? 'fail' : 'ok'}`}>{item.toolOk === false ? '✕' : '✓'}</span>}
+        {think
+          ? <BulbOutlined className="tl-think-icon" />
+          : <ToolIcon name={item.toolName ?? ''} ok={item.toolOk} running={running} />}
         <span className="tl-sum">{sum}</span>
         {open ? <DownOutlined /> : <RightOutlined />}
       </button>
@@ -490,6 +542,68 @@ function TlRow({ item, live }: { item: ChatItem; live: boolean }) {
             : `${item.toolName ?? 'tool'}${item.toolSummary ? `\n${item.toolSummary}` : ''}${item.toolOk === false ? '\n✕ 失败' : ''}`}
         </div>
       )}
+    </div>
+  );
+}
+
+/** 工具类型图标（Trae 式：搜索🔍/读取📄/命令💻…按类型给图标），失败显示红 ✕ */
+function ToolIcon({ name, ok, running }: { name: string; ok?: boolean; running?: boolean }) {
+  if (running) return <LoadingOutlined />;
+  if (ok === false) return <span className="tl-dot fail">✕</span>;
+  const icon = name === 'read_file' ? <FileTextOutlined />
+    : name === 'list_dir' ? <SearchOutlined />
+    : name === 'write_file' ? <EditOutlined />
+    : name === 'run_command' ? <CodeOutlined />
+    : name === 'web_fetch' || name.startsWith('browser_') ? <GlobalOutlined />
+    : name === 'github_search' ? <GithubOutlined />
+    : name === 'load_skill' ? <AppstoreAddOutlined />
+    : name === 'send_message' ? <SendOutlined />
+    : name.startsWith('mcp_') ? <ApiOutlined />
+    : null;
+  return icon ?? <span className="tl-dot ok">✓</span>;
+}
+
+/** 同类工具连着跑就合并成一行计数摘要（Trae 式「已读取 3 个文件 ›」），点开逐条看 */
+function ToolGroup({ grp, live }: { grp: Extract<Disp, { kind: 'grp' }>; live: boolean }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const label = grp.key.startsWith('op:')
+    ? t('chat.grpNamed', { n: grp.items.length, name: grp.items[0]?.toolName ?? grp.key.slice(3) })
+    : t(`chat.grp.${grp.key}`, { n: grp.items.length });
+  const anyRunning = live && grp.items.some((x) => x.toolOk === undefined);
+  const failed = grp.items.some((x) => x.toolOk === false);
+  return (
+    <div className={`tl-row ${anyRunning ? 'running' : ''}`}>
+      <button className="tl-row-head" onClick={() => setOpen((o) => !o)}>
+        <ToolIcon name={grp.items[0]?.toolName ?? ''} ok={failed ? false : undefined} running={anyRunning} />
+        <span className="tl-sum">{label}</span>
+        {open ? <DownOutlined /> : <RightOutlined />}
+      </button>
+      {open && (
+        <div className="tl-grp-detail">
+          {grp.items.map((x, i) => <TlRow key={x.id} item={x} live={live && i === grp.items.length - 1} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** todo_write 的待办行（Trae 式）：绿勾=完成、转圈=进行中、空心圈=待做，整份平铺在时间线里 */
+function TodoBlock({ item }: { item: ChatItem }) {
+  const rows = item.todos ?? [];
+  if (!rows.length) return null;
+  return (
+    <div className="todo-block">
+      {rows.map((td, i) => (
+        <div key={i} className="todo-row">
+          {td.status === 'completed'
+            ? <CheckCircleFilled className="todo-ico done" />
+            : td.status === 'in_progress'
+              ? <LoadingOutlined className="todo-ico doing" />
+              : <span className="todo-ico pend" />}
+          <span className="todo-txt">{td.content}</span>
+        </div>
+      ))}
     </div>
   );
 }

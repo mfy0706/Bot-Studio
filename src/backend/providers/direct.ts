@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { track } from '../procs.js';
-import type { ApprovalKind, ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TurnInput } from '../../shared/types.js';
+import type { ApprovalKind, ProviderAdapter, ProviderEvent, ProviderHost, ProviderId, TodoRow, TurnInput } from '../../shared/types.js';
 import { Policy } from '../policy.js';
 import { authHeaders, isLocalEndpoint } from '../openaiCompat.js';
 import { githubSearch, fetchReadableText } from '../webTools.js';
@@ -139,6 +139,21 @@ function normalizeToolCall(c: ToolCall, i: number) {
   };
 }
 
+/** 解析 todo_write 的清单参数：每项必须有 content，status 不认识就当待做 */
+function parseTodos(v: unknown): TodoRow[] | undefined {
+  if (!Array.isArray(v) || !v.length) return undefined;
+  const out: TodoRow[] = [];
+  for (const x of v) {
+    if (!x || typeof x !== 'object') continue;
+    const o = x as Record<string, unknown>;
+    const content = String(o.content ?? '').trim();
+    if (!content) continue;
+    const status = o.status === 'completed' || o.status === 'in_progress' ? o.status : 'pending';
+    out.push({ content, status });
+  }
+  return out.length ? out.slice(0, 50) : undefined;
+}
+
 // 发布 / 付费 / 推送：任何档位都不自动放行，只有老板能批。
 // 只匹配真正的"对外动作"：以前把 \brelease\b、\bdeploy\b、"发布" 这类词当关键字，
 // 结果 `dir release`、`git commit -m "release 0.1.7"` 也被判成发布，全权档下还一直弹审批。
@@ -168,6 +183,8 @@ function argStr(v: unknown): string {
 
 export class DirectProvider implements ProviderAdapter {
   readonly id: ProviderId = 'direct';
+  /** 每个助手当前这份待办清单（todo_write 存的；随系统提示回给模型，重启后清零重新写） */
+  #todos = new Map<string, TodoRow[]>();
   constructor(private readonly deps: DirectDeps) {}
 
   async probe(): Promise<{ available: boolean; reason?: string }> {
@@ -346,6 +363,7 @@ export class DirectProvider implements ProviderAdapter {
       '35. 队友交活先验收再回老板：看证据（文件、命令输出、测试结果），合格用 review_task verdict=pass；不合格用 review_task verdict=reject，note 里写清差在哪（默认会重新排队让对方改）。不要凭语气验收，也不要直接改对方的状态。',
       '36. 老板说"都停一下 / 先别做 / 等我确认"时用 hold_team（默认只暂停，不再派新活；老板要连排队的一起撤就设 cancelQueued）；说"继续"用 resume_team。只针对某一个人就用 interrupt_agent，别动不动停全队。',
       '37. team_status 里的"派活：待做/在做/待验收"是真实进度：派活前先看它，别给已经在忙的人再堆一件；已经"待验收"的活先验收或打回，不要重复派。',
+      '38. 多步任务（≥3 步）动手前先用 todo_write 列待办清单（content 写这一步干什么，status：pending 待做 / in_progress 进行中 / completed 已完成）；每完成一步就整份重发更新状态，别等全做完一次性补。单步小事不用列。',
     ];
     const mates = (this.deps.teammates?.() ?? []).filter((m) => m.name && m.name.trim() && m.name.trim() !== a.name);
     if (mates.length) {
@@ -377,6 +395,15 @@ export class DirectProvider implements ProviderAdapter {
     // 长期记忆 + 技能索引放系统提示末尾：一轮里基本不变，能被前缀缓存命中（放用户消息里等于每轮按新 token 付费）
     const kb = this.deps.knowledge?.promptBlock(a) ?? '';
     if (kb) rules.push('', kb);
+    // 上一版待办清单回给模型：它每轮都整份重发更新，看不到上一版就会重复建
+    const todos = this.#todos.get(a.id) ?? [];
+    if (todos.length) {
+      rules.push(
+        '',
+        '当前待办清单（你上次用 todo_write 存的；进度有变化就整份重发更新，别重复列）：',
+        ...todos.map((td, i) => `${i + 1}. [${td.status === 'completed' ? '已完成' : td.status === 'in_progress' ? '进行中' : '待做'}] ${td.content}`),
+      );
+    }
     return rules.join('\n');
   }
 
@@ -858,6 +885,31 @@ export class DirectProvider implements ProviderAdapter {
       {
         type: 'function',
         function: {
+          name: 'todo_write',
+          description: '维护当前这单活的待办清单：多步任务（≥3 步）动手前先列清单，每完成一步就整份重发更新状态。老板在对话时间线里实时看得到进度。',
+          parameters: {
+            type: 'object',
+            properties: {
+              todos: {
+                type: 'array',
+                description: '完整的新清单（整份重发，别只发改动的项）',
+                items: {
+                  type: 'object',
+                  properties: {
+                    content: { type: 'string', description: '这一步要干什么（一句话，动词开头）' },
+                    status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] },
+                  },
+                  required: ['content', 'status'],
+                },
+              },
+            },
+            required: ['todos'],
+          },
+        },
+      },
+      {
+        type: 'function',
+        function: {
           name: 'schedule_routine',
           description: '给自己建一个定时任务（例如每周例会、每日巡检）。到点系统会自动给你发一条消息，你按消息里的要求去做。',
           parameters: {
@@ -1126,7 +1178,9 @@ export class DirectProvider implements ProviderAdapter {
     }
     const summary = this.#summarize(c.function?.name ?? '', args);
     const toolCallId = c.id || `call-${Math.random().toString(36).slice(2)}`;
-    onEvent({ type: 'tool-started', toolCallId, name: c.function?.name ?? '', summary });
+    // todo_write 把清单快照随事件带出去：界面把它渲染成 Trae 式待办行
+    const todos = c.function?.name === 'todo_write' ? parseTodos(args.todos) : undefined;
+    onEvent({ type: 'tool-started', toolCallId, name: c.function?.name ?? '', summary, todos });
     let ok = true;
     let result: string;
     try {
@@ -1136,7 +1190,7 @@ export class DirectProvider implements ProviderAdapter {
       result = `错误：${(e as Error).message}`;
     }
     if (result.startsWith('已拒绝') || result.startsWith('被老板拒绝')) ok = false;
-    onEvent({ type: 'tool-completed', toolCallId, ok, summary: ok ? summary : `${summary} → ${result.slice(0, 160)}` });
+    onEvent({ type: 'tool-completed', toolCallId, ok, summary: ok ? summary : `${summary} → ${result.slice(0, 160)}`, todos });
     return result;
   }
 
@@ -1230,6 +1284,8 @@ export class DirectProvider implements ProviderAdapter {
         return '截网页图';
       case 'browser_eval':
         return `在页面执行脚本：${argStr(args.code).slice(0, 80)}`;
+      case 'todo_write':
+        return `更新待办清单（${Array.isArray(args.todos) ? args.todos.length : 0} 项）`;
       default:
         return name.startsWith('mcp_') ? `MCP：${name.slice(4)}` : name;
     }
@@ -1763,6 +1819,14 @@ export class DirectProvider implements ProviderAdapter {
       case 'spawn_thread': {
         const t = await host.spawnThread(argStr(args.title ?? '子任务'), argStr(args.first_message ?? ''));
         return `已开子任务线程 ${t.threadId}，它会排在你当前这轮结束后执行`;
+      }
+      case 'todo_write': {
+        const rows = parseTodos(args.todos);
+        if (!rows) return '参数不对：todos 要是非空数组，每项 { content, status }（status: pending/in_progress/completed）';
+        this.#todos.set(input.agent.id, rows);
+        const done = rows.filter((r) => r.status === 'completed').length;
+        const doing = rows.filter((r) => r.status === 'in_progress').length;
+        return `待办清单已更新：共 ${rows.length} 项（已完成 ${done} / 进行中 ${doing} / 待做 ${rows.length - done - doing}）`;
       }
       default: {
         const m = mcpMap?.get(name);

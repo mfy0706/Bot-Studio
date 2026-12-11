@@ -397,12 +397,12 @@ export class Runtime {
 
     if (sessionId) this.deps.agents.bindSession(threadId, agent.provider, sessionId, agent.model);
 
-    // 思考块收尾（正常结束/被中断都要收起）
-    const thinkItem = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-reason-${turnId}`);
-    if (thinkItem && !thinkItem.thinkingDone) this.updateChat(agent.id, { ...thinkItem, thinkingDone: true });
+    // 收尾：这一轮所有思考块收起、正文段封口（正常结束/被中断都要）
+    this.#sealSegments(agent.id, turnId);
 
-    // 被中断时把已经流出来的半截回答落库：这样下一轮（插队）仍能看到上文，不会"断片"
-    const partialText = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-text-${turnId}`)?.text?.trim() ?? '';
+    // 这一轮流出来的正文段（按顺序）：被中断时整份落库，正常完成时最后一段当正式回答显示
+    const segs = (this.chatItems.get(agent.id) ?? []).filter((x) => x.id.startsWith(`ci-text-${turnId}`) && x.text?.trim());
+    const partialText = segs.map((x) => x.text!.trim()).join('\n\n');
 
     // 结算：回合终态 + 投递终态 + agent 回答，同一事务
     const answerMessageId = newId('msg');
@@ -446,17 +446,23 @@ export class Runtime {
     // 流式气泡被清空后回答当场消失，要切一次助手/再发一条消息才回来（0.3.18 真机截图实锤）。
     // 用同一 id 推，之后快照按 id 去重，不会显示两份。
     if (status === 'completed' && answer) {
-      this.pushChat(agent.id, { id: answerMessageId, turnId, kind: 'message', author: 'agent', text: answer, at: now() });
+      // 显示用的正式回答只取最后一段正文：前面的段落已经交织在时间线里，整份灌进去会重复
+      const lastSegText = segs.length ? segs[segs.length - 1]!.text!.trim() : answer;
+      this.pushChat(agent.id, { id: answerMessageId, turnId, kind: 'message', author: 'agent', text: lastSegText, at: now() });
     }
     if (stepsNoteText) this.pushChat(agent.id, { id: stepsNoteId, turnId, kind: 'message', author: 'system', text: stepsNoteText, at: now() });
     if (partialNoteText) this.pushChat(agent.id, { id: partialNoteId, turnId, kind: 'message', author: 'agent', text: partialNoteText, at: now() });
 
-    // 流式正文气泡收尾：正式回答已经实时推给界面（上面同 id 的落库消息），现在清空气泡避免显示两遍。
-    // 推送在前、清空在后：就算中间渲染了一帧，也是"重复一下"而不是"回答闪没了"。
-    // 失败的回合不落回答，保留流式现场，老板能看到出错前模型说了什么。
+    // 流式正文气泡收尾：正式回答已经实时推给界面，清掉"最后一段"避免显示两遍；
+    // 更早的段落保留在时间线里（Trae 式交织，重启后随内存清空，正式回答在库里不丢）。
+    // 被中断时全清：半截回答已经落库成消息。失败的回合不落回答，保留流式现场。
     if (status !== 'failed') {
-      const textItem = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === `ci-text-${turnId}`);
-      if (textItem?.text?.trim()) this.updateChat(agent.id, { ...textItem, text: '' });
+      const segList = (this.chatItems.get(agent.id) ?? []).filter((x) => x.id.startsWith(`ci-text-${turnId}`) && x.text?.trim());
+      const clearIds = status === 'interrupted' ? segList.map((x) => x.id) : segList.length ? [segList[segList.length - 1]!.id] : [];
+      for (const id of clearIds) {
+        const textItem = (this.chatItems.get(agent.id) ?? []).find((x) => x.id === id);
+        if (textItem) this.updateChat(agent.id, { ...textItem, text: '' });
+      }
     }
 
     if (status === 'failed') {
@@ -500,38 +506,62 @@ export class Runtime {
 
   #onProviderEvent(agent: AgentConfig, turnId: string, e: import('../shared/types.js').ProviderEvent) {
     switch (e.type) {
-      case 'tool-started':
-        this.pushChat(agent.id, { kind: 'tool', turnId, toolName: e.name, toolSummary: e.summary, toolOk: undefined, id: `ci-${e.toolCallId}` });
+      case 'tool-started': {
+        // 工具登场 = 前面的正文段和思考都封口：再流出来的开新段（Trae 式按时间交织）
+        this.#sealSegments(agent.id, turnId);
+        this.pushChat(agent.id, { kind: 'tool', turnId, toolName: e.name, toolSummary: e.summary, toolOk: undefined, todos: e.todos, id: `ci-${e.toolCallId}` });
         break;
+      }
       case 'tool-completed':
-        this.updateChat(agent.id, { id: `ci-${e.toolCallId}`, kind: 'tool', turnId, at: now(), toolSummary: e.summary, toolOk: e.ok });
+        this.updateChat(agent.id, { id: `ci-${e.toolCallId}`, kind: 'tool', turnId, at: now(), toolSummary: e.summary, toolOk: e.ok, todos: e.todos });
         break;
       case 'session':
         this.deps.agents.bindSession(this.deps.agents.ensureThread(agent.id), agent.provider, e.sessionId, agent.model);
         break;
       case 'text-delta': {
-        // 开始输出正文 = 思考结束；把思考块收起来
-        const thinkId = `ci-reason-${turnId}`;
-        const list0 = this.chatItems.get(agent.id) ?? [];
-        const think = list0.find((x) => x.id === thinkId);
-        if (think && !think.thinkingDone) this.updateChat(agent.id, { ...think, thinkingDone: true });
-        const id = `ci-text-${turnId}`;
-        const list = this.chatItems.get(agent.id) ?? [];
-        const prev = list.find((x) => x.id === id);
-        if (prev) this.updateChat(agent.id, { ...prev, text: (prev.text ?? '') + e.delta });
-        else this.pushChat(agent.id, { id, kind: 'message', turnId, author: 'agent', text: e.delta });
+        // 开始输出正文 = 思考结束：把这一轮所有没收尾的思考块收起来
+        for (const x of this.chatItems.get(agent.id) ?? []) {
+          if (x.kind === 'thinking' && x.turnId === turnId && !x.thinkingDone) this.updateChat(agent.id, { ...x, thinkingDone: true });
+        }
+        // 没被封口就接着追加；封过口（中间插了工具）就开新段
+        const prev = this.#lastItem(agent.id, (x) => x.id.startsWith(`ci-text-${turnId}`));
+        if (prev && !prev.sealed) this.updateChat(agent.id, { ...prev, text: (prev.text ?? '') + e.delta });
+        else {
+          const n = (this.chatItems.get(agent.id) ?? []).filter((x) => x.id.startsWith(`ci-text-${turnId}`)).length;
+          this.pushChat(agent.id, { id: n === 0 ? `ci-text-${turnId}` : `ci-text-${turnId}-s${n}`, kind: 'message', turnId, author: 'agent', text: e.delta });
+        }
         break;
       }
       case 'reasoning-delta': {
-        const id = `ci-reason-${turnId}`;
-        const list = this.chatItems.get(agent.id) ?? [];
-        const prev = list.find((x) => x.id === id);
-        if (prev) this.updateChat(agent.id, { ...prev, text: (prev.text ?? '') + e.delta, thinkingDone: false });
-        else this.pushChat(agent.id, { id, kind: 'thinking', turnId, author: 'agent', text: e.delta, thinkingDone: false });
+        // 上一个思考块已经收尾（中间出过正文/工具）= 新的一轮思考，开新块
+        const prev = this.#lastItem(agent.id, (x) => x.kind === 'thinking' && x.turnId === turnId);
+        if (prev && !prev.thinkingDone) this.updateChat(agent.id, { ...prev, text: (prev.text ?? '') + e.delta, thinkingDone: false });
+        else {
+          const n = (this.chatItems.get(agent.id) ?? []).filter((x) => x.kind === 'thinking' && x.turnId === turnId).length;
+          this.pushChat(agent.id, { id: n === 0 ? `ci-reason-${turnId}` : `ci-reason-${turnId}-s${n}`, kind: 'thinking', turnId, author: 'agent', text: e.delta, thinkingDone: false });
+        }
         break;
       }
       default:
         break;
+    }
+  }
+
+  /** 从后往前找一条聊天项（分段/封口判断都要找"最近的"） */
+  #lastItem(agentId: string, pred: (x: ChatItem) => boolean): ChatItem | undefined {
+    const list = this.chatItems.get(agentId) ?? [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (pred(list[i]!)) return list[i];
+    }
+    return undefined;
+  }
+
+  /** 把这一轮还没封口的正文段与思考块全部封口 */
+  #sealSegments(agentId: string, turnId: string) {
+    for (const x of this.chatItems.get(agentId) ?? []) {
+      if (x.turnId !== turnId) continue;
+      if (x.kind === 'thinking' && !x.thinkingDone) this.updateChat(agentId, { ...x, thinkingDone: true });
+      if (x.id.startsWith(`ci-text-${turnId}`) && !x.sealed) this.updateChat(agentId, { ...x, sealed: true });
     }
   }
 

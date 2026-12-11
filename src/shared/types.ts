@@ -356,8 +356,18 @@ export interface ChatItem {
   toolOk?: boolean;
   // thinking: 模型的内部思考过程 / reasoning
   thinkingDone?: boolean;
+  // 流式正文段被工具/思考打断后封口；再来的正文开新段（Trae 式按时间交织）
+  sealed?: boolean;
+  // todo_write 的清单快照（渲染成 Trae 式待办行）
+  todos?: TodoRow[];
   // pending
   pending?: PendingItem;
+}
+
+/** todo_write 里的一项待办 */
+export interface TodoRow {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed';
 }
 
 // ===== provider 适配器契约 =====
@@ -385,8 +395,8 @@ export type ProviderEvent =
   | { type: 'session'; sessionId: string }
   | { type: 'text-delta'; delta: string }
   | { type: 'reasoning-delta'; delta: string }
-  | { type: 'tool-started'; toolCallId: string; name: string; summary: string }
-  | { type: 'tool-completed'; toolCallId: string; ok: boolean; summary: string }
+  | { type: 'tool-started'; toolCallId: string; name: string; summary: string; todos?: TodoRow[] }
+  | { type: 'tool-completed'; toolCallId: string; ok: boolean; summary: string; todos?: TodoRow[] }
   | { type: 'usage'; inputTokens: number; outputTokens: number };
 
 export interface ProviderHost {
