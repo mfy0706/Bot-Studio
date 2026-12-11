@@ -482,10 +482,11 @@ function TurnBlock({ agent, rows, final, live }: { agent: AgentView; rows: ChatI
   const last = rows[rows.length - 1];
   const thinkingNow = live && last?.kind === 'thinking' && !last.thinkingDone;
   const thinkTail = thinkingNow ? clipTail(last!.text ?? '', 40) : '';
+  // 老板拍板：回合展开时头部只显示「正在思考…」，实时尾巴只在时间线思考行显示；折叠时头部才带尾巴
   const head = !live && final
     ? `⏱ ${t('chat.duration', { d: dur })}`
     : thinkingNow
-      ? (thinkTail ? t('chat.thinkingTail', { tail: thinkTail }) : t('chat.thinking'))
+      ? (thinkTail && !open ? t('chat.thinkingTail', { tail: thinkTail }) : t('chat.thinking'))
       : t('chat.turnRunning');
   // 纯文字回答（没有思考/工具/待办）不套回合壳，直接显示回答
   const showHead = live || rows.length > 0;
