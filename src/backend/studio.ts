@@ -1407,10 +1407,18 @@ export class Studio {
         const id = asString(args[0], 200);
         const threadId = args[1] ? asString(args[1], 200) : undefined;
         this.agents.require(id);
-        const msgs = this.mailbox.listMessages(id, 300, threadId).map(
+        // 同一条回答在内存和库里各有一份（同 id）：内存版带 turnId（显示态=分段+回合收尾），
+        // 库里版是整轮全文（不带 turnId）。两份都返回的话，切走助手/线程再切回来会
+        // "整体替换"进列表、同 id 不去重（App.tsx 换范围路径），同内容渲染两遍（0.3.24 老板真机实锤）。
+        // 内存版在就优先内存版，库里副本压掉；重启后内存清空，库里全文版自然回来（设计内降级）。
+        const liveItems = this.runtime.listChatItems(id, threadId);
+        const liveIds = new Set(liveItems.map((x) => x.id));
+        const msgs = this.mailbox.listMessages(id, 300, threadId)
+          .filter((m) => !liveIds.has(m.id))
+          .map(
           (m): ChatItem => ({ id: m.id, kind: 'message', author: m.author, senderAgentId: m.senderAgentId, text: m.text, at: m.at, attachments: m.attachments, replyToMessageId: m.replyToMessageId } as ChatItem),
         );
-        return [...msgs, ...this.runtime.listChatItems(id, threadId)].sort((a, b) => a.at.localeCompare(b.at));
+        return [...msgs, ...liveItems].sort((a, b) => a.at.localeCompare(b.at));
       }
       case 'chat.send': {
         const a = (args[0] ?? {}) as Record<string, unknown>;

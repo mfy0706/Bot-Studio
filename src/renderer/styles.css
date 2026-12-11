@@ -118,7 +118,9 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .model-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--bg-raise); color: var(--text); }
 .model-badge .lv { background: var(--accent); color: #fff; font-size: 11px; padding: 0 6px; border-radius: 999px; }
 .chat-scroll { overflow: auto; padding: 20px 28px; }
-.msg { margin-bottom: 18px; max-width: 860px; }
+/* 宽度跟窗口走（0.3.25）：原来的固定 860px 上限在最大化后内容不撑开、右侧留一大块空白（老板真机实锤）。
+   自己发的消息仍按 70% 右对齐。 */
+.msg { margin-bottom: 18px; max-width: 100%; }
 .msg.mine { margin-left: auto; max-width: 70%; }
 .msg-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--muted); font-size: 12px; }
 .msg.mine .msg-head { justify-content: flex-end; }
@@ -256,7 +258,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: Con
 .md-img { max-width: 100%; border-radius: 10px; cursor: zoom-in; }
 
 /* 待办卡片（提问 / 审批）：Trae 式卡片 + 选项卡 */
-.q-card { margin: 4px 0; padding: 14px 16px; background: var(--bg-raise); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 860px; }
+.q-card { margin: 4px 0; padding: 14px 16px; background: var(--bg-raise); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; gap: 10px; max-width: 100%; }
 .q-card-approval { border-color: color-mix(in srgb, var(--orange, #f59e0b) 45%, var(--line)); }
 .q-head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
 .q-head .q-icon { color: var(--accent); font-size: 15px; }
